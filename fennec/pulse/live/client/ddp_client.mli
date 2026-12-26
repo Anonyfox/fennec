@@ -1,4 +1,4 @@
-(** The browser DDP client (Js_of_ocaml): dials the server's [/websocket], runs the DDP handshake,
+(** The browser DDP client: dials the server's [/websocket], runs the DDP handshake,
     and feeds sub-tagged deltas into a live merge store. {!find} is the reactive Fur query over the
     merged data; {!call} invokes a server method (the data it changes flows back through the open
     subscription as a normal delta). Browser-only — the native build is a stub: no socket, an empty

@@ -1,19 +1,18 @@
-; Browser implementation of the DDP client: a real Js_of_ocaml WebSocket dialing /websocket, feeding
-; sub-tagged deltas into the live merge store. Linked into the JS bundle.
+; The DDP client in a browser: a WebSocket to /websocket, whose deltas go into the live merge store. It stands on the runtime that
+; js_of_ocaml puts into every page anyway, and needs none of its libraries.
 
 (library
  (name fennec_pulse_live_client_browser)
  (public_name fennec.pulse.live.client.browser)
  (implements fennec.pulse.live.client)
+ (private_modules kv status_chip)
  (modes byte)
  (libraries
   fennec.pulse.live
   fennec.ddp
   fur
+  fur.platform.browser
   fennec.bson
-  fennec.pulse.method fennec.pulse.sift
-  js_of_ocaml)
- (preprocess
-  (pps js_of_ocaml-ppx))
- (flags
-  (:standard -w -a)))
+  fennec.pulse.method
+  fennec.pulse.sift
+  js_of_ocaml-compiler.runtime))

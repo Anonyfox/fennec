@@ -35,7 +35,8 @@ let () =
       print_endline "  ok   a whole number arrives as it was sent"
   | other -> print_endline ("FAIL a whole number arrives as another one: " ^ Fennec_ddp.Ejson.encode other); exit 1);
 
-  let js source = ignore (Js_of_ocaml.Js.Unsafe.eval_string source) in
+  let eval source = Fur_js.(call (Jsoo_runtime.Js.pure_js_expr "globalThis") "eval" [| text source |]) in
+  let js source = ignore (eval source) in
 
   (* the data of a component is asked of the page that is open; the server's answers are ours *)
   js {|globalThis.window = globalThis;
@@ -55,7 +56,7 @@ let () =
   let after_the_value = shown_after {|(200, "text/plain", "red")|} in
   js {|location.search = ""|};
   Fur.Data.refetch den;
-  let asked = Js_of_ocaml.Js.(to_string (Unsafe.eval_string "asked.join()")) in
+  let asked = Fur_js.to_text (eval "asked.join()") in
   if [ after_a_page; after_a_no; after_the_value; asked ] <> [ "…"; "…"; "red"; "/dens/red?page=2&fur-data=a%20den,/dens/red?fur-data=a%20den" ]
   then (print_endline ("FAIL a page is not asked for its data: " ^ asked); exit 1);
   print_endline "  ok   the data of a component is asked of the page that is open, and a page is none";
@@ -74,7 +75,7 @@ let () =
   from_server {|{"msg":"ready","subs":["s1"]}|};
   from_server {|{"msg":"nosub","id":"s2","error":{"error":"403","reason":"Members only"}}|};
   shows "a refused subscription is not ready, and says why" (true, false, [ ("foxes", ("403", "Members only")) ]);
-  if Js_of_ocaml.Js.(to_string (Unsafe.eval_string "said.join()")) <> {|fennec: the subscription to "foxes" is refused (403): Members only|} then
+  if Fur_js.to_text (eval "said.join()") <> {|fennec: the subscription to "foxes" is refused (403): Members only|} then
     (print_endline "FAIL the browser's console does not say it"; exit 1);
   from_server {|{"msg":"ready","subs":["s2"]}|};
   shows "until the server sends it after all, to somebody who has signed in" (true, true, []);

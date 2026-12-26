@@ -16,7 +16,6 @@
    snapshots restore as seeds (tentative → quiesced by the next live ready), the outbox re-issues
    with fresh ids + original seeds, and stubs replay byte-identically. Browser-only. *)
 
-open Js_of_ocaml
 module Msg = Fennec_ddp.Message
 module MS = Fennec_pulse_live.Merge_store
 module Live = Fennec_pulse_live.Live
@@ -26,10 +25,8 @@ module Outbox = Fennec_pulse_live.Outbox
 (* the key the SSR embedded this subscription's hydration docs under (Fur's seed table) *)
 let seed_key name params = "ddp:" ^ Publication.key name params
 
-let set_timeout cb ms =
-  ignore
-    (Js.Unsafe.fun_call (Js.Unsafe.pure_js_expr "setTimeout")
-       [| Js.Unsafe.inject (Js.wrap_callback cb); Js.Unsafe.inject ms |])
+let after seconds f = let (_ : unit -> unit) = Fur_platform.set_timeout seconds f in ()
+let say how what = ignore (Fur_js.call (Fur_js.get Fur_js.window "console") how [| Fur_js.text what |])
 
 (* one deduped subscription: identical (name, params) share this state (and its [ready] signal),
    refcounted so the server sub is torn down only when the last holder stops. [name]/[params] are
@@ -80,25 +77,19 @@ type t = {
   mutable persist_scheduled : bool; (* the snapshot debounce flag *)
   dirty_subs : (string, unit) Hashtbl.t; (* sub ids touched since the last snapshot flush *)
   mutable closed : bool; (* set by [close]: stops the reconnect loop (and lets a fired timer bail) *)
-  mutable ws : Js.Unsafe.any option; (* the live socket, so [close] can shut it *)
+  mutable ws : Fur_js.t option; (* the live socket, so [close] can shut it *)
 }
 
 (* the outbox storage key is TAB-scoped (a sessionStorage-persisted suffix): two tabs sharing one
    persist namespace must not clobber or double-execute each other's pending writes — sessionStorage
    is per-tab and survives that tab's reloads, exactly the right lifetime *)
 let outbox_key () =
-  let ss k = try
-      Js.Optdef.case (Dom_html.window##.sessionStorage) (fun () -> None)
-        (fun st -> Js.Opt.case (st##getItem (Js.string k)) (fun () -> None) (fun v -> Some (Js.to_string v)))
-    with _ -> None
-  in
-  match ss "fennec:tab" with
+  let name = "fennec:tab" in
+  match Kv.Tab.get name with
   | Some id -> "outbox:" ^ id
   | None ->
-      let id = string_of_int (int_of_float (Js.to_float (Js.Unsafe.eval_string "Math.random()*1e9"))) in
-      (try Js.Optdef.iter (Dom_html.window##.sessionStorage) (fun st ->
-           st##setItem (Js.string "fennec:tab") (Js.string id))
-       with _ -> ());
+      let id = Query.Id.random_id () in
+      Kv.Tab.put name id;
       "outbox:" ^ id
 
 (* persist the outbox NOW (writes are precious; no debounce) *)
@@ -117,10 +108,8 @@ let persist_one t ns key (st : sub_state) =
   if String.length payload > _snapshot_budget then begin
     if not (Hashtbl.mem _budget_warned key) then begin
       Hashtbl.replace _budget_warned key ();
-      Firebug.console##warn
-        (Js.string
-           ("fennec/persist: snapshot for '" ^ key
-          ^ "' exceeds the per-sub budget — not persisted (live behavior unchanged; window the publication)"))
+      say "warn"
+        ("fennec/persist: snapshot for '" ^ key ^ "' exceeds the per-sub budget — not persisted (live behavior unchanged; window the publication)")
     end
   end
   else Kv.put ~ns ("sub:" ^ key) payload
@@ -152,11 +141,9 @@ let mark_dirty t = function
 let schedule_persist t =
   if t.persist <> None && not t.persist_scheduled then begin
     t.persist_scheduled <- true;
-    set_timeout
-      (fun () ->
+    after 1. (fun () ->
         t.persist_scheduled <- false;
         if not t.closed then persist_subs t)
-      1_000
   end
 
 let set_refusal t st refusal =
@@ -182,7 +169,7 @@ let mark_refused t id (e : Msg.error) =
     MS.sub_stopped (Live.store t.live) id;
     Fur.set st.ready_sig false;
     set_refusal t st (Some (e.code, reason));
-    Firebug.console##error (Js.string (Printf.sprintf "fennec: the subscription to %S is refused (%s): %s" st.name e.code reason))
+    say "error" (String.concat "" [ "fennec: the subscription to \""; st.name; "\" is refused ("; e.code; "): "; reason ])
 
 (* Re-send a [Sub] for every active subscription over [send], with the v2 delta-resync payload (WHAT
    WE HOLD) when the server is v2 — the server then skips matching docs and, at [ready], emits explicit
@@ -228,7 +215,7 @@ let handle t raw =
   t.awaiting_pong <- false;
   (* any inbound traffic proves the link is alive *)
   match try Some (Msg.decode raw) with _ -> None with
-  | None -> Firebug.console##warn (Js.string ("fennec/ddp: dropped an undecodable frame: " ^ raw))
+  | None -> say "warn" ("fennec/ddp: dropped an undecodable frame: " ^ raw)
   | Some m ->
       let box = Live.store t.live in
       if Fennec_pulse_live.Wire_route.apply_delta box m then begin
@@ -321,58 +308,11 @@ let send_method t ~name ~params ~random_seed (resolve : (Bson.t, string * string
 
 (* the PWA head snippet plants <meta name="fennec-persist">: persistence turns on ADAPTIVELY when
    the app is a PWA, with zero client code — the explicit ?persist still overrides *)
-let auto_persist () : string option =
-  try
-    Js.Opt.case
-      (Dom_html.document##querySelector (Js.string "meta[name=fennec-persist]"))
-      (fun () -> None)
-      (fun el -> Js.Opt.case (el##getAttribute (Js.string "content")) (fun () -> None) (fun v -> Some (Js.to_string v)))
-  with _ -> None
-
-(* ---- the built-in status chrome (A2) ----------------------------------------------------------
-   One small fixed-position element rendering the three states every offline-capable app needs:
-   "offline / reconnecting", "saving… (N)", and "update available → reload". Auto-mounted in PWA
-   mode (persistence on) unless [~chrome:false]; styleable via CSS variables (--fennec-chrome-bg /
-   -fg / -font); hidden whenever everything is fine. Userland writes NOTHING. *)
-let mount_chrome t =
-  try
-    let doc = Dom_html.document in
-    let el = doc##createElement (Js.string "div") in
-    el##setAttribute (Js.string "class") (Js.string "fennec-chrome");
-    el##setAttribute (Js.string "style")
-      (Js.string
-         "position:fixed;bottom:12px;left:50%;transform:translateX(-50%);z-index:99999;display:none;          padding:6px 14px;border-radius:999px;font:13px var(--fennec-chrome-font,system-ui);          background:var(--fennec-chrome-bg,#111c);color:var(--fennec-chrome-fg,#fff);          backdrop-filter:blur(4px);cursor:default");
-    Dom.appendChild doc##.body el;
-    let update_waiting = ref false in
-    let render () =
-      let st = Fur.get t.status_sig in
-      let pending = Fur.get t.pending_sig in
-      let text, show, clickable =
-        if !update_waiting then ("Update available — tap to reload", true, true)
-        else
-          match st with
-          | `Connected when pending > 0 -> (Printf.sprintf "Saving… (%d)" pending, true, false)
-          | `Connected -> ("", false, false)
-          | `Connecting -> ("Connecting…", true, false)
-          | `Waiting ->
-              ((if pending > 0 then Printf.sprintf "Offline — %d change(s) queued" pending else "Offline"),
-               true, false)
-      in
-      el##.textContent := Js.some (Js.string text);
-      el##.style##.display := Js.string (if show then "block" else "none");
-      el##.style##.cursor := Js.string (if clickable then "pointer" else "default")
-    in
-    let (_ : unit -> unit) = Fur.watch render in
-    ignore
-      (Js.Unsafe.meth_call Dom_html.window "addEventListener"
-         [| Js.Unsafe.inject (Js.string "fennec:sw-update");
-            Js.Unsafe.inject (Js.wrap_callback (fun _ -> update_waiting := true; render ())) |]);
-    el##.onclick :=
-      Dom_html.handler (fun _ ->
-          if !update_waiting then
-            ignore (Js.Unsafe.eval_string "window.__fennecApplyUpdate && window.__fennecApplyUpdate()");
-          Js._true)
-  with _ -> () (* chrome is an enhancement — never let it break the app *)
+let auto_persist () =
+  match Fur_js.find "meta[name=fennec-persist]" with
+  | Some it -> Fur_js.attribute it "content"
+  | None -> None
+  | exception _ -> None (* a program without a page, as node runs it *)
 
 (* B1: frame-coalesced reactivity — schedule recomputes on animation frames so a burst of deltas
    (replay, resync, hot feed) is ONE re-render per collection per frame. Installed once. *)
@@ -384,22 +324,16 @@ let _raf_installed = ref false
    no live data at all — logins rendered (they flush on a microtask) while every collection view
    stayed empty. So each flush races rAF against a short timer and runs ONCE, whichever fires first:
    a visible page keeps per-frame coalescing; a hidden one still applies its data. *)
-let raf_fallback_ms = 100
+let raf_fallback = 0.1
 
 let install_raf_scheduler () =
   if not !_raf_installed then begin
     _raf_installed := true;
     Live.set_scheduler (fun k ->
         let ran = ref false in
-        let once = Js.wrap_callback (fun _ -> if not !ran then (ran := true; k ())) in
-        ignore
-          (Js.Unsafe.fun_call
-             (Js.Unsafe.pure_js_expr
-                "(window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : function(f){setTimeout(f,16)})")
-             [| Js.Unsafe.inject once |]);
-        ignore
-          (Js.Unsafe.fun_call (Js.Unsafe.pure_js_expr "setTimeout")
-             [| Js.Unsafe.inject once; Js.Unsafe.inject raf_fallback_ms |]))
+        let once () = if not !ran then (ran := true; k ()) in
+        ignore (Fur_js.call Fur_js.window "requestAnimationFrame" [| Fur_js.callback (fun _ -> once ()) |]);
+        after raf_fallback once)
   end
 
 (* the ONE page connection — a browser page talks to one server, so [connect] records it as the
@@ -410,25 +344,16 @@ let default_opt () = !_default
 (* the DDP frame log — Meteor's DDP-inspector, built in: [localStorage["fennec.ddp.debug"] = "1"] (then
    reload) prints every frame in both directions to the console, ↑ out / ↓ in. Read ONCE per
    connection, so it costs a bool test per frame when off. *)
-let frame_log_enabled () =
-  try
-    Js.Opt.case
-      (Js.Unsafe.meth_call (Js.Unsafe.get Dom_html.window (Js.string "localStorage")) "getItem"
-         [| Js.Unsafe.inject (Js.string "fennec.ddp.debug") |])
-      (fun () -> false)
-      (fun v -> let v = Js.to_string v in v <> "" && v <> "0")
-  with _ -> false
+let frame_log_enabled () = match Kv.Page.get "fennec.ddp.debug" with None | Some ("" | "0") -> false | Some _ -> true
+let log_frame dir frame = say "debug" (String.concat " " [ "fennec/ddp"; dir; frame ])
 
-let log_frame dir frame = Firebug.console##debug (Js.string ("fennec/ddp " ^ dir ^ " " ^ frame))
+let shut t = Option.iter (fun ws -> try ignore (Fur_js.call ws "close" [||]) with _ -> ()) t.ws
 
 let connect ?(path = "/websocket") ?persist ?chrome () : t =
   install_raf_scheduler ();
   let persist = match persist with Some _ as p -> p | None -> auto_persist () in
-  let loc = Js.Unsafe.get Dom_html.window (Js.string "location") in
-  let protocol = Js.to_string (Js.Unsafe.get loc (Js.string "protocol")) in
-  let host = Js.to_string (Js.Unsafe.get loc (Js.string "host")) in
-  let scheme = if protocol = "https:" then "wss://" else "ws://" in
-  let url = scheme ^ host ^ path in
+  let location name = Fur_js.(to_text (get (get window "location") name)) in
+  let url = String.concat "" [ (if location "protocol" = "https:" then "wss://" else "ws://"); location "host"; path ] in
   let t =
     { live = Live.create (); subs = Hashtbl.create 16; by_id = Hashtbl.create 16;
       subc = 0; methodc = 0; session_id = None; methods_pending = Hashtbl.create 16; unacked = [];
@@ -469,29 +394,21 @@ let connect ?(path = "/websocket") ?persist ?chrome () : t =
      queueing raw frames would only double-send. [send_if_open] silently drops when not open. *)
   let is_open = ref false in
   let frame_log = frame_log_enabled () in
-  let backoff_ms = ref 500 in (* exponential, capped at 30s; reset on a clean open *)
-  let set_timeout cb ms =
-    ignore
-      (Js.Unsafe.fun_call (Js.Unsafe.pure_js_expr "setTimeout")
-         [| Js.Unsafe.inject (Js.wrap_callback cb); Js.Unsafe.inject ms |])
-  in
-  let force_close () =
-    match t.ws with Some ws -> (try ignore (Js.Unsafe.meth_call ws "close" [||]) with _ -> ()) | None -> ()
-  in
+  let backoff = ref 0.5 in (* seconds: exponential, capped at 30; reset on a clean open *)
   let rec open_socket () =
     is_open := false;
     Fur.set t.status_sig `Connecting;
-    let ws = Js.Unsafe.new_obj (Js.Unsafe.pure_js_expr "WebSocket") [| Js.Unsafe.inject (Js.string url) |] in
-    t.ws <- Some (Js.Unsafe.inject ws);
+    let ws = Jsoo_runtime.Js.new_obj (Fur_js.get Fur_js.window "WebSocket") [| Fur_js.text url |] in
+    let on name f = Fur_js.set ws name (Fur_js.callback f) in
+    t.ws <- Some ws;
     let raw str =
       if frame_log then log_frame "↑" str;
-      ignore (Js.Unsafe.meth_call ws "send" [| Js.Unsafe.inject (Js.string str) |])
+      ignore (Fur_js.call ws "send" [| Fur_js.text str |])
     in
     t.send_if_open <- (fun str -> if !is_open then raw str);
-    Js.Unsafe.set ws (Js.string "onopen")
-      (Dom.handler (fun _ ->
+    on "onopen" (fun _ ->
            is_open := true;
-           backoff_ms := 500; (* connected — reset the backoff *)
+           backoff := 0.5; (* connected — reset the backoff *)
            Fur.set t.status_sig `Connected;
            raw (Msg.encode (Msg.Connect { session = t.session_id; version = "1"; support = [ "1" ] }));
            (* resubscribe + resync every live subscription. Against a v2 server (the fennecUser
@@ -502,27 +419,22 @@ let connect ?(path = "/websocket") ?persist ?chrome () : t =
               Msg.User identity-change path — see resubscribe_all.) *)
            resubscribe_all t ~send:raw;
            (* flush the offline buffer: every unacknowledged method, oldest first, verbatim *)
-           List.iter (fun (_, frame) -> raw frame) (List.rev t.unacked);
-           Js._true));
-    Js.Unsafe.set ws (Js.string "onmessage")
-      (Dom.handler (fun ev ->
-           let data = Js.to_string (Js.Unsafe.get ev (Js.string "data")) in
+           List.iter (fun (_, frame) -> raw frame) (List.rev t.unacked));
+    on "onmessage" (fun ev ->
+           let data = Fur_js.(to_text (get ev "data")) in
            if frame_log then log_frame "↓" data;
-           handle t data;
-           Js._true));
+           handle t data);
     (* a dropped socket → reconnect with backoff (the browser fires onclose after an error too) *)
-    Js.Unsafe.set ws (Js.string "onclose")
-      (Dom.handler (fun _ ->
+    on "onclose" (fun _ ->
            is_open := false;
            Fur.set t.status_sig `Waiting;
            (* don't reconnect once [close] was called; a timer scheduled just before [close] also
               re-checks the flag when it fires, so a finished client never reopens a socket *)
            if not t.closed then begin
-             let delay = !backoff_ms in
-             backoff_ms := min (delay * 2) 30_000;
-             set_timeout (fun () -> if not t.closed then open_socket ()) delay
-           end;
-           Js._true))
+             let delay = !backoff in
+             backoff := Float.min (delay *. 2.) 30.;
+             after delay (fun () -> if not t.closed then open_socket ())
+           end)
   in
   open_socket ();
   (* HEARTBEAT: silent network death (wifi gone — no FIN, no onclose) would leave the client
@@ -534,19 +446,14 @@ let connect ?(path = "/websocket") ?persist ?chrome () : t =
       (if !is_open then begin
          t.awaiting_pong <- true;
          t.send_if_open (Msg.encode (Msg.Ping { id = None }));
-         set_timeout
-           (fun () -> if (not t.closed) && !is_open && t.awaiting_pong then force_close ())
-           10_000
+         after 10. (fun () -> if (not t.closed) && !is_open && t.awaiting_pong then shut t)
        end);
-      set_timeout heartbeat 15_000
+      after 15. heartbeat
     end
   in
-  set_timeout heartbeat 15_000;
+  after 15. heartbeat;
   (* the status chrome: on by default in PWA mode (persistence active), explicit ~chrome overrides *)
-  (match chrome with
-  | Some true -> mount_chrome t
-  | Some false -> ()
-  | None -> if persist <> None then mount_chrome t);
+  if Option.value chrome ~default:(persist <> None) then Status_chip.mount ~status:t.status_sig ~pending:t.pending_sig;
   t
 
 (* tear the client down: stop reconnecting, drop any running simulations (their methods can never
@@ -560,7 +467,7 @@ let close t =
   t.closed <- true;
   Hashtbl.iter (fun _ simid -> MS.sub_stopped (Live.store t.live) simid) t.sims;
   Hashtbl.reset t.sims;
-  match t.ws with Some ws -> (try ignore (Js.Unsafe.meth_call ws "close" [||]) with _ -> ()) | None -> ()
+  shut t
 
 let subscribe t ~name ?(params = []) () : subscription =
   let key = Publication.key name params in
@@ -666,18 +573,17 @@ let call_m t (m : ('a, 'r) Method.t) (a : 'a) : ('r, string * string) result opt
       (* a throwing stub is logged and skipped — the call still went to the server (truth) *)
       (try stub (Fennec_pulse_live.Sim.writes (Live.store t.live) ~sim:simid ~seed) a
        with e ->
-         Firebug.console##warn
-           (Js.string ("fennec/method: stub failed (simulation skipped): " ^ Printexc.to_string e)));
+         say "warn" ("fennec/method: stub failed (simulation skipped): " ^ Printexc.to_string e));
       Hashtbl.replace t.sims mid simid);
   sig_
 
 (* SSR-only concept: the browser receives data over the live socket, not a publication registry *)
 let publish ~name (_ : Bson.t list -> (string * Bson.t list) list) = ignore name
 
-let documents t name = Live.find t.live name ()
+let documents t name = (Live.find [@alert "-deprecated"]) t.live name ()
 
 (* what a raw selector asks is not known before, see [Query.Vocabulary] *)
-let find t = Query.Vocabulary.whole (); Live.find t.live
+let find t = Query.Vocabulary.whole (); (Live.find [@alert "-deprecated"]) t.live
 let find_c t = Live.find_c t.live
 let find_p t = Live.find_p t.live
 let aggregate t = Live.aggregate t.live

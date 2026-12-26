@@ -27,10 +27,10 @@ let%test_unit "a missing asset is waited for while its directory changes, a page
   Fun.protect ~finally:(fun () -> (try Sys.remove file with Sys_error _ -> ()); Unix.rmdir root) (fun () ->
       let naps = ref 0 in
       let sleep s =
+        Unix.sleepf s;
         incr naps;
-        (* created on the third look, its content there on the sixth, as a copy in progress is *)
-        if !naps = 3 || !naps = 6 then Out_channel.with_open_bin file (fun oc -> if !naps = 6 then output_string oc "js");
-        Unix.sleepf s
+        (* created before the third look, written to before each one, and its content there before the sixth, as a copy in progress is *)
+        if !naps >= 3 && !naps <= 6 then Out_channel.with_open_bin file (fun oc -> output_string oc (if !naps = 6 then "js" else "j"))
       in
       await ~sleep ~root "main.js";
       Hunt_unit.check "it was served whole" (In_channel.with_open_bin file In_channel.input_all = "js");

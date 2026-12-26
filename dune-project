@@ -55,9 +55,7 @@
   (eio_main
    (>= 1.2))
   fur
-  (js_of_ocaml
-   (>= 6.3.2))
-  (js_of_ocaml-ppx
+  (js_of_ocaml-compiler
    (>= 6.3.2))
   (mirage-crypto
    (>= 2.4.1))

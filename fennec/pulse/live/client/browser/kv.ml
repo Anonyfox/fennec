@@ -1,45 +1,31 @@
-(* Namespaced persistent K/V over localStorage — the PWA persistence store. SYNCHRONOUS on purpose:
-   restores happen at exact points in the client's boot/subscribe flow (no async races to reason
-   about), which is what makes the offline-restore semantics provable. The tradeoff is the ~5MB
-   browser quota — right-sized for "the data you were subscribed to + the write outbox"; an
-   IndexedDB backend is the named seam if an app outgrows it (it would need this interface to go
-   async, so it is a deliberate later decision, not a swap). All ops are total: quota overflows and
-   privacy-mode failures degrade to no-ops (persistence is an enhancement, never a crash). *)
+(* What the browser keeps, for the data of an app that works offline. It is SYNCHRONOUS on purpose: what is restored is there at an
+   exact point of the start and of a subscription, so there is no race to reason about. A browser gives an app about 5 MB of it, enough
+   for what it is subscribed to and what it has not sent yet. Whatever fails, with a full store or in a private window, does nothing:
+   an app never stops because of it. *)
 
-open Js_of_ocaml
+module Store (At : sig
+  val name : string
+end) =
+struct
+  open Fur_js
 
-let lskey ~ns key = "fennec:" ^ ns ^ ":" ^ key
+  let ask f otherwise = try f (get window At.name) with _ -> otherwise
+  let get key = ask (fun store -> Option.map to_text (there (call store "getItem" [| text key |]))) None
+  let put key value = ask (fun store -> ignore (call store "setItem" [| text key; text value |])) ()
+  let remove key = ask (fun store -> ignore (call store "removeItem" [| text key |])) ()
+  let keys () = ask (fun store -> List.filter_map (fun i -> Option.map to_text (there (call store "key" [| number (float_of_int i) |]))) (List.init (int_of_float (to_number (Fur_js.get store "length"))) Fun.id)) []
+end
 
-let get ~ns key : string option =
-  try
-    Js.Optdef.case
-      (Dom_html.window##.localStorage)
-      (fun () -> None)
-      (fun st -> Js.Opt.case (st##getItem (Js.string (lskey ~ns key))) (fun () -> None) (fun v -> Some (Js.to_string v)))
-  with _ -> None
+(* for all pages of the app, and until somebody takes it away *)
+module Page = Store (struct let name = "localStorage" end)
 
-let put ~ns key (v : string) : unit =
-  try
-    Js.Optdef.iter (Dom_html.window##.localStorage) (fun st ->
-        st##setItem (Js.string (lskey ~ns key)) (Js.string v))
-  with _ -> () (* quota / privacy mode: persistence silently off *)
+(* for this tab, also when it loads the page again *)
+module Tab = Store (struct let name = "sessionStorage" end)
 
-let del ~ns key : unit =
-  try Js.Optdef.iter (Dom_html.window##.localStorage) (fun st -> st##removeItem (Js.string (lskey ~ns key)))
-  with _ -> ()
+let under ns = "fennec:" ^ ns ^ ":"
+let get ~ns key = Page.get (under ns ^ key)
+let put ~ns key value = Page.put (under ns ^ key) value
+let del ~ns key = Page.remove (under ns ^ key)
 
-(* wipe the whole namespace — the identity-change hook (logout must not leak a user's cache) *)
-let purge ~ns : unit =
-  try
-    Js.Optdef.iter (Dom_html.window##.localStorage) (fun st ->
-        let prefix = "fennec:" ^ ns ^ ":" in
-        let plen = String.length prefix in
-        let doomed = ref [] in
-        let n = st##.length in
-        for i = 0 to n - 1 do
-          Js.Opt.iter (st##key i) (fun k ->
-              let k = Js.to_string k in
-              if String.length k >= plen && String.sub k 0 plen = prefix then doomed := k :: !doomed)
-        done;
-        List.iter (fun k -> st##removeItem (Js.string k)) !doomed)
-  with _ -> ()
+(* all of it, when somebody else logs in: nobody gets to see what was there for another one *)
+let purge ~ns = List.iter (fun key -> if String.starts_with ~prefix:(under ns) key then Page.remove key) (Page.keys ())

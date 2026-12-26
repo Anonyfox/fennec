@@ -37,8 +37,7 @@ depends: [
   "eio" {>= "1.2"}
   "eio_main" {>= "1.2"}
   "fur"
-  "js_of_ocaml" {>= "6.3.2"}
-  "js_of_ocaml-ppx" {>= "6.3.2"}
+  "js_of_ocaml-compiler" {>= "6.3.2"}
   "mirage-crypto" {>= "2.4.1"}
   "mirage-crypto-ec" {>= "2.4.1"}
   "mirage-crypto-pk" {>= "2.4.1"}

@@ -22,4 +22,4 @@
  (modes js)
  (enabled_if %{bin-available:node})
  (libraries fur fur.client fur.platform.browser fennec.pulse.live.client
-  fennec.pulse.live.client.browser fennec.pulse.sift fennec.accounts.client js_of_ocaml))
+  fennec.pulse.live.client.browser fennec.pulse.sift fennec.accounts.client js_of_ocaml-compiler.runtime))

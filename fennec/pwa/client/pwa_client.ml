@@ -4,24 +4,18 @@
    registration script). The UI's whole update flow is:
      if Fur.get (Pwa_client.update_available ()) then <button onClick=Pwa_client.apply_update>… *)
 
-open Js_of_ocaml
+open Fur_js
 
-let _update_sig : bool Fur.signal option ref = ref None
+let waiting : bool Fur.signal Lazy.t =
+  lazy
+    (let there_is = Fur.signal false in
+     let (_ : unit -> unit) = listen window "fennec:sw-update" (fun _ -> Fur.set there_is true) in
+     there_is)
 
-(* a Fur signal that flips to [true] once a new app version is installed and waiting *)
-let update_available () : bool Fur.signal =
-  match !_update_sig with
-  | Some s -> s
-  | None ->
-      let s = Fur.signal false in
-      _update_sig := Some s;
-      ignore
-        (Js.Unsafe.meth_call Dom_html.window "addEventListener"
-           [| Js.Unsafe.inject (Js.string "fennec:sw-update");
-              Js.Unsafe.inject (Js.wrap_callback (fun _ -> Fur.set s true)) |]);
-      s
+let update_available () = Lazy.force waiting
 
 (* swap to the waiting worker and reload — call only on user confirmation (a silent mid-session
    swap could mix bundle versions) *)
-let apply_update () : unit =
-  ignore (Js.Unsafe.eval_string "window.__fennecApplyUpdate && window.__fennecApplyUpdate()")
+let apply_update () =
+  let name = "__fennecApplyUpdate" in
+  if Option.is_some (there (get window name)) then ignore (call window name [||])
