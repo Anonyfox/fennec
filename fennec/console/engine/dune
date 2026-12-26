@@ -25,4 +25,6 @@
  (preprocess
   (pps untested))
  (instrumentation
-  (backend hunt.ppx)))
+  (backend hunt.ppx))
+ (flags
+  (:standard -open Fennec_pulse_sift_ppx_rules)))

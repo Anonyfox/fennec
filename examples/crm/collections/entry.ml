@@ -18,4 +18,4 @@ type t = {
 let () = [%index den; at; batch]
 
 (* a den's timeline — the den's id *)
-let of_den = Publication.define "den.timeline" ~params:(Sift.a1 Sift.string)
+let of_den = Pulse.Publication.define "den.timeline" ~params:(Sift.a1 Sift.string)

@@ -18,4 +18,6 @@
  (preprocess
   (pps untested))
  (instrumentation
-  (backend hunt.ppx)))
+  (backend hunt.ppx))
+ (flags
+  (:standard -open Fennec_accounts_primitives -open Fennec_bson -open Fennec_pulse_sift -open Fennec_pulse_method -open Fennec_pulse_live_client)))

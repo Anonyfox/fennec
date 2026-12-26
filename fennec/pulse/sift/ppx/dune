@@ -5,4 +5,7 @@
  (name sift_ppx)
  (public_name fennec.pulse.sift.ppx)
  (kind ppx_rewriter)
- (libraries fennec.pulse.sift.ppx.rules ppxlib))
+ (ppx_runtime_libraries fennec.names)
+ (libraries fennec.pulse.sift.ppx.rules ppxlib)
+ (flags
+  (:standard -open Fennec_pulse_sift_ppx_rules)))

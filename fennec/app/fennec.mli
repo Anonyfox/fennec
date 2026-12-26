@@ -47,6 +47,9 @@ module Mail = Fennec_mail
     isomorphic client [Pulse] — [subscribe], [call], [status] — is already in scope.) *)
 module Pulse = Fennec_pulse_app
 
+(** An app that can be installed and works without a connection: its manifest and its service worker, made from what the app serves. *)
+module Pwa = Fennec_pwa
+
 (** Sift — the shape language: one codec per model drives validation, BSON/JSON, typed filters, and
     the [$jsonSchema] the database enforces (see [burrow.sift]). Re-exported so
     hand-written codecs and form/resource signatures need no second dep. *)

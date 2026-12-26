@@ -5,7 +5,7 @@
     is silently empty.
 
     {[ (* collections/message.ml: shared *)
-       let in_room = Publication.define "room.messages" ~params:Sift.(a2 string int)   (* room, how many *)
+       let in_room = Pulse.Publication.define "room.messages" ~params:Sift.(a2 string int)   (* room, how many *)
        (* server: *)
        Pulse.publish_with Message.in_room Message.collection
          ~where:(fun ~user_id:_ (room, _) -> Message.([%q room = room]))

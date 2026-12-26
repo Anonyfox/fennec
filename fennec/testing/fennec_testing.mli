@@ -13,6 +13,13 @@
     Workflows, collections, reactions and the scheduler are called like ordinary functions; a method is
     called as a user with {!call}. *)
 
+(** {2 The names of an app}
+
+    As in its own files, for a test that looks at what is stored. *)
+
+module Sift = Fennec_pulse_sift.Sift
+module Bson = Fennec_bson.Bson
+
 (** [run f] boots the data layer the way [Fennec.serve] does and runs [f] inside it:
     - the store is a fresh embedded engine in a temp dir ([burrow://…], what [fennec dev] and a
       single-box deploy run) — removed when the program exits, pass or fail. [?db], else

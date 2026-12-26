@@ -9,12 +9,12 @@
     {!Pwa_client.apply_update} swaps and reloads.
 
     {[ (* one declaration → manifest + SW (via {!paw}) + the <head> snippet (via {!head_html}) *)
-       let web_pwa = Pwa.v "Fennec Site" ~theme_color:"#0f172a"
+       let web_pwa = Fennec.Pwa.v "Fennec Site" ~theme_color:"#0f172a"
                        ~icons:[ Pwa.icon ~sizes:"512x512" "/icon-512.png" ]
 
        let web =
          Endpoint.make ~name:"web" ~hosts:[ "*" ] ()
-         |> Endpoint.pipe [ Pwa.paw web_pwa ~assets:Assets.lookup ~precache:[ "/_apps/web/main.js" ] ]
+         |> Endpoint.pipe [ Fennec.Pwa.paw web_pwa ~assets:Assets.lookup ~precache:[ "/_apps/web/main.js" ] ]
          |> Endpoint.app
               (Fur_ssr.handler ~styles:Site_styles.css ~head_extra:(Pwa.head_html web_pwa)
                  ~mounts:[ Web_app.Routes.mount ]) ]} *)

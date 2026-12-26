@@ -1,0 +1,10 @@
+; The names of Fennec that every file of an app has in front of it. The ppx opens them, so an app lists nothing for them. Aliases only:
+; what a program does not name is not linked, so no page is larger for it.
+
+(library
+ (name fennec_names)
+ (public_name fennec.names)
+ (modes byte native)
+ (libraries fennec.bson fennec.pulse.sift fennec.pulse.live.client fennec.fur.form)
+ (flags
+  (:standard -no-alias-deps)))

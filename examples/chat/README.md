@@ -38,7 +38,7 @@ fennec test browser        # THE proof: two isolated browsers, two foxes, one li
   chip instead of moving you; the chip, or sending one yourself, takes you back down.
 - **See the compensation:** open `/?slow=1` in a dev build and each send's server reply is held 1.5 s —
   the howl is on screen at once, dimmed, then settles (`Who.dev_delay`; release builds ignore it).
-- **Installable, honestly offline.** `server.ml` declares the PWA once (`Pwa.v`): the manifest, a
+- **Installable, honestly offline.** `server.ml` declares the PWA once (`Fennec.Pwa.v`): the manifest, a
   service worker precaching the bundle and icons, and the head snippet are generated. Declaring it also
   makes the page's socket persist itself — subscriptions snapshot locally, so a reload (or an offline
   start) paints the dens, recent howls and you at once, buffered sends survive, and a built-in chip says

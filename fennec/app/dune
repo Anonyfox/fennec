@@ -16,6 +16,7 @@
   fur.server
   fennec.mail
   fennec.web
+  fennec.pwa
   fennec.pulse.sift
   fennec.pulse.workflow
   fennec.pulse.app
@@ -32,4 +33,6 @@
  (preprocess
   (pps untested))
  (instrumentation
-  (backend hunt.ppx)))
+  (backend hunt.ppx))
+ (flags
+  (:standard -open Fennec_bson -open Fennec_pulse_sift)))

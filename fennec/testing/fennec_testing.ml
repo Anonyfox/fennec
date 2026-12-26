@@ -1,6 +1,9 @@
 (* The data layer under test: Fennec.serve's boot without the server, on a store that is gone when the
    program exits. *)
 
+module Sift = Sift
+module Bson = Bson
+
 let rec remove path =
   match (Unix.lstat path).st_kind with
   | S_DIR ->

@@ -90,7 +90,7 @@ let publications () =
   (* your own packs — the switcher; by membership, straight from accounts *)
   Pulse.publish Pack.collection ~name:"packs.mine" ~where:(fun ~user_id ->
       match user_id with
-      | None -> [ Filter.none ]
+      | None -> [ Pulse.Filter.none ]
       | Some uid ->
         let ids = List.map (fun (p : Pack.t) -> p.id) (Packs.of_user uid) in
         Pack.([%q List.mem id ids]));

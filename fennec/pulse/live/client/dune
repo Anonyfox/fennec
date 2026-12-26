@@ -6,7 +6,6 @@
 (library
  (name fennec_pulse_live_client)
  (public_name fennec.pulse.live.client)
- (wrapped false)
  (virtual_modules ddp_client)
  (default_implementation fennec.pulse.live.client.native)
  (modes byte native)
@@ -16,4 +15,4 @@
   burrow.core
   fennec.pulse.method fennec.pulse.sift)
  (flags
-  (:standard)))
+  (:standard -open Fennec_bson -open Fennec_pulse_sift -open Fennec_pulse_method)))

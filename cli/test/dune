@@ -38,7 +38,9 @@
 (executable
  (name test_mongo_txn)
  (modules test_mongo_txn)
- (libraries fennec_dev fennec.data fennec.bson burrow.core eio_main eio unix))
+ (libraries fennec_dev fennec.data fennec.bson burrow.core eio_main eio unix)
+ (flags
+  (:standard -open Fennec_bson)))
 
 (rule
  (alias runtest)

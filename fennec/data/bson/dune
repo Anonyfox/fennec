@@ -4,5 +4,4 @@
 (library
  (name fennec_bson)
  (public_name fennec.bson)
- (wrapped false)
  (libraries burrow.core))

@@ -14,4 +14,4 @@
   (backend hunt.ppx))
  (modes byte native)
  (flags
-  (:standard)))
+  (:standard -open Fennec_bson -open Fennec_pulse_live_client)))

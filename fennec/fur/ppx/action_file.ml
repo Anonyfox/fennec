@@ -22,7 +22,7 @@ let of_item item =
 (* the codec of what stands in a link or in one field *)
 let codec ~loc typ =
   match typ.ptyp_desc with
-  | Ptyp_constr ({ txt = Lident (("string" | "int" | "float" | "bool") as name); _ }, []) -> pexp_ident ~loc { txt = Ldot (Lident "Sift", name); loc }
+  | Ptyp_constr ({ txt = Lident (("string" | "int" | "float" | "bool") as name); _ }, []) -> pexp_ident ~loc { txt = Ldot (Ldot (Lident "Fennec_pulse_sift", "Sift"), name); loc }
   | Ptyp_constr ({ txt = Lident name; _ }, []) when name <> "t" -> evar ~loc (name ^ "_codec")
   | Ptyp_constr ({ txt = Ldot (path, name); _ }, []) when name <> "t" -> pexp_ident ~loc { txt = Ldot (path, name ^ "_codec"); loc }
   | _ -> refuse typ.ptyp_loc "in a link or in one field stands a string, an int, a float, a bool, or a closed set such as `Mate.role`"

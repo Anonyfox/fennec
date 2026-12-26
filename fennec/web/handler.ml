@@ -215,7 +215,7 @@ let%test "what a component fetches is in the page of a handler, also when the vi
   let out = resp_body (scope c (fun () -> let g = greeting "bear" in html c (Fur.h "main" [] [ Fur.comp ~cid:"bear" (fun () -> shown g); Fur.comp ~cid:"fox" (fun () -> shown (greeting "fox")) ]))) in
   contains out "hello bear" && contains out "hello fox" && not (contains out "…")
 
-type greeting = { who : string }
+type%fixture greeting = { who : string }
 
 let%fixture greeting () = Sift.(seal (record (fun who -> { who }) |> field (req "who" string) (fun g -> g.who)))
 

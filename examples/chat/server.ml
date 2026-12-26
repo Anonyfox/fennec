@@ -15,17 +15,17 @@ module Pulse = Fennec.Pulse
    network-first and falls back to the last copy offline — where the client's persisted subscriptions
    (persisted on their own, because the server declares a PWA) bring back the rooms and recent howls, honestly marked offline. *)
 let pwa =
-  Pwa.v "Yipchat" ~theme_color:"#c25b34" ~background_color:"#fbf6ec"
-    ~icons:[ Pwa.icon ~sizes:"192x192" "/icon-192.png"; Pwa.icon ~sizes:"512x512" "/icon-512.png" ]
+  Fennec.Pwa.v "Yipchat" ~theme_color:"#c25b34" ~background_color:"#fbf6ec"
+    ~icons:[ Fennec.Pwa.icon ~sizes:"192x192" "/icon-192.png"; Fennec.Pwa.icon ~sizes:"512x512" "/icon-512.png" ]
 
 let main =
   Paw.endpoint ~name:"web" ~hosts:[ "*" ] ()
   |> Paw.use
-       (Pwa.paw pwa ~assets:Assets.lookup
+       (Fennec.Pwa.paw pwa ~assets:Assets.lookup
           ~precache:[ "/_apps/den/main.js"; "/_apps/den/main.css"; "/favicon.svg"; "/icon-192.png"; "/icon-512.png" ])
   |> Paw.pipe common
   |> Paw.use (Pulse.serve_ddp ())   (* the live socket: publications + methods *)
-  |> Paw.app (Fur_ssr.handler ~styles:Yip_styles.css ~head_extra:(Pwa.head_html pwa) ~mounts:[ Den_app.Routes.mount ])
+  |> Paw.app (Fur_ssr.handler ~styles:Yip_styles.css ~head_extra:(Fennec.Pwa.head_html pwa) ~mounts:[ Den_app.Routes.mount ])
 
 (* runs once at boot, inside the runtime: what clients may subscribe to, the seed rooms, the sweep *)
 let setup () =

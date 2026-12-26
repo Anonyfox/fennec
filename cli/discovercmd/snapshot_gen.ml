@@ -31,7 +31,12 @@ let library_of_public_name = function
 
 let module_name s = String.capitalize_ascii (String.map (function '-' | '.' -> '_' | c -> c) s)
 
-let wrapped_false text = str_contains text "(wrapped false)"
+(* the names that every file of an app has in front of it: [("Fennec_pulse_sift.Sift", "Sift")] *)
+let names_of_an_app ~root =
+  let of_line line =
+    match String.split_on_char ' ' line with [ "module"; name; "="; module_ ] -> Some (module_, name) | _ -> None
+  in
+  Option.value (read_file (Filename.concat root "fennec/names/fennec_names.ml")) ~default:"" |> String.split_on_char '\n' |> List.filter_map of_line
 
 let stanza_atom name text =
   let marker = "(" ^ name in
@@ -57,23 +62,23 @@ let public_name_of_dune text =
 
 let library_name_of_dune text = stanza_atom "name" text
 
-let root_for_interface ~dune_text ~public_name ~file =
+let root_for_interface ~names ~dune_text ~public_name ~file =
   let file_root = Doc_extract.root_module_of_file file in
   if public_name = "fennec" then "Fennec"
   (* index the names userland can actually WRITE. [Pulse] is the conventional alias on both sides: on
      the server [module Pulse = Fennec_pulse_app] (publish / collection / Schedule …), in a component
-     the live client's top-level [Pulse] (connect / subscribe / call …) — both index as [Pulse]. The
+     the live client's [Pulse] of [Fennec_names] (connect / subscribe / call …) — both index as [Pulse]. The
      layers beneath keep their real names ([Fennec_pulse.*], [Fennec_pulse_live.*], [Ddp_client.*]):
      an invented [Pulse.Live.Client.x] path would be a name no user code can compile. *)
   else if public_name = "fennec.pulse.app" then "Pulse"
-  else if wrapped_false dune_text then file_root
   else
     let wrapper =
       match library_name_of_dune dune_text with
       | Some name -> module_name name
       | None -> module_name public_name
     in
-    if file_root = wrapper then wrapper else wrapper ^ "." ^ file_root
+    let whole = if file_root = wrapper then wrapper else wrapper ^ "." ^ file_root in
+    Option.value (List.assoc_opt whole names) ~default:whole
 
 (* The module names a wrapper [.mli] re-exports as public submodules — every [module Foo = …] or
    [module Foo : …] declaration. Used to index a wrapped lib's subfolder [.mli]'s (the paw shape) under
@@ -151,6 +156,7 @@ let with_models items =
 
 (* The typed documents are burrow's, under the names that an app writes: fennec/pulse/sift has them as [include Burrow_sift.Filter]. *)
 let sift_inputs ~root ~dir =
+  let names = names_of_an_app ~root in
   collect_direct (Filename.concat root "fennec/pulse/sift") ".ml"
   |> List.filter_map (fun file ->
          let includes line = if String.starts_with ~prefix:"include Burrow_sift." line then Some (Filename.extension line) else None in
@@ -158,10 +164,12 @@ let sift_inputs ~root ~dir =
          Option.map
            (fun name ->
              let of_ = String.uncapitalize_ascii (String.sub name 1 (String.length name - 1)) ^ ".mli" in
-             { package = "fennec"; library = "fennec.pulse.sift"; root = module_of_file file; file = Filename.concat dir ("sift/" ^ of_) })
+             { package = "fennec"; library = "fennec.pulse.sift"; root = (let whole = "Fennec_pulse_sift." ^ module_of_file file in Option.value (List.assoc_opt whole names) ~default:whole);
+               file = Filename.concat dir ("sift/" ^ of_) })
            shown)
 
 let interface_inputs ~root =
+  let names = names_of_an_app ~root in
   let dunes = collect [] root "dune" in
   List.concat_map
     (fun dune ->
@@ -181,7 +189,7 @@ let interface_inputs ~root =
         let direct_inputs =
           List.map
             (fun file ->
-              { package; library; root = root_for_interface ~dune_text ~public_name ~file; file })
+              { package; library; root = root_for_interface ~names ~dune_text ~public_name ~file; file })
             direct
         in
         (* A wrapped lib with [(include_subdirs …)] keeps its submodule [.mli]'s in subfolders under ONE
@@ -772,10 +780,12 @@ let reroot_aliased_once (inputs : interface_input list) =
               (fun (a, b) ->
                 (* another library of the SAME package: a facade re-exporting another package's module
                    ([module Bson = Bson] in accounts.mli) doesn't own it — it keeps its package's home *)
-                let target (j : interface_input) =
-                  j.library <> i.library && j.package = i.package && (j.root = b || starts_with j.root (b ^ "."))
-                in
-                if List.exists target inputs then Some (b, i.root ^ "." ^ a) else None)
+                let others = List.filter (fun (j : interface_input) -> j.library <> i.library && j.package = i.package) inputs in
+                let is_it (j : interface_input) = j.root = b || starts_with j.root (b ^ ".") in
+                (* or a module of a library that the facade's own library has opened *)
+                let is_opened (j : interface_input) = String.ends_with ~suffix:("." ^ b) j.root && not (is_entry_point j.root) in
+                if List.exists is_it others then Some (b, i.root ^ "." ^ a)
+                else Option.map (fun (j : interface_input) -> (j.root, i.root ^ "." ^ a)) (List.find_opt is_opened others))
               (Doc_extract.module_aliases text)
           | None -> [])
       inputs

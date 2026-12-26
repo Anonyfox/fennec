@@ -21,6 +21,15 @@
 
        let () = Fennec.serve ~on_start:setup [ web ] ]} *)
 
+(** What the browser watches live, by its name and the types of its parameters. *)
+module Publication = Fennec_pulse_method.Publication
+
+(** What a method takes and gives, declared once for both sides. *)
+module Method = Fennec_pulse_method.Method
+
+(** Conditions on what is stored, as [[%q …]] makes them. {!Filter.none} is met by nothing. *)
+module Filter = Fennec_pulse_sift.Filter
+
 (** The production backend (mem-or-mongo, chosen by the global Mongo env). *)
 module D = Fennec_data
 
@@ -130,7 +139,7 @@ val publish :
   unit
 
 (** [publish_with p def] — a publication whose subscriptions carry typed params, declared once as a
-    shared {!Publication.t} ([Publication.define "room.messages" ~params:Sift.(a2 string int)]): [where]
+    shared {!Publication.t} ([Pulse.Publication.define "room.messages" ~params:Sift.(a2 string int)]): [where]
     and [limit] receive the decoded params, so the subscription's own numbers choose the window ("load
     older" re-subscribes with a bigger n: pagination by subscription). Params that don't fit the codec (a
     page of an older version) are refused with a ["422"]. Otherwise exactly {!publish}: authorized, live,

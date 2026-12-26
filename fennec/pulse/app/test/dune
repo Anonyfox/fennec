@@ -25,4 +25,6 @@
   unix
   mirage-crypto-rng.unix)
  (preprocess
-  (pps fennec.pulse.sift.ppx)))
+  (pps fennec.pulse.sift.ppx))
+ (flags
+  (:standard -open Fennec_pulse_method -open Fennec_bson -open Fennec_pulse_sift -open Fennec_pulse_live_client)))

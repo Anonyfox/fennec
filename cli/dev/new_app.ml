@@ -461,7 +461,7 @@ let add_note (text : string) : Note.t =
 
 **Publish** in `server.ml`'s `setup`: `Pulse.publish Note.collection` (add `~where:(fun ~user_id -> …)` to filter
 per user, `~fields:Note.([%fields text])` to send only a part of each document, which a component reads with
-`project`; a publication that takes params is a shared `Publication.define` value, published with
+`project`; a publication that takes params is a shared `Pulse.Publication.define` value, published with
 `Pulse.publish_with` and subscribed with `Pulse.subscribe_with`).
 
 **Read live** in a component. The page's socket opens on its own, and `!notes` changes as the server pushes:

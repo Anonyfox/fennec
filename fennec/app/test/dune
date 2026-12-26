@@ -1,3 +1,5 @@
 (test
  (name test_unusable_database)
- (libraries fennec fennec.data fennec.bson str unix eio eio_main))
+ (libraries fennec fennec.data fennec.bson str unix eio eio_main)
+ (flags
+  (:standard -open Fennec_bson)))

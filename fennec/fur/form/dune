@@ -8,7 +8,6 @@
 (library
  (name fennec_fur_form)
  (public_name fennec.fur.form)
- (wrapped false) ; expose the module as top-level [Form] (like fur.html) so .mlx writes [Form.signal]
  (modes byte native)
  (libraries fur fennec.pulse.sift)
  (inline_tests
@@ -16,4 +15,6 @@
  (preprocess
   (pps untested))
  (instrumentation
-  (backend hunt.ppx)))
+  (backend hunt.ppx))
+ (flags
+  (:standard -open Fennec_pulse_sift)))

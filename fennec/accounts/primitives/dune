@@ -11,7 +11,6 @@
 (library
  (name fennec_accounts_primitives)
  (public_name fennec.accounts.primitives)
- (wrapped false)
  (libraries fennec.bson paw fennec.mail base64 digestif unix)
  ; the PBKDF2 key stretch: one C call, the same speed in bytecode (dev) as native
  (foreign_stubs
@@ -23,4 +22,6 @@
  (preprocess
   (pps untested))
  (instrumentation
-  (backend hunt.ppx)))
+  (backend hunt.ppx))
+ (flags
+  (:standard -open Fennec_bson)))

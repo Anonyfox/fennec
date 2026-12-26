@@ -14,4 +14,6 @@
   fennec.pulse
   fennec.ddp
   fennec.bson
-  hunt))
+  hunt)
+ (flags
+  (:standard -open Fennec_bson)))

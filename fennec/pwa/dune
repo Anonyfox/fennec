@@ -8,7 +8,6 @@
 (library
  (name fennec_pwa)
  (public_name fennec.pwa)
- (wrapped false)
  (libraries paw )
  (inline_tests
   (backend hunt.ppx))

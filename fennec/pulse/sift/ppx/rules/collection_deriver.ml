@@ -8,15 +8,15 @@ let _ = Model.deriver_model
 let expand ~loc tds name =
   Collection.expand ~loc tds name
   @ [
-      [%stri let find ?where ?sort ?skip ?limit () = Ddp_client.find_c (Ddp_client.default ()) collection ?where ?sort ?skip ?limit ()];
-      [%stri let project p ?where ?sort ?skip ?limit () = Ddp_client.find_p (Ddp_client.default ()) collection p ?where ?sort ?skip ?limit ()];
-      [%stri let create v = Coll_writer.create collection v];
-      [%stri let save v = Coll_writer.save collection v];
-      [%stri let delete v = Coll_writer.delete collection v];
-      [%stri let find_one ?sort sel = Coll_writer.find_one collection ?sort sel];
-      [%stri let where ?sort ?skip ?limit sel = Coll_writer.where collection ?sort ?skip ?limit sel];
-      [%stri let all ?sort ?skip ?limit () = Coll_writer.all collection ?sort ?skip ?limit ()];
-      [%stri let count sel = Coll_writer.count collection sel];
+      [%stri let find ?where ?sort ?skip ?limit () = Fennec_pulse_live_client.Ddp_client.find_c (Fennec_pulse_live_client.Ddp_client.default ()) collection ?where ?sort ?skip ?limit ()];
+      [%stri let project p ?where ?sort ?skip ?limit () = Fennec_pulse_live_client.Ddp_client.find_p (Fennec_pulse_live_client.Ddp_client.default ()) collection p ?where ?sort ?skip ?limit ()];
+      [%stri let create v = Fennec_pulse_live_client.Coll_writer.create collection v];
+      [%stri let save v = Fennec_pulse_live_client.Coll_writer.save collection v];
+      [%stri let delete v = Fennec_pulse_live_client.Coll_writer.delete collection v];
+      [%stri let find_one ?sort sel = Fennec_pulse_live_client.Coll_writer.find_one collection ?sort sel];
+      [%stri let where ?sort ?skip ?limit sel = Fennec_pulse_live_client.Coll_writer.where collection ?sort ?skip ?limit sel];
+      [%stri let all ?sort ?skip ?limit () = Fennec_pulse_live_client.Coll_writer.all collection ?sort ?skip ?limit ()];
+      [%stri let count sel = Fennec_pulse_live_client.Coll_writer.count collection sel];
     ]
 
 (** [type t = { id : string; text : string; at : float } [@@deriving collection ~name:"notes"]] turns a

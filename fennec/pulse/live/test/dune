@@ -12,7 +12,9 @@
   fennec.bson
   hunt.unit)
  (preprocess
-  (pps hunt.ppx)))
+  (pps hunt.ppx))
+ (flags
+  (:standard -open Fennec_bson -open Fennec_pulse_sift -open Fennec_pulse_method)))
 
 ; What only a browser does, run as JavaScript.
 
@@ -22,4 +24,6 @@
  (modes js)
  (enabled_if %{bin-available:node})
  (libraries fur fur.client fur.platform.browser fennec.pulse.live.client
-  fennec.pulse.live.client.browser fennec.pulse.sift fennec.accounts.client js_of_ocaml-compiler.runtime))
+  fennec.pulse.live.client.browser fennec.pulse.sift fennec.accounts.client js_of_ocaml-compiler.runtime)
+ (flags
+  (:standard -open Fennec_bson -open Fennec_pulse_sift -open Fennec_pulse_live_client)))

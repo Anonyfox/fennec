@@ -164,7 +164,7 @@ let%test "field_attrs: an OPTIONAL field is not marked required" =
   && List.exists (fun a -> a = Fur.attr "maxlength" "200") attrs
 
 (* a model shaped like a real signup form — exercised by BOTH the reactive form and the attr builder *)
-type signup = { name : string; email : string; age : int; bio : string }
+type%fixture signup = { name : string; email : string; age : int; bio : string }
 
 (* a hand-written codec here (the lib has no ppx) — [@@deriving model] emits exactly this Fields+codec *)
 let%fixture codec () =

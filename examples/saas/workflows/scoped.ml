@@ -34,11 +34,11 @@ let require ~uid pack permission : Mate.role =
 
 (* publish a pack-scoped collection: [~pack] reads the pack out of the subscription's params, and
    [where params] — which narrows it — is only ever called for a pack the caller belongs to *)
-let publish ?sort ?limit (pub : 'p Publication.t) ~(pack : 'p -> string) def (where : 'p -> Filter.t list) =
+let publish ?sort ?limit (pub : 'p Pulse.Publication.t) ~(pack : 'p -> string) def (where : 'p -> Pulse.Filter.t list) =
   Pulse.publish_with pub def ?sort ?limit ~where:(fun ~user_id params ->
       match user_id with
       | Some uid when membership ~uid (pack params) <> None -> where params
-      | _ -> [ Filter.none ])
+      | _ -> [ Pulse.Filter.none ])
 
 (* /p/<pack>/… — the pack in the URL becomes the request's org context, or it doesn't exist for you *)
 let paw : Paw.t =

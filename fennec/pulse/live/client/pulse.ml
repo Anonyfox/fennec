@@ -1,3 +1,7 @@
+module Publication = Fennec_pulse_method.Publication
+module Method = Fennec_pulse_method.Method
+module Filter = Fennec_pulse_sift.Filter
+
 (* The ambient client facade over the one page connection (Ddp_client.default ()). Lives above the
    virtual ddp_client boundary, so it's identical on the browser and SSR builds. *)
 let connect ?path ?persist ?chrome () = ignore (Ddp_client.connect ?path ?persist ?chrome ())

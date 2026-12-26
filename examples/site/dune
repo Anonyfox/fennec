@@ -25,7 +25,7 @@
  (name site_server)
  (modules)
  (libraries fennec fennec.fur fur.server fennec.pulse.sift main_app site_handlers admin_app
-   site_components site_styles site_store site_collections site_workflows fennec.pwa))
+   site_components site_styles site_store site_collections site_workflows))
 
 (executable
  ; dev builds the bytecode server (server.bc); release builds native server.exe.

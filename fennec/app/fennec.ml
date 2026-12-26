@@ -17,6 +17,7 @@ module Acme = Paw.Acme (* automatic HTTPS (Let's Encrypt): serve ~acme:(Acme.aut
 module Accounts = Fennec_accounts.Accounts
 module Mail = Fennec_mail (* outbound email: one MAIL_URL knob (unset ⇒ logged to stdout in dev) *)
 module Pulse = Fennec_pulse_app (* the server's data layer: publish, Schedule, Files, transactions *)
+module Pwa = Fennec_pwa (* an app that can be installed and works offline *)
 module Sift = Sift (* the shape language — for hand-written codecs + the resource/form signatures *)
 
 (* The presentation layer — Fur. ONE namespace ([open Fennec.Fur]) for everything that turns data

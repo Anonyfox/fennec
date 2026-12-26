@@ -10,6 +10,15 @@
        let _ = Pulse.call Site_methods.add_task "buy milk" (* Meteor.call (optimistic if ?stub) *) ]}
 *)
 
+(** What the browser watches live, by its name and the types of its parameters. *)
+module Publication = Fennec_pulse_method.Publication
+
+(** What a method takes and gives, declared once for both sides. *)
+module Method = Fennec_pulse_method.Method
+
+(** Conditions on what is stored, as [[%q …]] makes them. {!Filter.none} is met by nothing. *)
+module Filter = Fennec_pulse_sift.Filter
+
 (** Open the page connection with options — another path than the server's default, or PWA
     persistence ([~persist:"app"]) — and record it as the ambient one. Rarely needed: the page connects
     on its own, at the default path, the first time a component subscribes, queries or calls. Call it at

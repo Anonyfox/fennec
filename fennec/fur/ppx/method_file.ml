@@ -9,13 +9,13 @@ let by_hand =
 let rec codec_of_type ~loc (ct : core_type) : expression =
   let open Ast_builder.Default in
   match ct.ptyp_desc with
-  | Ptyp_constr ({ txt = Lident "string"; _ }, []) -> [%expr Sift.string]
-  | Ptyp_constr ({ txt = Lident "int"; _ }, []) -> [%expr Sift.int]
-  | Ptyp_constr ({ txt = Lident "float"; _ }, []) -> [%expr Sift.float]
-  | Ptyp_constr ({ txt = Lident "bool"; _ }, []) -> [%expr Sift.bool]
-  | Ptyp_constr ({ txt = Lident "unit"; _ }, []) -> [%expr Sift.unit]
-  | Ptyp_constr ({ txt = Lident "list"; _ }, [ el ]) -> [%expr Sift.list [%e codec_of_type ~loc el]]
-  | Ptyp_constr ({ txt = Lident "option"; _ }, [ el ]) -> [%expr Sift.option [%e codec_of_type ~loc el]]
+  | Ptyp_constr ({ txt = Lident "string"; _ }, []) -> [%expr Fennec_pulse_sift.Sift.string]
+  | Ptyp_constr ({ txt = Lident "int"; _ }, []) -> [%expr Fennec_pulse_sift.Sift.int]
+  | Ptyp_constr ({ txt = Lident "float"; _ }, []) -> [%expr Fennec_pulse_sift.Sift.float]
+  | Ptyp_constr ({ txt = Lident "bool"; _ }, []) -> [%expr Fennec_pulse_sift.Sift.bool]
+  | Ptyp_constr ({ txt = Lident "unit"; _ }, []) -> [%expr Fennec_pulse_sift.Sift.unit]
+  | Ptyp_constr ({ txt = Lident "list"; _ }, [ el ]) -> [%expr Fennec_pulse_sift.Sift.list [%e codec_of_type ~loc el]]
+  | Ptyp_constr ({ txt = Lident "option"; _ }, [ el ]) -> [%expr Fennec_pulse_sift.Sift.option [%e codec_of_type ~loc el]]
   | Ptyp_constr ({ txt = Lident "t"; _ }, []) -> [%expr codec]
   | Ptyp_constr ({ txt = Ldot (m, "t"); _ }, []) -> pexp_ident ~loc { txt = Ldot (m, "codec"); loc }
   | _ ->
@@ -25,10 +25,10 @@ let rec codec_of_type ~loc (ct : core_type) : expression =
 
 let args_codec ~loc (codecs : expression list) : expression =
   match codecs with
-  | [] -> [%expr Sift.a0]
-  | [ c ] -> [%expr Sift.a1 [%e c]]
-  | [ c1; c2 ] -> [%expr Sift.a2 [%e c1] [%e c2]]
-  | [ c1; c2; c3 ] -> [%expr Sift.a3 [%e c1] [%e c2] [%e c3]]
+  | [] -> [%expr Fennec_pulse_sift.Sift.a0]
+  | [ c ] -> [%expr Fennec_pulse_sift.Sift.a1 [%e c]]
+  | [ c1; c2 ] -> [%expr Fennec_pulse_sift.Sift.a2 [%e c1] [%e c2]]
+  | [ c1; c2; c3 ] -> [%expr Fennec_pulse_sift.Sift.a3 [%e c1] [%e c2] [%e c3]]
   | _ ->
       Location.raise_errorf ~loc
         "fennec: a method takes at most 3 arguments; group extra ones into a [@@deriving model] record"
@@ -60,7 +60,7 @@ let limit ~name (vb : value_binding) : expression option =
         | PStr [ { pstr_desc = Pstr_eval ([%expr [%e? burst], [%e? per_second]], _); _ } ] ->
             Some
               [%expr
-                Pulse.limit ~name:[%e Ast_builder.Default.estring ~loc name] ~burst:[%e burst]
+                Fennec_pulse_live_client.Pulse.limit ~name:[%e Ast_builder.Default.estring ~loc name] ~burst:[%e burst]
                   ~per_second:[%e per_second] ()]
         | _ ->
             Location.raise_errorf ~loc
@@ -194,18 +194,18 @@ let lower str =
                     match argvars with [ v ] -> pvar ~loc v | vs -> ppat_tuple ~loc (List.map (pvar ~loc) vs)
                   in
                   let applied = pexp_apply ~loc slot_fn (List.map (fun v -> (Nolabel, evar ~loc v)) argvars) in
-                  [%expr fun __w [%p stub_argpat] -> Coll_writer.with_sim __w (fun () -> ignore [%e applied])])
+                  [%expr fun __w [%p stub_argpat] -> Fennec_pulse_live_client.Coll_writer.with_sim __w (fun () -> ignore [%e applied])])
                 optimistic
             in
             let call =
               match stub_opt with
               | None ->
                   [%expr
-                    Pulse.method_ [%e estring ~loc name] ~args:[%e args_e] ~result:[%e result_e]
+                    Fennec_pulse_live_client.Pulse.method_ [%e estring ~loc name] ~args:[%e args_e] ~result:[%e result_e]
                       ~server:[%e server_fn] ()]
               | Some stub ->
                   [%expr
-                    Pulse.method_ [%e estring ~loc name] ~args:[%e args_e] ~result:[%e result_e]
+                    Fennec_pulse_live_client.Pulse.method_ [%e estring ~loc name] ~args:[%e args_e] ~result:[%e result_e]
                       ~stub:[%e stub] ~server:[%e server_fn] ()]
             in
             let pvb_attributes = List.filter (fun a -> a.attr_name.txt <> "limit") vb.pvb_attributes in

@@ -5,10 +5,13 @@
  (name fennec_fur_ppx)
  (public_name fennec.fur.ppx)
  (kind ppx_rewriter)
+ (ppx_runtime_libraries fennec.names)
  (libraries ppxlib fur.ppx.rules fennec.pulse.sift.ppx.rules)
  (inline_tests
   (backend hunt.ppx))
  (preprocess
   (pps ppxlib.metaquot untested))
  (instrumentation
-  (backend hunt.ppx)))
+  (backend hunt.ppx))
+ (flags
+  (:standard -open Fennec_pulse_sift_ppx_rules)))

@@ -7,11 +7,12 @@
 (library
  (name fennec_pulse_method)
  (public_name fennec.pulse.method)
- (wrapped false)
  (libraries fennec.bson fennec.ddp fennec.pulse.sift)
  (inline_tests
   (backend hunt.ppx))
  (preprocess
   (pps untested))
  (instrumentation
-  (backend hunt.ppx)))
+  (backend hunt.ppx))
+ (flags
+  (:standard -open Fennec_bson -open Fennec_pulse_sift)))

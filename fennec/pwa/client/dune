@@ -5,6 +5,5 @@
 (library
  (name fennec_pwa_client)
  (public_name fennec.pwa.client)
- (wrapped false)
  (modes byte)
  (libraries fur fur.platform.browser))

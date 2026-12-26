@@ -33,7 +33,7 @@ let payload codec ~name =
   | Some (Error _) -> failwith ("the payload of the page " ^ name ^ " does not fit its codec")
   | None -> failwith ("the page " ^ name ^ " came without its payload")
 
-type greeting = { who : string; count : int }
+type%fixture greeting = { who : string; count : int }
 
 let%fixture greeting () =
   Sift.(seal (record (fun who count -> { who; count }) |> field (req "who" string) (fun g -> g.who) |> field (req "count" int) (fun g -> g.count)))

@@ -5,7 +5,7 @@
     Methods are fennec's only client write path (there is no allow/deny, by decree). 
 
     {[ (* shared file — server and client reference this ONE value (no drift) *)
-       let add_task = Method.define "addTask" ~args:(Sift.a1 Sift.string) ~result:Sift.string
+       let add_task = Pulse.Method.define "addTask" ~args:(Sift.a1 Sift.string) ~result:Sift.string
        (* server: *) let () = Pulse.method_ add_task (fun _inv title -> Pulse.insert Task.collection { Task.id = ""; title })
        (* client: *) let _ = Pulse.call add_task "buy milk" ]}
 *)

@@ -45,7 +45,7 @@ let impl str =
 
 let _ = Collection_deriver.deriver
 
-let () = Driver.register_transformation "fennec" ~impl ~rules:Burrow_ppx_rules.Queries.rules
+let () = Driver.register_transformation "fennec" ~impl:(fun str -> Fennec_pulse_sift_ppx_rules.App_names.open_ (impl str)) ~intf:Fennec_pulse_sift_ppx_rules.App_names.open_intf ~rules:Burrow_ppx_rules.Queries.rules
 
 (* a file of web/ as it is left for one of the two sides *)
 type%fixture kind = Method | Handler
@@ -237,8 +237,9 @@ let%test "an action is its link on both sides, and what it does stays on the ser
 let%test "a form handler has actions too" =
   let text = {|type t = { name : string } let codec = Sift.form let%action resend ~(n : int) () (role : Mate.role) (t : Invite.t) = stay ()
 let view f = Fur.text (resend ~n:1) let submit _ (t : t) = page (Fur.text t.name)|} in
-  let server = on_the_server Handler team text in
-  List.for_all (Hunt_unit.contains server) [ {|Form.part Sift.int conn "n"|}; {|Form.field Mate.role_codec conn "role"|}; "Form.whole Invite.codec conn"; "Form.acting" ]
+  (* however wide the lines are *)
+  let server = String.split_on_char '\n' (on_the_server Handler team text) |> List.map String.trim |> String.concat " " in
+  List.for_all (Hunt_unit.contains server) [ {|Form.part Fennec_pulse_sift.Sift.int conn "n"|}; {|Form.field Mate.role_codec conn "role"|}; "Form.whole Invite.codec conn"; "Form.acting" ]
 
 let%test "a file without actions has nothing of them" = not (Hunt_unit.contains (on_the_server Handler team (members ^ "let view (p : t) = Fur.text p.team")) "acting")
 
@@ -254,3 +255,8 @@ let%test "an action that is written in another way is told how" =
       ("let%action remove () = stay () let%action remove () = stay ()", "a second action `remove`");
       ("let%action rec remove () = remove ()", "one function with a name");
     ]
+
+let%test "a file of the app that is called like a name of Fennec is told, and one that says whose it is is fine" =
+  let told path = on_the_server Handler path "let view = Fur.text \"x\"" in
+  List.for_all (fun path -> is_refused (told path) && Hunt_unit.contains (told path) "is a name of Fennec") [ "web/components/form.mlx"; "collections/pulse.ml" ]
+  && not (is_refused (told "web/components/order_form.mlx") || is_refused (told "collections/filter.ml"))

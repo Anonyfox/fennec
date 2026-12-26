@@ -104,7 +104,7 @@ global Mongo state: real `MONGO_URL` for production, explicit `MONGO_URL=:memory
 Aggregation runs in-memory too, with cross-collection **`$lookup` / `$unionWith`** — the same joins on
 the server and (over its subscribed subset) on the client. The client **reconnects and resyncs** after
 a dropped socket; methods report success/failure via `Pulse.call_result`; a publication that takes params is one typed,
-shared declaration (`Publication.define`, `Pulse.publish_with` / `Pulse.subscribe_with`). At scale, every subscription to the same query rides **one shared
+shared declaration (`Pulse.Publication.define`, `Pulse.publish_with` / `Pulse.subscribe_with`). At scale, every subscription to the same query rides **one shared
 backend observe** (refcounted), so a broadcast feed costs one selector eval per change, not one per
 viewer. And the whole vertical is **multicore-safe** — the server runs one Eio domain per core, and
 the data layer holds one structural discipline throughout (locks guard snapshots/commits; events

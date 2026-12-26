@@ -13,4 +13,4 @@
   fennec.bson
   fennec.pulse.method fennec.pulse.sift)
  (flags
-  (:standard -w -a)))
+  (:standard -open Fennec_bson -open Fennec_pulse_sift -open Fennec_pulse_method -w -a)))

@@ -3,6 +3,10 @@
    does: declare collections' publications/methods → done. No functor aliases, no
    per-collection backend threading, no double-declared SSR publication. *)
 
+module Publication = Fennec_pulse_method.Publication
+module Method = Fennec_pulse_method.Method
+module Filter = Fennec_pulse_sift.Filter
+
 module D = Fennec_data
 module R = Fennec_pulse.Reactive.Make (D)
 module RT = Fennec_pulse_server.Make (R)

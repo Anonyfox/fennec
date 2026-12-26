@@ -4,7 +4,6 @@
 (library
  (name fennec_pulse_sift_ppx_rules)
  (public_name fennec.pulse.sift.ppx.rules)
- (wrapped false)
  (libraries burrow.ppx.rules ppxlib)
  (preprocess
   (pps ppxlib.metaquot)))

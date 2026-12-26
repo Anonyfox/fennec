@@ -13,7 +13,7 @@
  (preprocess
   (pps fennec.fur.ppx))
  (flags
-  (:standard -w -a -open Fennec_fur)))
+  (:standard -open Fennec_pulse_sift -w -a -open Fennec_fur)))
 
 (subdir
  client

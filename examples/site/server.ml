@@ -96,8 +96,8 @@ let setup_realtime () =
 (* the main app as an installable PWA: generated manifest + service worker (precise precache of the
    app's own bundle assets; content-addressed cache version → atomic swap per deploy) *)
 let main_pwa =
-  Pwa.v "Fennec Site" ~theme_color:"#0f172a"
-    ~icons:[ Pwa.icon ~sizes:"512x512" "/icon-512.png" ]
+  Fennec.Pwa.v "Fennec Site" ~theme_color:"#0f172a"
+    ~icons:[ Fennec.Pwa.icon ~sizes:"512x512" "/icon-512.png" ]
 
 let common =
   [ Paw.Logger.make (); Paw.Security_headers.make (); powered_by;
@@ -144,7 +144,7 @@ let () = Fur_email.install Site_styles.inline
 
 let main =
   Paw.endpoint ~name:"main" ~hosts:[ "*" ] () (* the default app: catches every host not claimed below *)
-  |> Paw.use (Pwa.paw main_pwa ~assets:Assets.lookup ~precache:[ "/_apps/main/main.js"; "/_apps/main/main.css" ])
+  |> Paw.use (Fennec.Pwa.paw main_pwa ~assets:Assets.lookup ~precache:[ "/_apps/main/main.js"; "/_apps/main/main.css" ])
   |> Paw.use realtime_ddp
   |> Paw.pipe common
   |> Paw.get "/api/health" (fun c -> c |> Paw.json {|{"ok":true,"app":"main"}|})
@@ -191,7 +191,7 @@ let main =
                         ~text:"Welcome aboard — confirm your email to get started." ~html ()));
                 c |> Paw.text "sent — open /_fennec/mailbox"))
   |> Paw.app
-       (Fur_ssr.handler ~styles:Site_styles.css ~head_extra:(Pwa.head_html main_pwa)
+       (Fur_ssr.handler ~styles:Site_styles.css ~head_extra:(Fennec.Pwa.head_html main_pwa)
           ~source:api_source ~mounts:[ Main_app.Routes.mount ])
 
 let admin =

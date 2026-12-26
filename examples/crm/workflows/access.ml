@@ -67,7 +67,7 @@ let handle_of uid = match staff uid with Some s -> s.handle | None -> "someone"
 let default_owner uid = match staff uid with Some { role = Viewer; _ } -> "all" | _ -> "me"
 
 (* the dens [uid] may see, as a query: everything, their own, or (not staff) nothing *)
-let nothing = [ Filter.none ]
+let nothing = [ Pulse.Filter.none ]
 let visible uid = if can uid read_all then [] else if can uid read then Den.([%q owner = uid]) else nothing
 
 let sees uid (d : Den.t) = can uid read_all || (can uid read && d.owner = uid)

@@ -18,7 +18,7 @@ type t = {
 let () = [%index board; pack; column]
 
 (* one board of a pack — (pack, board): its cards *)
-let of_board = Publication.define "board.cards" ~params:Sift.(a2 string string)
+let of_board = Pulse.Publication.define "board.cards" ~params:Sift.(a2 string string)
 
 (* a due day is a real calendar day, "2026-12-21" (and not "2026-02-30"), or none — the same check on
    both sides; days compare as strings *)

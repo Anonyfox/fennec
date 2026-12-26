@@ -6,7 +6,9 @@
 (executable
  (name js_gate)
  (modes byte)
- (libraries fennec.pulse burrow.core fennec.bson fennec.accounts.client))
+ (libraries fennec.pulse burrow.core fennec.bson fennec.accounts.client)
+ (flags
+  (:standard -open Fennec_bson)))
 
 (rule
  (alias runtest)
