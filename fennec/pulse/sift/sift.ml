@@ -7,7 +7,8 @@ let decode_args a = a.decode
 let read codec b = Result.map_error errors_to_string (decode codec b)
 
 let expects n got =
-  Error (Printf.sprintf "expected %s, got %d" (match n with 0 -> "no arguments" | 1 -> "1 argument" | n -> string_of_int n ^ " arguments") (List.length got))
+  let expected = match n with 0 -> "no arguments" | 1 -> "1 argument" | n -> string_of_int n ^ " arguments" in
+  Error (String.concat "" [ "expected "; expected; ", got "; string_of_int (List.length got) ])
 
 let a0 = { encode = (fun () -> []); decode = (function [] -> Ok () | got -> expects 0 got) }
 let a1 c = { encode = (fun v -> [ to_bson c v ]); decode = (function [ v ] -> read c v | got -> expects 1 got) }

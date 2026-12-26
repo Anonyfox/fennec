@@ -123,7 +123,7 @@ let tell_unsent t def ~asked document =
     (fun field ->
       if Bson.get document field = None && is_required field then
         warn_once t (Def.name def ^ " by " ^ field)
-          (Printf.sprintf "fennec: %s are sorted or filtered by %s, which their publication does not send. Add it to its ~fields" (Def.name def) field))
+          (String.concat "" [ "fennec: "; Def.name def; " are sorted or filtered by "; field; ", which their publication does not send. Add it to its ~fields" ]))
     asked
 
 (* a read of the cache, to be done again and again. A document that [decode] does not take is skipped, so that a page never
@@ -136,7 +136,7 @@ let read t def ~decode ?(where = []) ?sort ?skip ?limit () =
   let skip_malformed document errors =
     let key = name ^ ":" ^ match Bson.get document "_id" with Some (Bson.String s) -> s | _ -> "?" in
     let hint = if List.for_all (fun (e : Sift.error) -> e.code = "required") errors then ". Does its publication send only some ~fields?" else "" in
-    warn_once t key (Printf.sprintf "fennec: a document is skipped, %s: %s%s" key (Sift.errors_to_string errors) hint)
+    warn_once t key (String.concat "" [ "fennec: a document is skipped, "; key; ": "; Sift.errors_to_string errors; hint ])
   in
   fun () ->
     if !unsure <> [] then

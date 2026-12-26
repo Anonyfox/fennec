@@ -1446,6 +1446,8 @@ end
 
     The values are the same on every run. [HUNT_SEED=7] tries others, [HUNT_COUNT=10000] more of them: a job for the night.
 
+    A library with properties has [hunt.prop] among its [libraries], or [hunt.ppx] as its {{!page-packages}instrumentation}.
+
     Built on QCheck, whose generators and printers these are. *)
 
 (** QCheck's generators, but for the sizes of [list], [array], [string] and [bytes]: QCheck's run to 10,000 elements, where nearly all the
