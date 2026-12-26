@@ -21,27 +21,19 @@ let files =
     };
     {
       app = "site";
-      path = "web/handlers/demo/greet.mlx";
-      what = "a key beside the load of a handler";
+      path = "web/apps/main/greet.mlx";
+      what = "a key beside the load of a page";
       the_servers = "sk-live-d34db33f";
       the_browsers = "server-computed start = ";
     };
     {
       app = "site";
-      path = "web/handlers/demo/greet.mlx";
+      path = "web/apps/main/greet.mlx";
       what = "what an action does";
       the_servers = "One desert fox is enough";
       the_browsers = "rename";
     };
     { app = "crm"; path = "web/methods/move_deal.mlx"; what = "the body of a method"; the_servers = "No such stage"; the_browsers = "move_deal" };
-    {
-      app = "site";
-      path = "web/documents/default.mlx";
-      what = "the document shell of an app";
-      the_servers = "/_apps/main/vendor.js";
-      (* nothing of a shell is the browser's: the app that has it is *)
-      the_browsers = "grefetch";
-    };
   ]
 
 let read path = In_channel.with_open_bin path In_channel.input_all
@@ -54,7 +46,7 @@ let rec bundles dir =
 
 let () =
   let root = Sys.argv.(1) in
-  let of_app = List.map (fun app -> (app, bundles (String.concat "/" [ root; app; "webroot" ]))) [ "site"; "crm" ] in
+  let of_app = [ ("site", bundles Sys.argv.(2)); ("crm", bundles Sys.argv.(3)) ] in
   let contains = Hunt_unit.contains in
   let wrong { app; path; what; the_servers; the_browsers } =
     let bundles = List.assoc app of_app in

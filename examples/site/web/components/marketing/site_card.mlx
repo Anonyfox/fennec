@@ -1,11 +1,5 @@
-(* TYPED ISOMORPHIC DATA — the typed twin of <Greeting> (which is Data.string, string-only). `Data.model
-   Site_info.codec "/api/site-info"` declares a TYPED resource: on the server the SSR driver runs the
-   in-process source for that key and embeds the result as a fast-render seed; the client reads the seed
-   on boot (no loading flash, no refetch on first paint) and DECODES it through the same Sift codec the
-   server encoded with — so the value is typed `Site_info.t`, not a raw string, with the model's
-   refinements validated at the boundary (a malformed payload falls back, never crashes). `refetch` then
-   hits the real /api/site-info HTTP endpoint of the same name. Server source + HTTP route both live in
-   server.ml and BOTH return `Sift.encode_json Site_info.codec v`, so SSR and client agree. *)
+(* As in greeting.mlx, with a type: the server fetches [Site_info.current] while it draws the page, its codec carries it over, and what is
+   shown is a [Site_info.t] on both sides. *)
 [%%style {scss|
 .site-card { margin: 1rem 0; padding: .7rem .95rem; border: 1px solid #eee; border-radius: 6px }
 .site-card h3 { margin: 0 0 .15rem; font-size: 1.05rem }
@@ -14,7 +8,7 @@
 .sc-refetch { margin-top: .5rem; cursor: pointer; font: inherit }
 |scss}]
 
-let info = Data.model Site_info.codec "/api/site-info" ~fallback:Site_info.empty ()
+let info = Data.model_local Site_info.codec "site-info" ~fallback:Site_info.empty (Data.Server_only.fn (fun () -> Site_info.current))
 let view =
   <div className="site-card">
     (* (Data.value info) is a typed Site_info.t — field access is compile-checked *)
@@ -24,14 +18,9 @@ let view =
     <button className="sc-refetch" id="sc-refetch" onClick=(Data.refetch info)>refetch</button>
   </div>
 
-let%test_unit "site_card: Data.model — the typed fields decode from the server-encoded seed" =
-  let check = Hunt_unit.check in
-  Fur.Data.clear_seed ();
-  Fur.Data.put_seed "/api/site-info"
-    (Sift.encode_json Site_info.codec { Site_info.name = "Fennec"; tagline = "OCaml, end to end."; stars = 1280 });
-  let html = Fur.to_html (make () ()) in
-  let has h = Hunt_unit.contains html h in
-  check "typed name from the seed" (has ">Fennec<");
-  check "typed tagline from the seed" (has "OCaml, end to end.");
-  check "typed int field rendered" (has "1280");
-  Fur.Data.clear_seed ()
+let%test_unit "the card shows the fallback at first, then the fields of what the server has fetched" =
+  Fur.Data.with_context @@ fun () ->
+  let shows what words = let html = Fur.to_html (make () ()) in Hunt_unit.check what (List.for_all (Hunt_unit.contains html) words) in
+  shows "at first" [ ">Fennec<"; "★ 0" ];
+  ignore (Option.map Fur.Data.fetch (snd (Fur.Data.asked "/?fur-data=site-info")));
+  shows "once it is there" [ "OCaml, end to end."; "★ 1280" ]

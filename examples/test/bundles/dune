@@ -1,14 +1,31 @@
 ; What the browsers get of the example apps, looked at in the finished bundles: nothing that is the server's.
 (executable
  (name check_bundles)
+ (enabled_if
+  (= %{context_name} default))
  (libraries hunt.unit))
+
+; The browser's side has made them, in another context (see dune-workspace). dune takes the path of one only when it is read from a file.
+(rule
+ (enabled_if
+  (= %{context_name} default))
+ (action
+  (progn
+   (write-file site.path ../../../_build/browser/examples/site/webroot)
+   (write-file crm.path ../../../_build/browser/examples/crm/webroot))))
 
 (rule
  (alias runtest)
+ (enabled_if
+  (= %{context_name} default))
  (deps
-  (glob_files_rec %{project_root}/examples/site/web/*.mlx)
-  (glob_files_rec %{project_root}/examples/crm/web/*.mlx)
-  %{project_root}/examples/site/webroot
-  %{project_root}/examples/crm/webroot)
+  (glob_files_rec ../../site/web/*.mlx)
+  (glob_files_rec ../../crm/web/*.mlx)
+  %{read:site.path}
+  %{read:crm.path})
  (action
-  (run %{exe:check_bundles.exe} %{project_root}/examples)))
+  (run
+   ./check_bundles.exe
+   ../..
+   ../../../../browser/examples/site/webroot
+   ../../../../browser/examples/crm/webroot)))

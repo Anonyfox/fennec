@@ -55,16 +55,12 @@ let component_checks output =
   |> List.filter (fun line -> str_contains line "(examples/site/web/components/")
   |> List.length
 
-(* ── the example's COMPONENT inline-test chain: the app-local lib .cma's (dependency order) then the
-   dune-generated inline-test-runner .cmo. Loading site_components.cma REGISTERS its inline let%test;
-   loading the runner .cmo runs them (the runner passes its library — site_components — so the
+(* ── the example's COMPONENT inline-test chain: the library of the app, then the
+   dune-generated inline-test-runner .cmo. Loading app.cma REGISTERS its inline let%test;
+   loading the runner .cmo runs them (the runner passes its library — app — so the
    framework tests the worker preloaded are filtered out: the run is purely the component lib's). ── *)
 let example_chain =
-  [ bp "examples/site/web/store/site_store.cma";
-    bp "examples/site/_client/styles/site_styles.cma";
-    bp "examples/site/web/methods/site_methods.cma";
-    bp "examples/site/web/components/site_components.cma";
-    bp "examples/site/web/components/.site_components.inline-tests/.t.eobjs/byte/dune__exe__Main.cmo" ]
+  [ bp "examples/site/app.cma"; bp "examples/site/.app.inline-tests/.t.eobjs/byte/dune__exe__Main.cmo" ]
 
 let () =
   (* This drive test runs against the real `dune runtest` build in `_build/default`; {!Build_dir}
@@ -176,11 +172,7 @@ let () =
      let describe =
        Fennec_dev.Csexp.to_string
          (List
-            [ library "site_styles" "examples/site/_client/styles" [];
-              library "site_store" "examples/site/web/store" [ "fennec.fur" ];
-              library "site_methods" "examples/site/web/methods" [ "site_store"; "fennec.fur" ];
-              library "site_components" "examples/site/web/components"
-                [ "site_store"; "site_styles"; "site_methods"; "fennec.fur" ];
+            [ library "app" "examples/site" [ "fennec.fur" ];
               library "fennec.fur" "fennec/fur" [];
               library "fennec.pulse.sift" "fennec/pulse/sift" [] ])
      in
@@ -188,20 +180,20 @@ let () =
      let dt = Fennec_dev.Dev_tests.create ~watch_roots ~root:src_root () in
      Fennec_dev.Dev_tests.set_worker dt (Some w);
      Fennec_dev.Dev_tests.set_describe_for_test dt describe;
-     (* register exactly the real site_components inline-test runner (skip filesystem discovery so the
+     (* register exactly the app's real inline-test runner (skip filesystem discovery so the
         test is hermetic), prime its inputs as "seen", then bump the tested library's .cma — exactly what
         an implementation-only edit rebuilds *)
-     let runner_target = "examples/site/web/components/.site_components.inline-tests/inline-test-runner.exe" in
+     let runner_target = "examples/site/.app.inline-tests/inline-test-runner.exe" in
      let exe_abs = bp runner_target in
      Fennec_dev.Dev_tests.set_runners_for_test dt
-       [ { Fennec_dev.Dev_tests.lib = "site_components"; exe = exe_abs; target = runner_target } ];
+       [ { Fennec_dev.Dev_tests.lib = "app"; exe = exe_abs; target = runner_target } ];
      Fennec_dev.Dev_tests.prime dt;
      let bump path = let st = Unix.stat path in Unix.utimes path st.Unix.st_atime (st.Unix.st_mtime +. 5.0) in
      (* the converse first: touching ONLY the native exe is no reason to re-run a warm runner *)
      bump exe_abs;
      check "E: a warm runner ignores its native exe (never built in the warm loop)"
        (Fennec_dev.Dev_tests.run_changed dt = Nothing_changed);
-     bump (bp "examples/site/web/components/site_components.cma");
+     bump (bp "examples/site/app.cma");
      (match Fennec_dev.Dev_tests.run_changed dt with
       | Nothing_changed | Unwanted | Not_loaded _ | Worker_ended -> check "E: integrated run_changed produced a result" false
       | Ran s ->

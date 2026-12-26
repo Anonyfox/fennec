@@ -1,95 +1,60 @@
-# site — the full-scope Fennec example
+# site: everything Fennec has, in one example
 
-Two apps on two endpoints, fully isomorphic, on **Fennec.Fur** — signals + SSR +
-js_of_ocaml hydration. **No Melange, no React, no npm, no hand-written JS.** The same
-`.mlx` renders on the server (HTML) and in the browser (DOM, true hydration).
+Two apps on two hosts. The same `.mlx` is drawn on the server and lives in the browser. No React, no npm, no JavaScript by hand.
 
 ```
 examples/site/
-  server.ml            endpoints + paw pipeline + serve. SSR = Fur_ssr.handler per app,
-                       with ~source (in-process data) + ~styles (inlined component CSS).
-  public/              ONE shared static tree, served at / (favicon, robots.txt)
-  web/                 the authored userland — every file is a REAL Dune module (LSP works).
-                       100% yours; five plain-named categories. See web/README.md.
-    apps/<name>/       a self-contained app library (main_app, admin_app):
-      main.mlx           config: base + which document shell
-      layout.mlx         the app shell (nav + (outlet ()))
-      index.mlx          /            (file name = route)
-      about.mlx          /about
-      products/index.mlx /products    (folders nest)
-      products/id_.mlx   /products/:id  (dynamic param — see "Routing")
-      not_found.mlx      what no page has the address of (main app)
-      main.css           CSS ORDERING MANIFEST: @layer + @import (main app) — or main.scss + @use (admin)
-      styles/            CSS escape hatch — drop .css/.scss (a theme, a vendor sheet), @import it
-      scripts/           JS escape hatch — drop .js/.ts (a vendor lib); esbuild → loaded before jsoo
-    components/        shared single-file components — markup + colocated [%%style] + inline
-                       `let%test` (render via Fur.to_html) ALL in one .mlx, impossible to miss.
-      marketing/hero.mlx   GROUP INTO SUBFOLDERS FREELY — no dune anywhere under here. The whole
-      forms/name_form.mlx  tree folds into one lib, FLAT namespace (<Hero/> wherever hero.mlx sits).
-    store/             global state (Store.todos …) — shared signals; nests the same way
-    documents/         server-only document shells (default, admin_shell); nests the same way
-    handlers/          standalone HANDLERS, one .mlx each, mounted in server.ml — an SPA handler
-                       (load/view, own jsoo bundle) or a server-rendered FORM handler (view/submit).
-      demo/greet.mlx     also nests freely (Site_handlers.Greet wherever greet.mlx sits)
-      account/me.mlx
-  _client/             GENERATED — build plumbing, do NOT edit (leading _ = generated, like _build/).
-                       Holds the dual-compile mirrors (components, documents, handlers/mirror), the
-                       Site_styles extractor (styles/), + the per-app/-handler jsoo bundles, all
-                       auto-regenerated. See _client/README.md. web/ is now 100% yours.
-  test/                the ONE test dir (component unit tests live inline in their .mlx, not here):
-    http/                Http suites (hunt);                   `fennec test http`
-    browser/             Browser suites (headless Chrome/CDP); `fennec test browser`
-    system/              System suites — drive real `fennec dev`; `fennec test system`
-    lean/                prod-lean guard: server.exe links none of the test machinery
-  dune                 build graph: per-app CSS, webroot assembly, prod embed, server exe
+  server.ml               the two endpoints: what stands before the pages, which app is shown
+  collections/            what is stored: task, ticket, ticket_event
+  lib/                    types and rules that both sides use: hello_form, todo_form, site_info
+  workflows/              what the app does: tickets, maintenance, the welcome mail
+  web/
+    theme.css             the colours of everything
+    apps/main/            the site; a file is an address
+      layout.mlx            stands around each page
+      index.mlx, about.mlx  /, /about
+      products/id_.mlx      /products/:id
+      guide/rest__.mlx      all below /guide/
+      login.mlx             where guests are sent
+      hello.mlx             a form that the server draws: view and submit
+      greet.mlx, me.mlx     pages with a load, each with a script of its own
+      api/health.ml, …      addresses for machines
+      not_found.mlx         for what is not there, with a 404
+      style.css, script.ts  the frame of the app, and foreign JavaScript
+    apps/admin/           the office, on admin.localhost
+    components/           parts of pages, each with its style and its tests in the same file
+    emails/               a mail, written like a component
+    methods/              what components ask of the server
+  public/                 files, served as they are
+  test/                   core/, http/, browser/, system/: what needs a database, a server, a browser, `fennec dev`
 ```
 
-## How it fits together
-- **`web/apps/<name>/`** is its own Dune library (`main_app`, `admin_app`). The
-  pages/layout/main are real modules, so editor tooling (Merlin/LSP) works and editing
-  a page recompiles just that module. `route-gen glue` reads the file tree and emits
-  the wiring — `routes.ml` (router + mount) and `paths.ml` (typed path builders) — without
-  ever inlining your source.
-- **Escape hatches for non-inline assets.** When you need a vendor sheet/lib or a swappable theme
-  rather than inline `[%%style]`: `apps/<name>/main.css` is an ordering manifest — `@layer theme, app;`
-  then `@import url("styles/theme.css") layer(theme)` — so you control the cascade and **white-label by
-  swapping one `@import`**; Lightning CSS bundles it at build time (or use `main.scss` + `@use`).
-  Symmetric for JS: a `apps/<name>/scripts/main.{ts,js}` entry is esbuild-bundled (TS too) and loaded in
-  `<head>` before the jsoo app bundle, so its `window` globals are FFI-reachable at hydration.
-- **Group into subfolders freely — zero config.** Every authored category (`components`,
-  `handlers`, `store`, `documents`) uses `(include_subdirs unqualified)`: drop a file into any
-  subfolder, **no dune anywhere under it**, and it folds into the one library with a FLAT module
-  namespace — a file's name is its module wherever it sits (`<Hero/>` whether `hero.mlx` is at the
-  root or in `marketing/`). The only rule: no two files share a basename across subfolders (dune
-  says so plainly if you slip). The `-browser` mirror of the nested tree
-  regenerates itself (`route-gen mirror`) into `_client/` — you never touch it.
-- **Strict per-app bundle isolation.** Separate app libs mean the main client bundle never
-  links the admin app's code (asserted by the browser suite). Each app's client boot is generated
-  (`route-gen app-bundles`), so there are no hand-written entry files.
-- **`server.ml`** is pipelines + endpoints only — no HTML strings. Each endpoint mounts one
-  app: `Endpoint.app (Fur_ssr.handler ~styles:Site_styles.css ~source:api_source ~mounts:…)`.
-  `~source` is an in-process `path -> string option` the SSR driver runs between render
-  passes (fast-render); the same values are also served over `/api/*` for the client to fetch.
-- **CSS — single-file components.** Each component colocates its styles in a `[%%style]`
-  block in the `.mlx`. The ppx stamps a `data-fur` scope hash on that component's elements;
-  `style-extract` pulls every block out, scopes its selectors to the same hash, and emits
-  `Site_styles.css`, which the server **inlines** into the document `<style>`. Global/base
-  rules + design tokens (as CSS custom properties, so components use `var(--brand)`) live in
-  the app's ONE external `main.scss` → `fennec build` (grass + Lightning CSS). Admin recolors
-  the shared components just by pointing `--brand` at its accent.
+`dune` and `dune-project` are three short stanzas; `.fennec/app.dune` is Fennec's own and the same in every app. A new file in any of these folders
+works as soon as it is there. In `components/`, `lib/`, `collections/`, `workflows/` you may use subfolders as you like: a file's name is its module,
+wherever it lies.
 
-## Feature tour (what each demo proves)
-| where | feature |
+## How it fits together
+
+- **An app never carries another one's code.** What is in `apps/admin/` is in no script of `main` (the browser suite looks). A page with a `load` has
+  a script of its own, which is fetched only by who opens it.
+- **What is the server's stays there.** The browser's copy of a file is made without the bodies of `load`, `submit`, actions and methods, and without
+  whatever only these use. `examples/test/bundles` reads the finished scripts and looks for a key.
+- **Styles stand in the component**, in `[%%style]`, and reach only its own elements. They win over the frame (`style.css`), and that over the theme.
+  `admin` recolours the shared components by one line, `--brand`.
+- **Data of a component**: `Data.local` and `Data.model_local` name the code that fetches it, beside the markup. It is there on the first paint.
+
+## What is shown where
+
+| where | what |
 |---|---|
-| `<Counter/>` | LOCAL signal state (per-instance), `+=`/`-=`, live after hydration |
-| `store/` + `<Todo_list/>` + `<Stats/>` | GLOBAL state — shared signals, reactive across components |
-| `<Todo_list/>` | controlled input, `onInput`/`onKeydown` + ambient `target_value`/`key`, `each` with stable `key` |
-| `<Greeting/>` | the data of a component: `Data.local` with its fetcher beside it, there on the first paint, + `refetch` (asks the page again) |
-| `<Browser_box/>` | `~client_only` data + `on_mount` (browser-only lifecycle) |
-| `<Visits/>` | `Browser.local_get/set` (localStorage), SSR-safe |
-| `layout.mlx` | typed links: `p "/about"` (in-app) and `ext "https://…"` (outward) |
-| `products/id_.mlx` + `Paths.products_id` | dynamic param + generated typed path builders |
-| `not_found.mlx` | the page for an address that no page has, with a 404 |
+| `counter.mlx` | state of one component, `+=` and `-=` |
+| `forms/todos.ml`, `todo_list.mlx`, `stats.mlx` | state that several components share |
+| `forms/name_form.mlx`, `apps/main/hello.mlx` | one form and its rules, in the browser and drawn by the server |
+| `greeting.mlx`, `marketing/site_card.mlx` | data fetched on the server, a text and a type |
+| `browser_box.mlx`, `visits.mlx`, `browser_kit.mlx` | what only a browser has: `on_mount`, localStorage, sizes, the clipboard |
+| `task_list.mlx`, `methods/add_task.mlx` | live data, and a change that is seen at once and confirmed by the server |
+| `user_badge.mlx`, `apps/main/me.mlx` | who is signed in: filled in once the page lives, or drawn for that person |
+| `products/index.mlx` | typed links: `Paths.Main.products_id ~id:"7"` |
 
 ## Routing (file-tree, all real modules)
 | file | route | notes |
@@ -104,51 +69,17 @@ examples/site/
 Param names must be valid OCaml module names, so the marker is a **trailing underscore**
 (`id_` → `:id`) rather than `[id]`. Inside the page the param is **auto-bound and typed**:
 `id_.mlx` gets a `let id : string` injected from the filename — just use `id`. For outgoing
-links, `paths.ml` gives compile-checked builders: `Paths.products_id ~id:"7"`.
+links there are functions, checked by the compiler: `Paths.Main.products_id ~id:"7"`.
 
-## Build / run / test
+## Run it
+
 ```sh
-# dev: from this directory, just run. `fennec dev` discovers the server (the one
-# executable that calls Fennec.serve), builds + watches it, supervises restarts, livereloads.
-cd examples/site && fennec dev           # gateway on :4000 (host-routed); each scoped app gets the next port
-#   fennec dev --dry-run                 # show the discovered server/target, don't run
-#   fennec dev --port 9000               # isolated instance on a different port block (parallel worktrees)
-#   fennec dev --target … SERVER_EXE     # explicit override (e.g. multi-server repos)
-
-# component unit tests are INLINE in each component .mlx (let%test, render via Fur.to_html) —
-# the unit gate runs them (each library's generated hunt.runner runs only its own tests)
-(cd examples/site && fennec test)
-
-# the app's tests — `fennec test` builds once and orchestrates, lock-safe. Run from the app dir.
-#   fennec test            # the fast unit gate (delegates to dune runtest)
-#   fennec test http       # Http suites in test/http/ (dedicated isolated instance per suite)
-#   fennec test browser    # Browser suites in test/browser/ (needs Chrome; CHROME=/path to override)
-#   fennec test system     # System suites in test/system/ (drive the real `fennec dev`)
-#   fennec test docs       # doc-coverage (warn-only; --strict gates, --promote moves .ml docs to .mli)
-#   fennec test all        # unit → http → browser → system → docs (fast-to-slow)
-(cd examples/site && fennec test all)
-
-# the System cut replaces the old e2e/*.sh checks with typed, deterministic tests (condition
-# waits, never sleep-and-hope; each spawns `fennec dev` and the whole process group is reaped on
-# teardown — no orphans). It guards everything the scripts did:
-#   - process hygiene  — SIGKILL frees the port, restart binds, a second start reaps the first,
-#                        a clean shutdown leaves nothing (test/system/process_test.ml);
-#   - port reclaim     — a leftover of OUR server is reclaimed; a foreign holder is named, never
-#                        killed (process_test.ml);
-#   - host routing     — the dev gateway (:4000) routes by Host exactly as prod, and `--port N`
-#                        shifts the whole block (domains_test.ml);
-#   - livereload       — an edit reaches BOTH the SSR and the rebuilt no-cache client bundle, and
-#                        a revert leaves no stale build (livereload_test.ml);
-#   - the error panel  — a build error shows the right count + message; a revert-to-identical fix
-#                        clears it (errors_test.ml).
-(cd examples/site && fennec test system)
-
-# `fennec dev --clean` is destructive (it wipes the shared _build), so its test is tagged @manual
-# and skipped by `fennec test system`. Run it directly when you want to validate --clean:
-dune build examples/site/test/system/heal_test.exe
-FENNEC_BIN=$(command -v fennec) FENNEC_APP_DIR=$PWD/examples/site FENNEC_ROOT=$PWD \
-  _build/default/examples/site/test/system/heal_test.exe
-
-# prod: native server with the web root embedded in the binary
-dune build --profile release examples/site/server.exe
+cd examples/site
+fennec dev             # main on http://localhost:4001, admin on :4002, both by host on :4000
+fennec test            # the tests that stand in the code, and test/core
+fennec test http       # against a running server; browser and system likewise, or all
+fennec release         # dist/server: one program with everything in it
 ```
+
+`fennec test system` starts the real `fennec dev` and edits this example: ports and processes that are left behind, an error and its repair, a page
+that is current after an edit and after undoing it. `--manual` adds the one that empties the build folder.

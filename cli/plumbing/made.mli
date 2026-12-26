@@ -3,7 +3,7 @@
 (** [fennec.facts], [shared.ml], [paths.ml] and the flags of this side, and for the server [frames.ml] and [routes.made]. *)
 val names : Fennec_layout.Facts.side -> unit
 
-(** [styles.ml], the styles of all components and pages. *)
+(** [styles.ml], the styles of all components and pages, and with [web/emails/] those that the mails are drawn with. *)
 val styles : unit -> unit
 
 (** [dune.inc] with the rules for the scripts and stylesheets of the app in this folder. *)

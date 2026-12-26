@@ -1,32 +1,30 @@
-(* The /greet HANDLER at the HTTP layer — a standalone .mlx (web/handlers/greet.mlx) mounted
-   MANUALLY at /greet and reused at /hi/:name. It is a FULL HTTP handler: the SAME view + payload is
-   content-negotiated into a hydrated SPA, a JSON body, or static no-JS HTML — and it stays leak-proof
-   (request data + Server_only secrets never cross). *)
+(* A page with a load, over HTTP: one value as a page that lives in the browser, as JSON and as plain HTML, at two addresses. What the request had and
+   what the server knows beside that value stays with the server. *)
 open Hunt.Http
 
-let%http "handler /greet: full HTTP handler — SPA / JSON / static; leak-proof; reusable" = fun () ->
-  check "default -> hydrated SPA; ONLY the codec payload crosses (leak-proof)" (fun () ->
+let%http "/greet: a page, JSON or plain HTML of one value; nothing else crosses; and a second address" = fun () ->
+  check "by itself it is a page that lives in the browser, and only the value crosses" (fun () ->
       get "/greet?name=Ada&leak=TOPSECRET"
         ~expect:
           [ status 200; is_html;
             body_contains "Hello, Ada!"; body_contains "server-computed start = 3";
             body_contains ".counter" (* the styles of its components *); body_contains "/_apps/main/main.css" (* the document of its app *);
             body_contains "__FUR_DATA__"; body_contains "handler:greet";
-            body_contains {|\"who\":\"Ada\"|}; body_contains "/_handlers/greet/main.js";
+            body_contains {|\"who\":\"Ada\"|}; body_contains "/_apps/main__greet/main.js";
             body_not_contains "TOPSECRET"; body_not_contains "sk-live" ]);
 
-  check "?format=json -> the SAME payload as JSON (content negotiation); no HTML/seed/bundle" (fun () ->
+  check "?format=json gives the value alone" (fun () ->
       get "/greet?name=Ada&format=json"
         ~expect:[ status 200; is_json; body_contains {|"who":"Ada"|}; body_contains {|"count"|};
                   body_not_contains "__FUR_DATA__"; body_not_contains "main.js" ]);
 
-  check "?format=html -> the SAME view as plain static HTML, NO JS (no bundle, no seed)" (fun () ->
+  check "?format=html gives the page without any script" (fun () ->
       get "/greet?name=Ada&format=html"
         ~expect:[ status 200; is_html; body_contains "Hello, Ada!"; body_not_contains "__FUR_DATA__";
-                  body_not_contains "_handlers/"; body_contains "data-fur"; body_contains ".counter" ]);
+                  body_not_contains "main__greet"; body_contains "data-fur"; body_contains ".counter" ]);
 
-  check "the SAME handler is mounted at a path-param route /hi/:name (reuse + params)" (fun () ->
-      get "/hi/Bob" ~expect:[ status 200; is_html; body_contains "Hello, Bob!"; body_contains "/_handlers/greet/main.js" ]);
+  check "the same page answers at /hi/:name" (fun () ->
+      get "/hi/Bob" ~expect:[ status 200; is_html; body_contains "Hello, Bob!"; body_contains "/_apps/main__greet/main.js" ]);
 
   check "a button's action runs beside the page: it needs the token, leads on, and a refusal is said on the page it came from" (fun () ->
       post "/greet?do=rename" ~form:[ ("who", "Ada") ] ~expect:[ status 403 ];

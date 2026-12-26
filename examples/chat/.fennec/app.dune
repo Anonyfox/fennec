@@ -58,13 +58,13 @@
 (alias (name dev) (deps server.bc) (enabled_if (= %{context_name} default)))
 ; the tests that ask a running server, one program for each kind
 (subdir test/http (rule (target run.ml) (enabled_if (= %{context_name} default)) (action (write-file run.ml "let () = Hunt.main ()\n")))
- (library (name http_suites) (modules :standard \ run) (enabled_if (= %{context_name} default)) (libraries packages hunt fennec.e2e) (library_flags (-linkall)) (preprocess (pps hunt.ppx)))
+ (library (name http_suites) (modules :standard \ run) (enabled_if (= %{context_name} default)) (libraries packages hunt fennec.e2e str) (library_flags (-linkall)) (preprocess (pps hunt.ppx)))
  (executable (name run) (modules run) (enabled_if (= %{context_name} default)) (libraries http_suites)))
 (subdir test/browser (rule (target run.ml) (enabled_if (= %{context_name} default)) (action (write-file run.ml "let () = Hunt.main ()\n")))
- (library (name browser_suites) (modules :standard \ run) (enabled_if (= %{context_name} default)) (libraries packages hunt fennec.e2e) (library_flags (-linkall)) (preprocess (pps hunt.ppx)))
+ (library (name browser_suites) (modules :standard \ run) (enabled_if (= %{context_name} default)) (libraries packages hunt fennec.e2e str) (library_flags (-linkall)) (preprocess (pps hunt.ppx)))
  (executable (name run) (modules run) (enabled_if (= %{context_name} default)) (libraries browser_suites)))
 (subdir test/system (rule (target run.ml) (enabled_if (= %{context_name} default)) (action (write-file run.ml "let () = Hunt.main ()\n")))
- (library (name system_suites) (modules :standard \ run) (enabled_if (= %{context_name} default)) (libraries packages hunt fennec.e2e) (library_flags (-linkall)) (preprocess (pps hunt.ppx)))
+ (library (name system_suites) (modules :standard \ run) (enabled_if (= %{context_name} default)) (libraries packages hunt fennec.e2e str) (library_flags (-linkall)) (preprocess (pps hunt.ppx)))
  (executable (name run) (modules run) (enabled_if (= %{context_name} default)) (libraries system_suites)))
 
 (alias (name pages) (deps webroot) (enabled_if (= %{context_name} browser)))

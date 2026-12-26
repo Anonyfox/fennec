@@ -1,4 +1,4 @@
-(* the admin shell: just the routed outlet (no shared nav — a distinct app) *)
+(* An app of its own, on a host of its own: it shares components with the other one, and none of its code. *)
 let view =
   <div id="app-root">
     {outlet ()}

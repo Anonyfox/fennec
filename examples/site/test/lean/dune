@@ -1,14 +1,14 @@
-; The prod-lean guarantee, as a `dune runtest` guard so a regression trips CI: the served native
-; server.exe must NOT link the heavy e2e/CDP test machinery (hunt's Cdp/Chrome/Http_client) or its
-; yojson dep. A pure-OCaml scan reads the built binary and fails if a forbidden module name appears.
-; `fennec release` refuses any trace of hunt in what it ships, see cli/release/lean.ml.
+; The server must not contain what drives a browser in tests, nor what only that needs. (`fennec release` looks for any trace of hunt in what it
+; ships, see cli/release/lean.ml.)
 (executable
  (name check_lean)
- (modules check_lean))
+ (enabled_if
+  (= %{context_name} default)))
 
 (rule
  (alias runtest)
- (deps
-  (file %{project_root}/examples/site/server.exe))
+ (enabled_if
+  (= %{context_name} default))
+ (deps ../../server.exe)
  (action
-  (run %{exe:check_lean.exe} %{project_root}/examples/site/server.exe)))
+  (run ./check_lean.exe ../../server.exe)))

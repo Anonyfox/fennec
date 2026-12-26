@@ -1,4 +1,0 @@
-(* the admin app — its own bundle, its own endpoint/domain, its own whitelabel shell,
-   reusing the shared Counter from ../../components *)
-let base = ""
-let template = Admin_shell.make

@@ -1,0 +1,77 @@
+(* A page for one person, drawn for them on the server: there is no moment in which it is nobody's. [load] is the server's alone and asks who it is;
+   [view] is on both sides and sees only what [load] gave, a [t], which has nothing in it that the browser may not know. *)
+
+[%%style {scss|
+.me { max-width: 34rem; margin: 2rem auto; padding: 1.4rem 1.6rem; border: 1px solid #e3e3e3; border-radius: 10px; font: inherit }
+.me h1 { margin: 0 0 .2rem; font-size: 1.3rem }
+.me .me-sub { margin: 0 0 1rem; color: #666 }
+.me h2 { margin: 1.1rem 0 .35rem; font-size: .8rem; letter-spacing: .04em; text-transform: uppercase; color: #888 }
+.me ul { margin: 0; padding-left: 1.2rem }
+.me li { margin: .15rem 0 }
+.me .me-verified { color: #16794a; font-weight: 600 }
+.me .me-unverified { color: #b45309; font-weight: 600 }
+.me .me-empty { color: #999; font-style: italic }
+.me .me-logout { display: inline-block; margin-top: 1.2rem; padding: 0; border: 0; background: none; cursor: pointer; font: inherit; color: var(--brand); font-weight: 600 }
+.me .me-logout:hover { text-decoration: underline }
+|scss}]
+
+module Email = struct
+  type t = { address : string; verified : bool }
+  [@@deriving model]
+end
+
+type t = { username : string; roles : string list; emails : Email.t list }
+[@@deriving model]
+
+let load conn =
+  guard conn ~user:Accounts.user_id ~login:"/login" @@ fun _uid ->
+  match Accounts.current_user (Accounts.current ()) conn with
+  | Ok (Some u) ->
+    let emails = List.map (fun (e : Accounts.email) -> { Email.address = e.address; verified = e.verified }) u.emails in
+    render
+      { username = Option.value u.username ~default:"(no username)";
+        roles = Accounts.Roles.role_names u.roles;
+        emails }
+  (* the cookie is right, but there is no such user any more *)
+  | Ok None | Error _ -> redirect "/login"
+
+let view (p : t) =
+  <main className="me" id="me">
+    <h1>{"Signed in as " ^ p.username}</h1>
+    <p className="me-sub">This page was rendered for you on the server, then hydrated from its seed.</p>
+
+    <h2>Roles</h2>
+    {match p.roles with
+     | [] -> <p className="me-empty">no roles granted</p>
+     | roles -> <ul>{each roles (fun r -> <li>{r}</li>)}</ul>}
+
+    <h2>Emails</h2>
+    {match p.emails with
+     | [] -> <p className="me-empty">no emails on file</p>
+     | emails ->
+       <ul>
+         {each emails (fun (e : Email.t) ->
+            <li>
+              {e.address} — {if e.verified then <span className="me-verified">verified</span>
+               else <span className="me-unverified">unverified</span>}
+            </li>)}
+       </ul>}
+
+    <form method="post" action="/logout">
+      <button className="me-logout" type="submit">Sign out</button>
+    </form>
+  </main>
+
+let%test_unit "the page names the user, the role, and the verified email" =
+  let check = Hunt_unit.check in
+  let html =
+    Fur.to_html
+      (view { username = "alice"; roles = [ "admin" ];
+              emails = [ { Email.address = "alice@example.com"; verified = true } ] })
+  in
+  let has = Hunt_unit.contains html in
+  check "names the user" (has "Signed in as alice");
+  check "role rendered" (has "admin");
+  check "verified email rendered" (has "alice@example.com");
+  check "verified marker" (has "verified");
+  check "sign-out is a POST, not a link" (has {|action="/logout"|} && has {|method="post"|} && not (has {|href="/logout"|}))

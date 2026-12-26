@@ -1,0 +1,16 @@
+/* The colours of everything, components included: another brand changes these lines. It is below the frame of each app (style.css) and that
+   below the components, whatever the order in which they come. */
+:root {
+  --brand: #e8590c;
+  --accent: #1971c2;
+  --bg: #ffffff;
+  --fg: #1a1a1a;
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+}
+a {
+  color: var(--accent);
+}

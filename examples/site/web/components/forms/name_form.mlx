@@ -1,16 +1,4 @@
-(* A TYPED CLIENT FORM — the headline of Form.signal. This SPA form is bound to Hello_form.codec, the
-   SAME Sift model the SERVER-rendered handler at /hello validates (web/handlers/hello.mlx). So the
-   [@trim][@non_empty][@max_len 40] refinements fire HERE, in the browser, reactively and offline — type
-   a 41st character and the error appears with no round-trip — and they fire IDENTICALLY on the server,
-   because both sides validate one codec. There is no hand-written "is it empty / too long" check: the
-   model is the single source of truth.
-
-   Two Sift-driven pieces:
-     • Form.input_attrs Hello_form.Fields.name  — the <input>'s required/maxlength come OFF THE CODEC
-       (D2), spread in with attrs=(…); the browser enforces them natively before any JS runs.
-     • Form.field_error / Form.valid             — reactive validation feedback + the submit gate (D1).
-   The submit yields the typed Hello_form.t (here we just echo it; a real app would call a DDP method,
-   the same boundary the server re-validates). *)
+(* The same form as apps/main/hello.mlx, in the browser: the rules of lib/hello_form.ml check while one types, and the button waits for them. *)
 [%%style {scss|
 .hello-form { margin: 1rem 0; padding: .8rem 1rem; border: 1px solid #e3e3e3; border-radius: 8px }
 .hello-form h2 { margin: 0 0 .5rem; font-size: 1.05rem }
@@ -24,26 +12,21 @@
 |scss}]
 
 let make () =
-  (* SETUP (once per mount): the reactive form (one signal of Hello_form.t + a memoized
-     Sift.validate error list), a local [greeting] signal, the submit handler. Per-instance, so
-     these live in setup like a local [signal]. The trailing <div> is the RENDER thunk
-     (ppx-wrapped) — it reads the form/greeting signals in the markup, so validation feedback and
-     the greeting update reactively, with no round-trip. *)
-  let form = Form.signal Hello_form.codec Hello_form.empty in
+    let form = Form.signal Hello_form.codec Hello_form.empty in
   let greeting = signal "" in
   let submit () =
     match Form.submit form with
     | Ok (t : Hello_form.t) -> set greeting ("Hello, " ^ t.name ^ "!")
-    | Error _ -> ()   (* the button is disabled while invalid, so this branch is belt-and-braces *)
+    | Error _ -> ()
   in
   <div className="hello-form">
     <h2>Say hello (typed client form)</h2>
     <label htmlFor="hf-name">Your name</label>
     <input id="hf-name"
-           attrs=(Form.input_attrs Hello_form.Fields.name)   (* required + maxlength=40, straight off the codec *)
+           attrs=(Form.input_attrs Hello_form.Fields.name)
            className=(if Form.field_error form Hello_form.Fields.name <> None then "invalid" else "")
            name="name"
-           value=((Form.value form).name)
+           value=((Form.draft form).name)
            onInput=(Form.set form { Hello_form.name = target_value () }) />
     {match Form.field_error form Hello_form.Fields.name with
      | Some msg -> <p className="hf-err">{msg}</p>

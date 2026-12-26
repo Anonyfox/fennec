@@ -25,6 +25,9 @@ let styles () =
   in
   let tokens = if Sys.file_exists "web/theme.css" then Some "web/theme.css" else None in
   Fur_tools.Styles.write ~check ?tokens ~into:"styles.ml" (List.filter Sys.file_exists [ "web" ]);
+  if Sys.file_exists "web/emails" then
+    (* a mail has its styles in each element, so whoever draws one has to know them *)
+    Out_channel.with_open_gen [ Open_append; Open_text ] 0o644 "styles.ml" (fun file -> output_string file "\nlet () = Fur_email.install inline\n");
   if !wrong then exit 1
 
 let bundles app = write "dune.inc" (Glue.bundles (Model.read app))

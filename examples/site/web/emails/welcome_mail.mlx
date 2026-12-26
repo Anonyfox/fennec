@@ -1,0 +1,26 @@
+(* A mail is a component: markup, and its styles beside it, which are written into each element, as the programs that show mails need it. *)
+[%%style {scss|
+.mailw { font-family: system-ui, -apple-system, Arial, sans-serif; max-width: 480px; margin: 0 auto; padding: 24px; color: #1a1a1a }
+.mailw-h1 { font-size: 20px; font-weight: 600; margin: 0 0 16px }
+.mailw-p { font-size: 15px; line-height: 1.5; margin: 0 0 20px }
+.mailw-cta { display: inline-block; background: var(--brand); color: #ffffff; text-decoration: none; padding: 10px 18px; border-radius: 6px; font-size: 15px }
+.mailw-foot { font-size: 12px; color: #aaa; margin: 24px 0 0 }
+|scss}]
+
+let make ~name ~url () =
+  <div className="mailw">
+    <h1 className="mailw-h1">{"Welcome, " ^ name ^ "!"}</h1>
+    <p className="mailw-p">Thanks for signing up — confirm your email address to get started:</p>
+    <p><a className="mailw-cta" href={url}>Confirm email</a></p>
+    <p className="mailw-foot">— The Fennec team</p>
+  </div>
+
+let%test_unit "the welcome mail has its styles in its elements, and no var() that a mail program would not know" =
+  let check = Hunt_unit.check in
+  let mail = Fur_email.to_email (make ~name:"Ada" ~url:"https://x.test/confirm" () ()) in
+  let has = Hunt_unit.contains mail in
+  check "wrapper styles inlined from [%%style]" (has "max-width: 480px");
+  check "var(--brand) resolved to a literal at build time" (has "background: #e8590c");
+  check "no var() left in the output" (not (has "var("));
+  check "dynamic content rendered" (has "Welcome, Ada!");
+  check "href preserved" (has "https://x.test/confirm")

@@ -20,7 +20,7 @@ let of_browser =
 let suites cut =
   Printf.sprintf
     "(subdir test/%s (rule (target run.ml) %s (action (write-file run.ml \"let () = Hunt.main ()\\n\")))\n\
-    \ (library (name %s_suites) (modules :standard \\ run) %s (libraries packages hunt fennec.e2e) (library_flags (-linkall)) (preprocess (pps hunt.ppx)))\n\
+    \ (library (name %s_suites) (modules :standard \\ run) %s (libraries packages hunt fennec.e2e str) (library_flags (-linkall)) (preprocess (pps hunt.ppx)))\n\
     \ (executable (name run) (modules run) %s (libraries %s_suites)))"
     cut server cut server server cut
 

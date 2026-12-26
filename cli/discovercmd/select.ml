@@ -312,10 +312,12 @@ let plan_uses ?(surface = []) ?(redirects = []) ?(verbatim = []) ?rarest ~terms 
     i.package = "hunt" && (not (test_intent terms))
     && List.exists (fun (o : public_item) -> o.package <> "hunt" && String.lowercase_ascii (leaf o.path) = String.lowercase_ascii (leaf i.path)) candidates
   in
-  (* some candidate's own text says every word of the task: the answer is in the index's own words *)
+  (* some candidate's own text says every word of the task: the answer is in the index's own words. A single word may stand anywhere by
+     accident, so it counts only where the text says what the thing is, in its first line ("Adds middleware: …") *)
   let bridged =
-    let n = List.length (List.sort_uniq String.compare terms) in
-    n >= 2 && List.exists (fun i -> Normalize.Bag.hits terms (item_words i) >= n) candidates
+    match List.sort_uniq String.compare terms with
+    | [ word ] -> List.exists (fun i -> Normalize.mem word (Normalize.words (purpose_line i))) candidates
+    | words -> List.exists (fun i -> Normalize.Bag.hits terms (item_words i) >= List.length words) candidates
   in
   let scored =
     candidates

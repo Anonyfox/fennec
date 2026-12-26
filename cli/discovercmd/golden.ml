@@ -25,7 +25,7 @@ let tasks =
     { query = "write an HTTP test"; card = "plan";
       uses_include = [ "Hunt.Http" ]; evidence_include = [ "test/http" ] };
     { query = "upload a file from a multipart form"; card = "plan";
-      uses_include = [ "Multipart"; "Paw.file" ]; evidence_include = [ "import_upload.mlx" ] };
+      uses_include = [ "Multipart"; "Paw.file" ]; evidence_include = [ "apply/slug_.mlx" ] };
     { query = "stream a response body in chunks"; card = "plan";
       uses_include = [ "Conn.send_chunked" ]; evidence_include = [ "examples/site" ] };
     { query = "add a dynamic route and typed path link"; card = "plan";
@@ -158,7 +158,8 @@ let answers =
     ("subscribe to live data", [ "Pulse.subscribe" ]);
     ("call a method from the client", [ "Pulse.call" ]);
     ("define a method", [ "Pulse.method_" ]);
-    ("redirect", [ "Paw.redirect"; "Conn.redirect" ]);
+    (* in a page with a form or a button it is that one, which can also say something on the next page *)
+    ("redirect", [ "Paw.redirect"; "Conn.redirect"; "Fennec.Fur.Form.redirect" ]);
     ("json response", [ "Paw.json" ]);
     ("add a route", [ "Paw.get"; "Paw.Route"; "Paw.route" ]);
     ("middleware", [ "Paw.use" ]);

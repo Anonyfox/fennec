@@ -1,0 +1,46 @@
+(* A page with a [load] answers in full: here as a page that lives in the browser, as plain HTML or as JSON, all of the same [t]. It has a
+   script of its own. server.ml gives it a second address, /hi/:name. *)
+type t = { who : string; count : int }
+[@@deriving model]
+
+(* only [load] uses it, so it stays on the server with it (examples/test/bundles looks at the finished bundles) *)
+let api_key = "sk-live-d34db33f"
+
+(* The server's alone. *)
+let load conn =
+  (* from the address /hi/:name, or from the query *)
+  let name = match Conn.param conn "name" with Some n -> Some n | None -> Conn.query conn "name" in
+  let p =
+    match name with
+    | Some "" | None -> { who = "world"; count = 5 }
+    | Some who ->
+      (* a secret has no codec, so nobody can put it into a [t] *)
+      let key = Server_only.wrap api_key in
+      ignore (Server_only.get key);
+      { who; count = String.length who }
+  in
+  match Conn.query conn "format" with
+  | Some "json" -> json codec p
+  | Some "html" -> html p
+  | _ -> render p
+
+(* What the form of the view does, on the server alone: the view has its link, and the browser's copy nothing else. A refusal is the
+   alert on the page. *)
+let%action rename () (who : string) =
+  if String.lowercase_ascii (String.trim who) = "fennec" then Fennec.invalid "One desert fox is enough, pick another name";
+  redirect (Fur.Url.with_query "/greet" [ ("name", String.trim who) ])
+
+(* Both sides'. The counter begins with what the server has computed, the tasks come over the socket, the greeting fetches for itself. *)
+let view (p : t) =
+  <main className="greet" id="greet">
+    <h1>{"Hello, " ^ p.who ^ "!"}</h1>
+    <p className="seed">{"server-computed start = " ^ string_of_int p.count}</p>
+    {match Fur.alert () with Some why -> <p role="alert">{why}</p> | None -> <></>}
+    <form className="rename" method="post" action=(rename)>
+      <input name="who" aria_label="Another name" required=true />
+      <button type_="submit">Greet somebody else</button>
+    </form>
+    <Counter label="clicks" start={p.count} />
+    <Greeting />
+    <Task_list />
+  </main>

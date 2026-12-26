@@ -1,0 +1,7 @@
+/* The office is blue: the components take their colour from --brand, whoever shows them. */
+:root {
+  --brand: #1971c2;
+  --accent: #1971c2;
+}
+body { font-family: system-ui, sans-serif; max-width: 42rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; border-top: 4px solid var(--accent); }
+h1 { color: var(--accent); }

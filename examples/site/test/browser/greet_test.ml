@@ -1,12 +1,9 @@
-(* The /greet HANDLER end-to-end in a real browser — a standalone SPA with its OWN isolated bundle,
-   mounted manually. SSR shows the cross-stage payload pre-JS; the handler's own bundle hydrates it
-   into live state (the Counter starts at the server-computed count); it is reused at a path-param
-   route; and live data reconstructs over DDP. *)
+(* A page with a load, in a browser: it is there before any script, its own script takes it over, and it has live data too. *)
 open Hunt.Browser
 module E2e = Fennec_e2e.Make (Hunt)
 
 
-let%browser "handler /greet: server-seeded payload SSRs, then its own bundle hydrates into live state" =
+let%browser "/greet: what the server computed is there at once, and then it lives" =
  fun page ->
   page
   |> goto "/greet?name=Ada"
@@ -18,7 +15,7 @@ let%browser "handler /greet: server-seeded payload SSRs, then its own bundle hyd
   |> expect_text "#greet .count" "4"
   |> ignore
 
-let%browser "handler reused at a path-param route /hi/:name" = fun page ->
+let%browser "the same page at /hi/:name" = fun page ->
   page
   |> goto "/hi/World"
   |> expect_text "#greet h1" "Hello, World!"
@@ -26,7 +23,7 @@ let%browser "handler reused at a path-param route /hi/:name" = fun page ->
   |> expect_text "#greet .count" "5" (* String.length "World" = 5, seeded into the live counter *)
   |> ignore
 
-let%browser "handler: live data RECONSTRUCTS via Pulse after hydration (seed static, reconstruct live)" =
+let%browser "live data in it, over the socket" =
  fun page ->
   page
   |> goto "/greet?name=Ada"
@@ -36,7 +33,7 @@ let%browser "handler: live data RECONSTRUCTS via Pulse after hydration (seed sta
   |> expect_text ".tasks .task-items" "Task 1"
   |> ignore
 
-let%browser "handler: a component in it that fetches for itself has its data at once, and asks this page for it again" =
+let%browser "a component in it that fetches for itself has its data at once, and asks this page for it again" =
  fun page ->
   page
   |> goto "/greet?name=Ada"
