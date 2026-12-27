@@ -19,25 +19,9 @@ type app = {
 
 type t = { shared : (string * string) list; apps : app list; theme : bool; icons : string list; islands : string list; langs : string list }
 
-let entries folder =
-  match Sys.readdir folder with
-  | exception Sys_error _ -> []
-  | entries ->
-    Array.sort compare entries;
-    Array.to_list entries
-
-let is_folder path = match Sys.is_directory path with is -> is | exception Sys_error _ -> false
-
 (* What dune makes beside a source has a second dot in its name: [card.mlx.ml], [card.pp.ml]. *)
 let module_of file =
   match String.split_on_char '.' (Filename.basename file) with [ name; ("ml" | "mlx") ] -> Some (String.capitalize_ascii name) | _ -> None
-
-let rec files folder =
-  List.concat_map
-    (fun entry ->
-      let path = Filename.concat folder entry in
-      if String.contains entry '.' then [ path ] else if is_folder path then files path else [])
-    (entries folder)
 
 (* made by [fennec], and there without a word *)
 let made = "App" :: "Pages" :: "Routes" :: "Server" :: List.map String.capitalize_ascii Place.made
@@ -48,10 +32,8 @@ let of_ocaml =
     "List"; "Map"; "Mutex"; "Option"; "Out_channel"; "Printexc"; "Printf"; "Queue"; "Random"; "Result"; "Seq"; "Set"; "Stack"; "Stdlib"; "String"; "Sys";
     "Uchar"; "Unit" ]
 
-let shared folder =
-  let all = List.concat_map (fun part -> List.filter_map (fun file -> Option.map (fun m -> (m, file)) (module_of file)) (files (Filename.concat folder part))) Place.shared in
-  let inside file = String.sub file (String.length folder + 1) (String.length file - String.length folder - 1) in
-  let all = List.map (fun (name, file) -> (name, inside file)) all in
+let shared tree =
+  let all = List.concat_map (fun part -> List.filter_map (fun file -> Option.map (fun m -> (m, file)) (module_of file)) (App_files.files tree part)) Place.shared in
   let seen = Hashtbl.create 64 in
   List.iter
     (fun (name, file) ->
@@ -67,9 +49,9 @@ let shared folder =
   List.iter
     (fun file ->
       match Option.map (fun name -> (name, Hashtbl.find_opt seen name)) (module_of file) with
-      | Some (name, Some other) -> failwith (Printf.sprintf "%s and %s are both `%s`, so the seed could not reach the other one: call it demo.ml, or %s_demo.ml" (inside file) other name (String.uncapitalize_ascii name))
+      | Some (name, Some other) -> failwith (Printf.sprintf "%s and %s are both `%s`, so the seed could not reach the other one: call it demo.ml, or %s_demo.ml" file other name (String.uncapitalize_ascii name))
       | _ -> ())
-    (files (Filename.concat folder "seed"));
+    (App_files.files tree "seed");
   List.sort_uniq compare all
 
 let endings = [ "atom"; "csv"; "html"; "ics"; "js"; "json"; "md"; "pdf"; "png"; "rss"; "svg"; "txt"; "vcf"; "webmanifest"; "xml"; "zip" ]
@@ -98,19 +80,20 @@ let kind_of ~loads ~submits ~crosses = if submits then Plain else if not loads t
 let error = "error.mlx"
 
 (* those that texts/ translates into; what is in the files is read by whoever needs it *)
-let langs folder = List.filter_map (fun name -> if name.[0] <> '.' then Filename.chop_suffix_opt ~suffix:".po" name else None) (entries (Filename.concat folder "texts"))
+let langs (tree : App_files.t) = List.filter_map (fun name -> if name.[0] <> '.' then Filename.chop_suffix_opt ~suffix:".po" name else None) (tree.entries "texts")
 
-let app folder name =
-  let path = Filename.concat folder ("web/apps/" ^ name) in
-  let source file = match Fur_tools.Files.read (Filename.concat path file) with source -> source | exception Sys_error _ -> "" in
+let app tree name =
+  let path = "web/apps/" ^ name in
+  let source file = App_files.text tree (path ^ "/" ^ file) in
   let layout = source "layout.mlx" in
   let kind file =
     if Filename.check_suffix file ".ml" then Answered else
     let source = source file in
     kind_of ~loads:(Says.has source ~name:"load") ~submits:(Says.has source ~name:"submit") ~crosses:(Says.defines_t source)
   in
-  let there file = Sys.file_exists (Filename.concat path file) in
-  let files = List.map (fun file -> String.sub file (String.length path + 1) (String.length file - String.length path - 1)) (files path) in
+  let there file = App_files.is_there tree (path ^ "/" ^ file) in
+  let files = List.map (fun file -> String.sub file (String.length path + 1) (String.length file - String.length path - 1)) (App_files.files tree path) in
+  let pages = List.filter_map (fun file -> Option.map (fun segments -> { Routes.file; segments }) (Routes.segments file)) files in
   let addresses = List.filter_map (fun file -> if Filename.check_suffix file ".ml" && module_of file <> None then Some (address name file) else None) files in
   List.iter
     (fun (page, what) ->
@@ -137,32 +120,32 @@ let app folder name =
       List.filter (fun file -> Filename.basename file = "layout.mlx") files
       |> List.sort (fun a b -> compare (String.length a, a) (String.length b, b))
       |> List.filter_map (fun file -> Option.map (fun (proof, _) -> (file, proof)) (Proof.of_source (source file)));
-    pages = List.map page (Routes.in_order (List.filter (fun (page : Routes.page) -> page.file <> error) (Routes.pages path) @ addresses));
+    pages = List.map page (Routes.in_order (List.filter (fun (page : Routes.page) -> page.file <> error) pages @ addresses));
     style = there "style.css";
     script = List.find_opt there [ "script.ts"; "script.js" ] }
 
 (* so that an app that stood still in an earlier version of Fennec is told what became of a file *)
-let moved folder name =
+let moved tree name =
   List.iter
     (fun (file, instead) ->
       let path = Printf.sprintf "web/apps/%s/%s" name file in
-      if Sys.file_exists (Filename.concat folder path) then failwith (Printf.sprintf "%s: %s" path instead))
+      if App_files.is_there tree path then failwith (Printf.sprintf "%s: %s" path instead))
     [ ("main.mlx", "what it says of the app belongs into layout.mlx: let base = \"/shop\", let static = true"); ("main.css", "the stylesheet of an app is style.css");
       ("main.scss", "the stylesheet of an app is style.css") ]
 
 (* A name that Fennec knows, with a letter wrong. It would be somebody's own page or folder, and nobody would say why nothing happens. *)
 let meant ~known ~there name = if List.mem name known then None else Place.meant (List.filter (fun one -> Filename.extension one = Filename.extension name && not (there one)) known) name
 
-let refuse_misspelt folder =
-  let there at name = Sys.file_exists (Filename.concat (Filename.concat folder at) name) in
+let refuse_misspelt (tree : App_files.t) =
+  let there at name = App_files.is_there tree (at ^ name) in
   let folders ~known at =
     List.iter
       (fun name ->
-        if is_folder (Filename.concat (Filename.concat folder at) name) then
+        if tree.is_folder (at ^ name) then
           Option.iter
             (fun one -> failwith (Printf.sprintf "%s%s/: Fennec knows no such folder. Is it %s%s/?" at name at one))
             (meant ~known ~there:(fun _ -> false) name))
-      (entries (Filename.concat folder at))
+      (tree.entries (Filename.chop_suffix at "/"))
   in
   let files ~known at =
     List.iter
@@ -173,37 +156,44 @@ let refuse_misspelt folder =
             failwith
               (Printf.sprintf "%s%s: is it %s, which is not there?%s" at name one
                  (if Filename.check_suffix name ".mlx" && at <> "web/emails/" then Printf.sprintf " A page with this name is written as %s/index.mlx" word else "")))
-          (if module_of name = None && Filename.check_suffix name ".mlx" || is_folder (Filename.concat (Filename.concat folder at) name) then None else meant ~known ~there:(there at) name))
-      (entries (Filename.concat folder at))
+          (if module_of name = None && Filename.check_suffix name ".mlx" || tree.is_folder (at ^ name) then None else meant ~known ~there:(there at) name))
+      (tree.entries (Filename.chop_suffix at "/"))
   in
   folders ~known:[ "apps"; "components"; "methods"; "publications"; "emails" ] "web/";
   files ~known:[ "theme.css" ] "web/";
   files ~known:[ "layout.mlx" ] "web/emails/";
   List.iter
     (fun app -> files ~known:[ "layout.mlx"; "not_found.mlx"; error; "index.mlx"; "login.mlx"; "style.css"; "script.ts"; "script.js" ] ("web/apps/" ^ app ^ "/"))
-    (List.filter (fun name -> is_folder (Filename.concat folder ("web/apps/" ^ name))) (entries (Filename.concat folder "web/apps")))
+    (List.filter (fun name -> tree.is_folder ("web/apps/" ^ name)) (tree.entries "web/apps"))
 
-let read folder =
-  refuse_misspelt folder;
-  let apps = List.filter (fun name -> is_folder (Filename.concat folder ("web/apps/" ^ name)) && not (String.contains name '.')) (entries (Filename.concat folder "web/apps")) in
+let islands (tree : App_files.t) =
+  App_files.files tree "web/components"
+  |> List.filter (fun file -> Filename.check_suffix file ".mlx" && Fur_tools.Islands.is_one (App_files.text tree file))
+  |> List.filter_map module_of |> List.sort compare
+
+let of_tree (tree : App_files.t) =
+  refuse_misspelt tree;
+  let apps = List.filter (fun name -> tree.is_folder ("web/apps/" ^ name) && not (String.contains name '.')) (tree.entries "web/apps") in
   List.iter
     (fun name ->
-      moved folder name;
+      moved tree name;
       if List.mem name [ "routes"; "fur_islands" ] then failwith (Printf.sprintf "web/apps/%s: that name is Fennec's. Call the app something else." name);
-      let files = List.filter (fun file -> module_of file <> None) (files (Filename.concat folder ("web/apps/" ^ name))) in
+      let files = List.filter (fun file -> module_of file <> None) (App_files.files tree ("web/apps/" ^ name)) in
       let for_machines = files <> [] && List.for_all (fun file -> Filename.check_suffix file ".ml") files in
-      if not (for_machines || Sys.file_exists (Filename.concat folder ("web/apps/" ^ name ^ "/layout.mlx"))) then
+      if not (for_machines || App_files.is_there tree ("web/apps/" ^ name ^ "/layout.mlx")) then
         failwith (Printf.sprintf "web/apps/%s: an app has a layout.mlx, which stands around its pages: let view = <main>{outlet ()}</main>" name))
     apps;
-  let mails = Filename.concat folder "web/emails" in
-  if List.exists (fun file -> module_of file <> None) (files mails) && not (Sys.file_exists (Filename.concat mails "layout.mlx")) then
+  let mails = "web/emails" in
+  if List.exists (fun file -> module_of file <> None) (App_files.files tree mails) && not (App_files.is_there tree "web/emails/layout.mlx") then
     failwith "web/emails: layout.mlx says who the mails are from, and what stands around them: let from = \"The Shop <orders@shop.example>\" and let view = <main>{outlet ()}</main>";
-  { shared = shared folder;
-    apps = List.map (app folder) apps;
-    theme = Sys.file_exists (Filename.concat folder "web/theme.css");
-    icons = List.filter (fun icon -> Sys.file_exists (Filename.concat folder ("public/" ^ icon))) [ "favicon.svg"; "favicon.ico"; "apple-touch-icon.png" ];
-    islands = Fur_tools.Islands.of_components (Filename.concat folder "web/components");
-    langs = langs folder }
+  { shared = shared tree;
+    apps = List.map (app tree) apps;
+    theme = App_files.is_there tree "web/theme.css";
+    icons = List.filter (fun icon -> App_files.is_there tree ("public/" ^ icon)) [ "favicon.svg"; "favicon.ico"; "apple-touch-icon.png" ];
+    islands = islands tree;
+    langs = langs tree }
+
+let read folder = of_tree (App_files.on_disk folder)
 
 let module_ app file = String.concat "." (List.map String.capitalize_ascii (app.name :: String.split_on_char '/' (Filename.remove_extension file)))
 

@@ -1,32 +1,37 @@
-type t = { places : Side.places; scripts : string list; server : Side.t; browser : Side.t; served : Served.t; pool : Side.pool; root : string; home : string; mutable since : float option; mutable is_behind : bool; program : Program.t; mutable order : int * (Modules.id option * string) list; mutable missed : string list }
+type t = { places : Side.places; picture : Picture.t; scripts : string list; server : Side.t; browser : Side.t; served : Served.t; pool : Side.pool; root : string; home : string; mutable since : float option; mutable is_behind : bool; program : Program.t; mutable order : int * (Modules.id option * string) list; mutable missed : string list; mutable handed_over : string list }
 type tests = { files : string list; only : string list; libraries : (string * string) list }
 type answer = { wrong : Side.wrong list; warned : Side.wrong list; server : string list; browser : string list; ms : float }
 
 let cores = max 2 (Domain.recommended_domain_count ())
 
 let create (places : Side.places) ~ask =
+  let picture = Picture.create ~root:places.root ~home:places.home in
   let pool = Pool.create ~most:cores in
   (* dune is asked once for all *)
   let answers = Hashtbl.create 2 in
   let ask targets = match Hashtbl.find_opt answers targets with Some said -> said | None -> let said = ask (Program.targets ~home:places.home @ Served.questions places @ targets) in Hashtbl.replace answers targets said; said in
   let scripts = Served.scripts_there places in
-  let side context ~is_there = Side.create places ~context ~is_there ~ask ~pool in
+  let side context ~is_there = Side.create places ~picture ~context ~is_there ~ask ~pool in
   let server = side "default" ~is_there:true in
   let said = Hashtbl.fold (fun _ said all -> said :: all) answers [] in
   let program = Program.derive (List.concat_map (Recipe.rules ~root:places.rules) said) ~dune:places.dune ~home:places.home in
   let browser = side "browser" ~is_there:(scripts <> []) in
-  let served = Served.create places ~ask:(fun _ -> String.concat "\n" said) ~browser in
-  { places; scripts; server; browser; served; pool; root = places.root; home = places.home; since = None; program; order = (-1, []); is_behind = false; missed = [] }
+  let served = Served.create places ~picture ~ask:(fun _ -> String.concat "\n" said) ~browser in
+  { places; picture; scripts; server; browser; served; pool; root = places.root; home = places.home; since = None; program; order = (-1, []); is_behind = false; missed = []; handed_over = [] }
 
-let step_both (t : t) = Side.step t.server; Side.step t.browser
+(* the browser's few modules first: its script is made while the server's are compiled *)
+let step_both (t : t) = Side.step t.browser; Side.step t.server
 
 (* A script that has come or gone is a rule of dune's that has: a page that loads for itself, the first island, a layout that says [static]. *)
 let has_other_scripts t =
   let scripts model = List.sort compare (List.map fst (Fennec_layout.Glue.entries model)) in
-  match Fennec_layout.Model.read (Filename.concat t.root t.home) with model -> scripts model <> t.scripts | exception Failure _ -> false
+  match Picture.model t.picture with model -> scripts model <> t.scripts | exception Failure _ -> false
+
+let says (t : t) file = (file, match In_channel.with_open_bin (Filename.concat t.root file) In_channel.input_all with text -> Some text | exception Sys_error _ -> None)
+let show t (file, text) = Option.iter (fun file -> Picture.put t.picture file text) (Side.in_app t.home file)
 
 let save (t : t) files =
-  let read file = (file, match In_channel.with_open_bin (Filename.concat t.root file) In_channel.input_all with text -> Some text | exception Sys_error _ -> None) in
+  let read = says t in
   let served, others = List.partition (Served.knows t.served) files in
   let files = List.map read others in
   let is_known file = Side.knows t.server file && Side.knows t.browser file in
@@ -36,10 +41,11 @@ let save (t : t) files =
     `Unknown
   end
   else begin
-    if served <> [] then Served.save t.served served;
+    if served <> [] then (List.iter (fun file -> show t (says t file)) served; Served.save t.served served);
     (* a sheet or a picture changes nothing for the compiler, and what is wrong is still wrong: that is an answer as well *)
     if t.since = None then t.since <- Some (Unix.gettimeofday ());
     if files <> [] then begin
+      List.iter (show t) files;
       Side.save t.server files;
       Side.save t.browser files;
       step_both t
@@ -105,17 +111,21 @@ let waiting t = Pool.waiting t.pool
 let is_working t = t.since <> None
 let is_behind t = t.is_behind
 
+let made side = List.map (Side.compiled side) (Side.made side)
+let hand_over (t : t) = let files = made t.browser in Served.compiled t.served files; t.handed_over <- files @ t.handed_over
+
 let step (t : t) =
   List.iter (fun ((context, task), ending) -> Side.heard (if context = "default" then t.server else t.browser) task ending) (Pool.ended t.pool);
   step_both t;
+  if t.since <> None && Side.is_done t.browser && Side.wrong t.browser = [] then hand_over t;
   match t.since with
   | Some since when Side.is_done t.server && Side.is_done t.browser ->
     t.since <- None;
     let on_server = Side.wrong t.server in
     let also = List.filter (fun wrong -> not (List.mem wrong on_server)) (Side.wrong t.browser) in
-    let made side = List.map (Side.compiled side) (Side.made side) in
-    let browser = made t.browser in
-    Served.compiled t.served browser;
+    hand_over t;
+    let browser = t.handed_over in
+    t.handed_over <- [];
     if on_server = [] && also = [] && Side.is_renamed t.browser then Served.renamed t.served;
     let warned = Side.warned t.server in
     let warned = warned @ List.filter (fun one -> not (List.mem one warned)) (Side.warned t.browser) in
@@ -128,6 +138,7 @@ let agrees (t : t) =
   let missed = List.sort_uniq compare t.missed in
   t.is_behind <- false;
   t.missed <- [];
+  List.iter (fun file -> show t (says t file)) missed;
   let compared = List.concat_map (Side.agrees ~missed) [ t.server; t.browser ] in
   (* what still runs is about files that dune has built since *)
   t.since <- None;

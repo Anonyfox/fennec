@@ -14,7 +14,7 @@ let%test "env_livereload name"  = env_livereload = "FENNEC_LIVERELOAD"
 let env_hold_reload = "FENNEC_DEV_HOLD_RELOAD" (* the livereload greeting waits for [release_frame] *)
 let release_frame = "release"
 let env_dev_state = "FENNEC_DEV_STATE" (* the name of what the server shows: a page that shows something else is loaded again *)
-let patch_frame = "patch " (* … and a file: what a page has to do to show the next state *)
+let patch_frame = "patch " (* the same, with a file: what a page has to do that shows the state before this server's *)
 let env_dev_parent = "FENNEC_DEV_PARENT" (* the supervisor's pid; the server self-exits if it changes *)
 let env_dev_ui = "FENNEC_DEV_UI" (* "1" → the server reports its URLs for the CLI's banner *)
 let env_dev_livereload = "FENNEC_DEV_LIVERELOAD" (* "0" → serve the dev root but suppress livereload (e2e) *)

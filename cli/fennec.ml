@@ -173,7 +173,7 @@ let run inputs outdir minify format global_name external_ sourcemap banner banne
        flush stdout;
        0
      with Failure msg ->
-       prerr_endline (if Fennec_dev.Mistake.has_place msg then Fennec_dev.Mistake.explain msg else "fennec build: " ^ msg);
+       prerr_endline (if Fennec_plumbing.Mistake.has_place msg then Fennec_plumbing.Mistake.explain msg else "fennec build: " ^ msg);
        1)
 
 (* ---- cmdliner wiring ---- *)
@@ -1090,16 +1090,15 @@ let app_files_cmd =
   in
   Cmd.group
     (Cmd.info "app-files" ~doc:"(internal) what is made of the files of an app, for its .fennec/app.dune (run by dune)" ~docs:"INTERNAL COMMANDS")
-    [ mode "server" ~doc:"The names of its files, as the server has them." Term.(const (fun () -> made (fun () -> Made.names On_the_server)) $ const ());
-      mode "browser" ~doc:"The same as the browser has them." Term.(const (fun () -> made (fun () -> Made.names In_the_browser)) $ const ());
-      mode "styles" ~doc:"The scoped styles of its components." Term.(const (fun () -> made Made.styles) $ const ());
+    [ mode "server" ~doc:"The names of its files, as the server has them." Term.(const (fun () -> made (fun () -> Made.write_names On_the_server)) $ const ());
+      mode "browser" ~doc:"The same as the browser has them." Term.(const (fun () -> made (fun () -> Made.write_names In_the_browser)) $ const ());
+      mode "styles" ~doc:"The scoped styles of its components." Term.(const (fun () -> made Made.write_styles) $ const ());
       mode "private" ~doc:"The files that only the server reads." Term.(const (fun folder -> made (fun () -> Made.private_files folder)) $ pos "FOLDER");
       mode "texts" ~doc:"What the server says in each language." Term.(const (fun folder -> made (fun () -> Made.texts folder)) $ pos "FOLDER");
       mode "texts-in-pages" ~doc:"That a page has a language of its own." Term.(const (fun folder -> made (fun () -> Made.texts_in_pages folder)) $ pos "FOLDER");
       mode "page-texts" ~doc:"What a script says in each language."
         Term.(const (fun name folder script -> made (fun () -> Made.page_texts name folder script)) $ pos "NAME"
               $ Arg.(value & pos 1 string "" & info [] ~docv:"FOLDER") $ Arg.(value & pos 2 string "" & info [] ~docv:"SCRIPT"));
-      mode "entries" ~doc:"What its scripts begin with." Term.(const (fun () -> made Made.entries) $ const ());
       mode "bundles" ~doc:"The rules of its scripts and stylesheets." Term.(const (fun app -> made (fun () -> Made.bundles app)) $ pos "APP");
       mode "webroot" ~doc:"All that is served as a file." Term.(const (fun () -> made webroot) $ const ());
       mode "web-path" ~doc:"Where the files are that a browser gets." Term.(const (fun build -> made (fun () -> Made.web_path build)) $ pos "BUILD") ]

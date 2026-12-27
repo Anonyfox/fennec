@@ -103,7 +103,7 @@ let dev_control ~sw ~net (lr : Livereload.t) : unit =
               | Some f when f = Dev_proto.release_frame -> Livereload.release lr
               | Some f when Dev_proto.starts_with f Dev_proto.patch_frame ->
                 let file = String.sub f (String.length Dev_proto.patch_frame) (String.length f - String.length Dev_proto.patch_frame) in
-                Livereload.broadcast lr (match In_channel.with_open_bin file In_channel.input_all with patch -> Dev_proto.patch_frame ^ patch | exception Sys_error _ -> "reload")
+                Livereload.release lr ?patch:(match In_channel.with_open_bin file In_channel.input_all with patch -> Some (Dev_proto.patch_frame ^ patch) | exception Sys_error _ -> None)
               | Some _ -> Livereload.broadcast lr "reload"
               | None -> ())
             ~on_error:(fun _ -> ())))

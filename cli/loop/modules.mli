@@ -42,8 +42,14 @@ val path : string list -> string list
 val needs : t -> id -> id list
 (** The modules of the app that it names itself, and those of the folders it is in. *)
 
+val meaning : t -> id -> string list -> id list
+(** The same if these were the names that it says: those of its interface alone, say. *)
+
 val needed_by : t -> id -> id list
 (** Those that name it. *)
+
+val below : t -> objects:string -> string -> id list
+(** All that is in the folder of a library which the compiler calls so, however deep. *)
 
 val all : t -> id list
 

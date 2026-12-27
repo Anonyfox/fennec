@@ -154,6 +154,20 @@ let () =
     end;
     List.rev !problems
   in
+  (* a page that is open is not asked for again: what it draws itself reaches it in another way than the pages below *)
+  let is_taken_over =
+    let save_text = List.find (fun (one : Saves.t) -> one.name = "component, text") (Saves.all ~apps ~area:0) in
+    let was = Hashtbl.find current save_text.file in
+    let told text =
+      let after = Loop.mark loop in
+      save save_text.file (Some text);
+      let told = Loop.told loop ~about:save_text.file ~after in
+      let is_so = contains told.summary "taken over by the open pages" <> None in
+      if not is_so then Printf.printf "a new text in a component did not reach the open pages: %s\n%!" told.summary;
+      is_so
+    in
+    List.for_all told [ save_text.change 1 was; was ]
+  in
   for step_number = 1 to !steps do
     let changes = Steps.next model in
     (* now and then the next one is saved while the last one is being worked on *)
@@ -182,7 +196,7 @@ let () =
     end
   done;
   Printf.printf "%d of %d steps came out otherwise than with dune, and %d were told of too early\n" !wrong !steps !late;
-  !wrong = 0
+  !wrong = 0 && is_taken_over
   in
   (* [exit] would leave the loop running *)
   if not are_the_same then exit 1

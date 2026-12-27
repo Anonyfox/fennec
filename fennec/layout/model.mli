@@ -49,7 +49,10 @@ val kind_of : loads:bool -> submits:bool -> crosses:bool -> kind
 (** The file of an app that is shown when something goes wrong. It has no address. *)
 val error : string
 
-(** Of the app in this folder. A mistake in the names of files is a [Failure] in words. *)
+(** A mistake in the names of files is a [Failure] in words. *)
+val of_tree : App_files.t -> t
+
+(** Of the app in this folder. *)
 val read : string -> t
 
 (** The module of a file of the app, by its path in there, in the library of all pages: [Shop.Products.Id_]. *)

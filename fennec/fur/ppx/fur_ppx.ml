@@ -164,6 +164,7 @@ let file_of_app str =
       App.open_fur (open_names (lower_file ~browser Publication str)) @ tell unproved
     | Page { app; file } ->
       let facts = App.facts folder in
+      let str = Path_call.lower facts str in
       let page = app ^ "/" ^ file in
       let is_layout = Filename.basename file = "layout.mlx" and outermost = file = "layout.mlx" in
       if markup && not (has "view" str || has "make" str) then

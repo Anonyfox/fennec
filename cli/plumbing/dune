@@ -2,7 +2,7 @@
 
 (library
  (name fennec_plumbing)
- (libraries fennec.layout fur.tools fennec_buildkit fennec_dev fennec_translating)
+ (libraries fennec.layout fur.tools unix fennec_buildkit fennec_translating)
  (inline_tests
   (backend hunt.ppx))
  (preprocess

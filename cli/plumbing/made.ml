@@ -22,34 +22,47 @@ let%test "a file is named from the root, wherever the rule runs that found somet
   let within = [ "examples"; "shop"; "_side"; "texts"; "server" ] in
   from_the_root ~within "File \"../../../texts/de.po\", line 3:\nError: \"x\"" = "File \"examples/shop/texts/de.po\", line 3:\nError: \"x\"" && from_the_root ~within "no file" = "no file"
 
-let names side =
-  let model = Model.read "." in
-  write Facts.file (Facts.to_string (Facts.of_model model));
-  write "shared.ml" (Glue.shared side model);
-  write "paths.ml" (Glue.paths model);
-  if side = On_the_server then begin
-    write "frames.ml" (Glue.frames model);
-    write "routes.made" (Glue.routes model);
-    if model.langs <> [] then
-      (* what is wrong in one of them is told by whoever makes it into code *)
-      match Fennec_translating.Texts.read "texts" with
-      | Ok texts -> List.iter (fun told -> prerr_endline (from_the_root told)) (Fennec_translating.Update.lacking texts)
-      | Error _ -> ()
-  end
+let names (side : Facts.side) model =
+  [ (Facts.file, Facts.to_string (Facts.of_model model)); ("shared.ml", Glue.shared side model); ("paths.ml", Glue.paths model) ]
+  @ if side = On_the_server then [ ("frames.ml", Glue.frames model); ("routes.made", Glue.routes model); ("routes.interface", Glue.routes_interface model) ] else []
 
-let styles () =
-  let wrong = ref false in
+let write_all = List.iter (fun (file, text) -> write file text)
+
+let write_names (side : Facts.side) =
+  let model = Model.read "." in
+  write_all (names side model);
+  if side = On_the_server && model.langs <> [] then
+    (* what is wrong in one of them is told by whoever makes it into code *)
+    match Fennec_translating.Texts.read "texts" with
+    | Ok texts -> List.iter (fun told -> prerr_endline (from_the_root told)) (Fennec_translating.Update.lacking texts)
+    | Error _ -> ()
+
+let wrong_in sheet = match Fennec_buildkit.Css.transform sheet with (_ : string) -> None | exception Failure what -> Some what
+
+let styles ?(wrong_in = wrong_in) ?(within = "") (tree : App_files.t) =
+  let wrong = ref [] in
   let check ~file sheet =
-    match Fennec_buildkit.Css.transform sheet with
-    | (_ : string) -> ()
-    | exception Failure what -> wrong := true; prerr_endline (Fennec_dev.Mistake.explain ~file what)
+    let say what =
+      let named = if within = "" then file else within ^ "/" ^ file in
+      wrong := Mistake.explain ~file:named ~source:(App_files.text tree file) what :: !wrong
+    in
+    Option.iter say (wrong_in sheet)
   in
-  let tokens = if Sys.file_exists "web/theme.css" then Some "web/theme.css" else None in
-  Fur_tools.Styles.write ~check ~in_pages:(fun file -> not (String.starts_with ~prefix:"web/emails/" file)) ?tokens ~into:"styles.ml" (List.filter Sys.file_exists [ "web" ]);
-  if Sys.file_exists "web/emails" then
-    (* a mail has its styles in each element, so whoever draws one has to know them *)
-    Out_channel.with_open_gen [ Open_append; Open_text ] 0o644 "styles.ml" (fun file -> output_string file "\nlet () = Fur_email.install inline\n");
-  if !wrong then exit 1
+  let files = List.filter_map (fun file -> if Filename.check_suffix file ".mlx" then Some (file, App_files.text tree file) else None) (App_files.files tree "web") in
+  let text = Fur_tools.Styles.module_text ~check ~in_pages:(fun file -> not (String.starts_with ~prefix:"web/emails/" file)) ?tokens:(tree.read "web/theme.css") files in
+  if !wrong <> [] then failwith (String.concat "\n" (List.rev !wrong));
+  (* a mail has its styles in each element, so whoever draws one has to know them *)
+  text ^ if tree.is_folder "web/emails" then "\nlet () = Fur_email.install inline\n" else ""
+
+let write_styles () =
+  match styles (App_files.on_disk ".") with
+  | text -> write "styles.ml" text
+  | exception Failure wrong -> prerr_endline wrong; exit 1
+
+let%test "a wrong style is told with its line, wherever the app lies" =
+  let told files = match Hunt_unit.with_files files (fun root -> styles ~within:"apps/shop" (App_files.on_disk root)) with _ -> "" | exception Failure why -> why in
+  let is what = let said = told [ ("web/components/card.mlx", "let a = 1\n[%%style {css|\n.a { color red; }\n|css}]") ] in Hunt_unit.contains said what || (print_endline said; false) in
+  is "File \"apps/shop/web/components/card.mlx\", line 3" && is "3 | .a { color red; }"
 
 let private_files folder =
   let rec below path =
@@ -80,7 +93,6 @@ let page_texts name folder script =
   List.iter (fun (file : Fennec_translating.Texts.file) -> write (Printf.sprintf "%s.%s.texts.js" name file.lang) (Fennec_translating.Texts.to_js file ~script)) (translations folder).files
 
 let bundles app = write "dune.inc" (Glue.bundles (Model.read app))
-let entries () = List.iter (fun (name, text) -> write (name ^ ".entry.ml") text) (Glue.entries (Model.read "."))
 
 let place ~build cwd =
   let app = below_the_context cwd in

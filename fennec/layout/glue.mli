@@ -12,6 +12,9 @@ val frames : Model.t -> string
 (** [routes.ml], on the server: each app with its pages, [Routes.shop]. *)
 val routes : Model.t -> string
 
+(** Its interface: a value for each app. *)
+val routes_interface : Model.t -> string
+
 (** The stylesheet of an app in one piece, by the path from there to [web/]: the theme below, then the frame. *)
 val style : to_web:string -> Model.t -> Model.app -> string
 

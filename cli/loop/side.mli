@@ -16,7 +16,7 @@ type places = {
 type task
 type pool = (string * task) Pool.t
 
-val create : places -> context:string -> is_there:bool -> ask:(string list -> string) -> pool:pool -> t
+val create : places -> picture:Picture.t -> context:string -> is_there:bool -> ask:(string list -> string) -> pool:pool -> t
 (** From what lies in dune's folder after a build. [ask] is [dune rules] for some targets.
     @raise Failure when the app is not made as Fennec makes one
 
@@ -30,7 +30,7 @@ val knows : t -> change -> bool
 (** Whether this side can go on from here by itself. A file can be new; but it has to be of a kind that the app had when this began. *)
 
 val save : t -> change list -> unit
-(** All of one save. *)
+(** All of one save, which the picture has already. *)
 
 val step : t -> unit
 (** Starts what can start. To be called after {!save} and after {!heard}. *)
@@ -56,9 +56,6 @@ val modules : t -> Modules.t
 
 val is_renamed : t -> bool
 (** Whether the pages and apps are others, or say something else of themselves, than when somebody asked last. *)
-
-val makers_folder : t -> string
-(** Where the programs run that read the whole app. *)
 
 val agrees : t -> missed:string list -> (string * bool) list
 (** To be asked once dune has built the files as they are, [missed] among them, which {!save} was not told of, without an error. What dune has made since the last time is compared with

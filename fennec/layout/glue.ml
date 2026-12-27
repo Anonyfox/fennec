@@ -11,14 +11,17 @@ let shared side model =
   made ^ lines (List.map (fun (name, what) -> Printf.sprintf "module %s = %s\n" name what) (List.filter is_there (Model.covered model)))
 
 let paths (model : Model.t) =
-  let path (app : Model.app) (page : Model.page) =
-    let holes = List.filter_map (function Routes.Literal _ -> None | Param p -> Some (p, Routes.name [ Param p ]) | Rest r -> Some ("*", Routes.name [ Rest r ])) page.segments in
-    Printf.sprintf "  let %s %s = Fur.Router.at %S %S [%s]\n" (Routes.name page.segments)
+  let path { name; base; pattern; holes; _ } =
+    Printf.sprintf "  let %s %s = Fur.Router.at %S %S [%s]\n" name
       (if holes = [] then "()" else String.concat " " (List.map (fun (_, hole) -> "~" ^ hole) holes))
-      app.base (Routes.pattern page.segments)
+      base pattern
       (String.concat "; " (List.map (fun (hole, value) -> Printf.sprintf "(%S, %s)" hole value) holes))
   in
-  let app (app : Model.app) = Printf.sprintf "module %s = struct\n%send\n" (String.capitalize_ascii app.name) (lines (List.map (path app) app.pages)) in
+  let all = addresses model in
+  let app (app : Model.app) =
+    let name = String.capitalize_ascii app.name in
+    Printf.sprintf "module %s = struct\n%send\n" name (lines (List.map path (List.filter (fun (address : address) -> address.app = name) all)))
+  in
   made ^ lines (List.map app model.apps)
 
 let absolute (app : Model.app) (page : Model.page) =
@@ -127,6 +130,9 @@ let routes (model : Model.t) =
   in
   made ^ lines (List.map app model.apps)
   ^ Printf.sprintf "let () = Fennec.Web_app.there_are [%s]\n" (String.concat "; " (List.map (fun (app : Model.app) -> Printf.sprintf "%S" app.name) model.apps))
+
+(* What it is from outside changes with an app and not with a page, so [server.ml] is not compiled again for each new page. *)
+let routes_interface (model : Model.t) = made ^ lines (List.map (fun (app : Model.app) -> Printf.sprintf "val %s : Fennec.Web_app.t\n" app.name) model.apps)
 
 let style ~to_web (model : Model.t) (app : Model.app) =
   (* a component's style is in no layer, so it wins over the frame, and that over the theme *)

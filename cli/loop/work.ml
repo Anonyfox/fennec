@@ -14,16 +14,26 @@ type state = {
 
 type outcome = { looks : string; expected : (Modules.id * string) list }
 
+(* The one that has the longest way behind it first: what waits for it takes that long however many there are to do the rest. *)
+module Jobs = Set.Make (struct
+  type t = float * job
+  let compare (way, a) (other, b) = match Float.compare other way with 0 -> Int.compare a.turn b.turn | order -> order
+end)
+
 type t = {
   modules : Modules.t;
   states : (Modules.id, state) Hashtbl.t; (* only of those that something was ever done with *)
   waits_for : (Modules.id, int) Hashtbl.t; (* those that are not decided yet, with the number of such ones that they need *)
-  ready : job Queue.t;
+  mutable ready : Jobs.t;
+  ways : (Modules.id, float) Hashtbl.t; (* how long it takes from the start of one until the last of those that wait for it is done *)
+  takes : Modules.id -> float;
+  others_now : (Modules.id, unit) Hashtbl.t; (* those that somebody has written in and that look different since *)
+  doubts : (Modules.id, bool) Hashtbl.t; (* see [is_in_doubt], as far as it was asked *)
   mutable turn : int;
   first_looks : Modules.id -> string option;
 }
 
-let create ?(looks = Fun.const None) modules = { first_looks = looks; modules; states = Hashtbl.create 64; waits_for = Hashtbl.create 64; ready = Queue.create (); turn = 0 }
+let create ?(looks = Fun.const None) ?(takes = Fun.const 1.) modules = { first_looks = looks; takes; ways = Hashtbl.create 64; others_now = Hashtbl.create 8; doubts = Hashtbl.create 64; modules; states = Hashtbl.create 64; waits_for = Hashtbl.create 64; ready = Jobs.empty; turn = 0 }
 
 let state t id =
   match Hashtbl.find_opt t.states id with
@@ -32,12 +42,23 @@ let state t id =
 
 let undecided t id = Hashtbl.mem t.waits_for id
 
+let rec way t id =
+  match Hashtbl.find_opt t.ways id with
+  | Some way -> way
+  | None ->
+    (* some may need each other, which is wrong and has to end all the same *)
+    Hashtbl.replace t.ways id 0.;
+    let longest = List.fold_left (fun longest other -> if undecided t other then Float.max longest (way t other) else longest) 0. (Modules.needed_by t.modules id) in
+    let way = t.takes id +. longest in
+    Hashtbl.replace t.ways id way;
+    way
+
 let queue t id what =
   let state = state t id in
   if state.running = None then begin
     t.turn <- t.turn + 1;
     state.running <- Some (t.turn, what);
-    Queue.push { id; what; turn = t.turn } t.ready
+    t.ready <- Jobs.add (way t id, { id; what; turn = t.turn }) t.ready
   end
 
 let is_wanted t (job : job) = match Hashtbl.find_opt t.states job.id with Some { running = Some (turn, _); _ } -> turn = job.turn | _ -> false
@@ -52,8 +73,22 @@ let again state =
 
 let has_broken_needs t id = List.exists (fun need -> match Hashtbl.find_opt t.states need with Some state -> is_broken state | None -> false) (Modules.needs t.modules id)
 
+(* OCaml numbers all names that a module meets, and the numbers are in its interface. So whoever names one that has another value now will look
+   different, too, though nobody can say how before it is compiled. Those behind it keep their numbers. *)
+let will_look_different t id = List.exists (Hashtbl.mem t.others_now) (Modules.needs t.modules id)
+
+let rec is_in_doubt t id =
+  match Hashtbl.find_opt t.doubts id with
+  | Some is -> is
+  | None ->
+    Hashtbl.replace t.doubts id false;
+    let is = List.exists (fun need -> undecided t need && (will_look_different t need || is_in_doubt t need)) (Modules.needs t.modules id) in
+    Hashtbl.replace t.doubts id is;
+    is
+
 let rec decided t id =
   Hashtbl.remove t.waits_for id;
+  if will_look_different t id then Hashtbl.reset t.doubts;
   let one_less other =
     match Hashtbl.find_opt t.waits_for other with
     | None -> ()
@@ -77,6 +112,8 @@ and consider t id =
 let plan t roots =
   let before = Hashtbl.fold (fun id _ all -> id :: all) t.waits_for [] in
   Hashtbl.reset t.waits_for;
+  Hashtbl.reset t.ways;
+  Hashtbl.reset t.doubts;
   let rec reach id = if not (undecided t id) then (Hashtbl.replace t.waits_for id 0; List.iter reach (Modules.needed_by t.modules id)) in
   List.iter reach (List.filter (Modules.is_there t.modules) (roots @ before));
   let all = Hashtbl.fold (fun id _ all -> id :: all) t.waits_for [] in
@@ -89,6 +126,7 @@ let plan t roots =
   List.iter (fun id -> if Hashtbl.find_opt t.waits_for id = Some 0 then consider t id) (List.sort compare free)
 
 let changed t id =
+  if Hashtbl.length t.waits_for = 0 then Hashtbl.reset t.others_now;
   let state = state t id in
   again state;
   state.to_prepare <- true;
@@ -112,15 +150,14 @@ let on_trust t =
     if waits = 0 || (match best with Some (_, fewest) -> fewest <= waits | None -> false) then best
     else
       let state = state t id in
-      if state.to_compile && (not state.is_tried) && (not state.to_prepare) && state.running = None && List.for_all can_be_trusted (Modules.needs t.modules id) then Some (id, waits) else best
+      if state.to_compile && (not state.is_tried) && (not state.to_prepare) && state.running = None && List.for_all can_be_trusted (Modules.needs t.modules id) && not (is_in_doubt t id) then Some (id, waits) else best
   in
   Option.iter (fun (id, _) -> queue t id Compile) (Hashtbl.fold better t.waits_for None)
 
 let rec start t =
-  if Queue.is_empty t.ready then on_trust t;
-  match Queue.take_opt t.ready with
-  | Some job when is_wanted t job -> Some job
-  | Some _ -> start t
+  if Jobs.is_empty t.ready then on_trust t;
+  match Jobs.min_elt_opt t.ready with
+  | Some ((_, job) as first) -> t.ready <- Jobs.remove first t.ready; if is_wanted t job then Some job else start t
   | None -> None
 
 let prepared t job outcome =
@@ -150,6 +187,7 @@ let compiled t job outcome =
     (match outcome with
      | Ok { looks; expected } ->
        its.error <- None;
+       if its.is_new && its.looks <> Some looks then (Hashtbl.replace t.others_now job.id (); Hashtbl.reset t.doubts);
        its.is_new <- false;
        its.to_compile <- false;
        let is_another (id, looks) = let it = state t id in it.looks <> Some looks && not it.is_new in
@@ -166,7 +204,7 @@ let compiled t job outcome =
     match List.filter (fun id -> not (waits id)) !again_too with [] -> () | left -> plan t left
   end
 
-let settle t = Hashtbl.reset t.states; Hashtbl.reset t.waits_for; Queue.clear t.ready
+let settle t = Hashtbl.reset t.states; Hashtbl.reset t.others_now; Hashtbl.reset t.waits_for; t.ready <- Jobs.empty
 
 let is_done t = Hashtbl.fold (fun _ state none -> none && state.running = None) t.states true
 let wrong t = Hashtbl.fold (fun id state all -> match state.error with Some why -> (id, why) :: all | None -> all) t.states [] |> List.sort compare
@@ -312,3 +350,18 @@ let%test "a text is compiled and nobody else; what looks different goes on to wh
   changed work item;
   let face = run work (ends (fun id -> if id = item then "another" else "as ever")) in
   text = [ (item, Prepare); (item, Compile) ] && face = [ (item, Prepare); (item, Compile); (card, Compile) ] && is_done work && not (List.mem_assoc page face)
+
+let%test "what many have to wait for comes first" =
+  let modules = Modules.create () in
+  let put name says = let id = Modules.put modules { objects = "o"; name; within = []; is_folder = false; source = name ^ ".ml"; interface = None } in Modules.names modules id says; id in
+  let item = put "item" [] in
+  let notes = List.map (fun name -> put name [ "Item" ]) [ "a"; "b"; "c" ] in
+  let page = put "page" [ "Item" ] in
+  let routes = put "routes" [ "Page" ] in
+  let work = create ~looks:(fun _ -> Some "as ever") ~takes:(fun id -> if id = routes then 90. else 20.) modules in
+  let ends (job : job) =
+    (match job.what with Prepare -> prepared work job (Ok []) | Compile -> compiled work job (Ok { looks = "another"; expected = [] }));
+    if job.what = Compile then Some job.id else None
+  in
+  changed work item;
+  List.filter_map Fun.id (run work ends) = [ item; page; routes ] @ notes

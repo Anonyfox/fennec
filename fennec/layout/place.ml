@@ -27,7 +27,7 @@ let%test "a folder with a letter wrong is told, and one of the author's own is n
 let made = [ "shared"; "paths"; "frames"; "styles"; "assets"; "routes"; "console" ]
 
 let of_path = function
-  | [ "web"; "apps"; "routes.ml" ] -> Ok Made
+  | [ "web"; "apps"; ("routes.ml" | "routes.mli") ] -> Ok Made
   | [ file ] when List.mem (Filename.remove_extension file) made -> Ok Made
   | [ "server.ml" ] -> Ok Server
   | ("workflows" | "services") :: _ -> Ok On_the_server

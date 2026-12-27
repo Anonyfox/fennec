@@ -22,7 +22,6 @@ type page = {
 
 type job =
   | Script of { name : string; turn : int }
-  | Entries of int
   | Compile_entry of { page : string; turn : int }
   | Make_entry of { page : string; turn : int }
   | Link of { page : string; turn : int } | Sheet of { page : string; turn : int }
@@ -33,6 +32,7 @@ type t = {
   places : Side.places;
   own : string; (* what is made here *)
   root : string;
+  picture : Picture.t;
   browser : Side.t;
   libraries : library list;
   pages : page list;
@@ -141,7 +141,7 @@ let take_all t ~is_same =
 let shapes_file t = t.own / "shapes.js"
 let write_shapes t = Side.write (shapes_file t) (Units.shapes (List.concat_map (fun library -> List.of_seq (Hashtbl.to_seq_values library.units)) t.libraries))
 
-let create (places : Side.places) ~ask ~browser =
+let create (places : Side.places) ~picture ~ask ~browser =
   let own = places.own / "served" / places.home in
   let rules = Recipe.rules ~root:places.rules (ask (questions places)) in
   let command target =
@@ -153,7 +153,7 @@ let create (places : Side.places) ~ask ~browser =
   let page name = { name; link = command (at places (run / (name ^ ".bc.js"))); compile_entry = command (at places (compiled_entry name)); make_entry = command (at places (made_entry name)); has = Hashtbl.create 1; begins_with = ""; entry = None } in
   let table () = Hashtbl.create 16 in
   let t =
-    { places; own; root = own / "webroot"; browser; libraries = List.map library (libraries_there places); pages = List.map page (scripts_there places); pool = Pool.create ~most:(max 2 (Domain.recommended_domain_count ()));
+    { places; own; root = own / "webroot"; picture; browser; libraries = List.map library (libraries_there places); pages = List.map page (scripts_there places); pool = Pool.create ~most:(max 2 (Domain.recommended_domain_count ()));
       todo = table (); compiled_from = table (); restyle = table (); relink = table (); is_renamed = false; running = Hashtbl.create 16; changed = table (); not_made = table (); made = table (); seen = table (); sources = []; scripts = []; sheets = []; files = []; since = None; turn = 0 }
   in
   Side.make_folder t.root;
@@ -273,7 +273,7 @@ let compiled t files =
 (* ---- the work ---- *)
 
 let is_running t job = Hashtbl.mem t.running job
-let turn_of = function Entries turn | Script { turn; _ } | Compile_entry { turn; _ } | Make_entry { turn; _ } | Link { turn; _ } | Sheet { turn; _ } -> turn
+let turn_of = function Script { turn; _ } | Compile_entry { turn; _ } | Make_entry { turn; _ } | Link { turn; _ } | Sheet { turn; _ } -> turn
 let new_file t job = t.own / "new" / (string_of_int (turn_of job) ^ ".js")
 
 let begin_job t job ~folder words =
@@ -287,7 +287,6 @@ let same_place a b =
   match (a, b) with
   | Script { name = a; _ }, Script { name = b; _ } | (Link { page = a; _ }, Link { page = b; _ }) | Sheet { page = a; _ }, Sheet { page = b; _ } -> a = b
   | (Compile_entry { page = a; _ } | Make_entry { page = a; _ }), (Compile_entry { page = b; _ } | Make_entry { page = b; _ }) -> a = b
-  | Entries _, Entries _ -> true
   | _ -> false
 
 (* what runs for the same is about something older *)
@@ -333,17 +332,17 @@ let of_name t name = List.find (fun page -> page.name = name) t.pages
 
 let start_entry t job words = instead t job; begin_job t job ~folder:t.own words
 
-let heard_of_entries t (ending : Pool.ending) =
-  if not ending.ok then wrong_with t "entries" ~file:(at t.places "web/apps") ending
-  else begin
-    Hashtbl.remove t.not_made "entries";
+let start_entries t =
+  if t.is_renamed then begin
+    t.is_renamed <- false;
+    let entries = Fennec_layout.Glue.entries (Picture.model t.picture) in
     let one page =
-      match read (Side.makers_folder t.browser / (page.name ^ ".entry.ml")) with
-      | text when text <> page.begins_with ->
+      match List.assoc_opt page.name entries with
+      | Some text when text <> page.begins_with ->
         page.begins_with <- text;
         Side.write (entry_file t page ".ml") text;
         start_entry t (Compile_entry { page = page.name; turn = next t }) (entry_command t page)
-      | _ | (exception Sys_error _) -> ()
+      | _ -> ()
     in
     List.iter one t.pages
   end
@@ -368,7 +367,7 @@ let about t name =
   let find library = Modules.find modules ~objects:(at t.places library.objects) ~name:(String.uncapitalize_ascii name) in
   Option.map (Modules.about modules) (List.find_map find t.libraries)
 
-let source_of t name = match about t name with Some about when not about.is_folder -> Some (at t.places about.source) | _ -> None
+let source_of t name = match about t name with Some about when not about.is_folder -> Some about.source | _ -> None
 
 (* The script that a page has now, and its modules that have to run again: the changed ones, and those that use them, in the order of the page.
    Those are run in the page that is open. Only what draws can be run twice: a collection would be there two times. *)
@@ -424,7 +423,6 @@ let heard t (job, ending) =
   if is_running t job then begin
     Hashtbl.remove t.running job;
     match job with Script { name; _ } -> heard_of_script t job name ending | Link { page; _ } -> heard_of_link t job page ending | Sheet { page; _ } -> heard_of_sheet t page ending
-    | Entries _ -> heard_of_entries t ending
     | Compile_entry { page; _ } -> heard_of_compiled_entry t page ending
     | Make_entry { page; _ } -> heard_of_made_entry t page ending
   end
@@ -466,14 +464,6 @@ let start_links t =
   Hashtbl.reset t.relink
 
 let renamed t = begin_ t; t.is_renamed <- true
-
-let start_entries t =
-  if t.is_renamed then begin
-    t.is_renamed <- false;
-    let job = Entries (next t) in
-    instead t job;
-    begin_job t job ~folder:(Side.makers_folder t.browser) [ t.places.fennec; "app-files"; "entries" ]
-  end
 
 let waiting t = Pool.waiting t.pool
 let is_working t = t.since <> None

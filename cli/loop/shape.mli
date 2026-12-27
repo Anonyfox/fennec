@@ -19,21 +19,22 @@ val folder : objects:string -> string list -> Modules.about
 val folder_text : Modules.about -> (string * string) list -> string
 (** What dune writes into it: what each module in there is called, and what its files are called. *)
 
-(** A program that makes files out of the whole app. *)
+(** What makes files out of the whole app. *)
 type maker = {
-  mode : string;  (** of [fennec app-files] *)
+  mode : string;  (** what [fennec app-files] calls it for dune *)
   on : string;  (** the context *)
-  makes : (string * string) list;  (** each file, and where it goes *)
+  goes_to : string -> string;  (** where the file is that it calls so *)
   reads : string option -> string -> string;  (** what it takes from a file that says this, or that is not there *)
+  make : Picture.t -> (string * string) list;  (** the files with what they say. What is wrong in the app is a [Failure] *)
 }
 
 val makers : maker list
 
+val made : string list
+(** All that they make. *)
+
 val facts : string
 (** The one of the files made that the ppx reads. *)
 
-val concerns : before:string -> now:string -> string -> bool
-(** Whether this file is another to the ppx when the facts are. *)
-
-val read_by_makers : string list
-(** The folders that they look into. *)
+val concerns : before:Fennec_layout.Facts.t -> now:Fennec_layout.Facts.t -> string -> text:(unit -> string) -> bool
+(** Whether this file, which says this, is another to the ppx when the facts are. *)

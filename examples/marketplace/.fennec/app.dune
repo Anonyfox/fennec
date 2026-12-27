@@ -26,7 +26,7 @@
 (rule (target side.flags) (enabled_if (= %{context_name} browser)) (action (write-file side.flags "(-w -a)\n")))
 
 ; what is made of the names of all files, and of the first lines of layouts and pages
-(rule (targets fennec.facts shared.ml paths.ml frames.ml routes.made) (enabled_if (= %{context_name} default))
+(rule (targets fennec.facts shared.ml paths.ml frames.ml routes.made routes.interface) (enabled_if (= %{context_name} default))
  (deps server.ml (source_tree texts) (source_tree collections) (source_tree lib) (source_tree workflows) (source_tree services) (source_tree migrations) (source_tree seed) (source_tree web) (glob_files public/*))
  (action (run %{bin:fennec} app-files server)))
 (rule (targets fennec.facts shared.ml paths.ml) (enabled_if (= %{context_name} browser))
@@ -58,6 +58,7 @@
 ; what has an address. Each app has names of its own
 (subdir web/apps (include_subdirs qualified)
  (rule (target routes.ml) (enabled_if (= %{context_name} default)) (action (copy ../../routes.made routes.ml)))
+ (rule (target routes.mli) (enabled_if (= %{context_name} default)) (action (copy ../../routes.interface routes.mli)))
  (library (name pages) (libraries app side)
   (inline_tests (backend hunt.ppx) (enabled_if (= %{context_name} default))) (instrumentation (backend hunt.ppx)) (preprocess (pps fennec.fur.ppx fennec.pulse.workflow.ppx fennec.untested -- -app)) (preprocessor_deps ../../fennec.side ../../fennec.facts) (flags ((:standard \ -g) -no-keep-locs (:include ../../side.flags)))))
 

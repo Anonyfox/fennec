@@ -2,7 +2,7 @@
 
 type t
 
-val create : Side.places -> ask:(string list -> string) -> browser:Side.t -> t
+val create : Side.places -> picture:Picture.t -> ask:(string list -> string) -> browser:Side.t -> t
 (** From what lies in dune's folder after a build. [ask] is [dune rules] for some targets, and [browser] compiles the modules. *)
 
 val scripts_there : Side.places -> string list

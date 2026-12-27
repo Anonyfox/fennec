@@ -64,7 +64,7 @@ let text =
       constant "side.flags" ~for_the_server:"()" ~for_the_browser:"(-w -a)";
       "";
       "; what is made of the names of all files, and of the first lines of layouts and pages";
-      "(rule (targets fennec.facts shared.ml paths.ml frames.ml routes.made) " ^ server;
+      "(rule (targets fennec.facts shared.ml paths.ml frames.ml routes.made routes.interface) " ^ server;
       " (deps server.ml (source_tree texts) (source_tree collections) (source_tree lib) (source_tree workflows) (source_tree services) (source_tree migrations) (source_tree seed) (source_tree web) \
        (glob_files public/*))";
       " (action (run %{bin:fennec} app-files server)))";
@@ -96,6 +96,7 @@ let text =
       "; what has an address. Each app has names of its own";
       "(subdir web/apps (include_subdirs qualified)";
       " (rule (target routes.ml) " ^ server ^ " (action (copy ../../routes.made routes.ml)))";
+      " (rule (target routes.mli) " ^ server ^ " (action (copy ../../routes.interface routes.mli)))";
       " (library (name pages) (libraries app side)";
       "  (inline_tests (backend hunt.ppx) " ^ server ^ ") (instrumentation (backend hunt.ppx)) " ^ ppx ^ " (preprocessor_deps ../../fennec.side ../../fennec.facts) " ^ flags "../../" ^ "))";
       "";

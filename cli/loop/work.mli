@@ -12,8 +12,9 @@ type what =
 
 type job = { id : Modules.id; what : what; turn : int  (** no other job has it *) }
 
-val create : ?looks:(Modules.id -> string option) -> Modules.t -> t
-(** All of them are compiled. [looks] is what one looks like from outside (see {!compiled}), and is asked when it changes for the first time. *)
+val create : ?looks:(Modules.id -> string option) -> ?takes:(Modules.id -> float) -> Modules.t -> t
+(** All of them are compiled. [looks] is what one looks like from outside (see {!compiled}), and is asked when it changes for the first time. [takes] is how long it is
+    likely to be compiled, in any unit: of all that can start, the one that the longest work waits for is first. *)
 
 val changed : t -> Modules.id -> unit
 (** It says something new, or is new. *)
@@ -22,7 +23,7 @@ val gone : t -> Modules.id -> unit
 (** Takes it out of the modules. Who needed it is compiled again, and says that it is missing or means another now. *)
 
 val start : t -> job option
-(** One that can start now, and counts as started. Those that need nothing which is not certain come first. *)
+(** One that can start now, and counts as started. Those that need nothing which is not certain come first, and of these see {!create}. *)
 
 val prepared : t -> job -> (string list, string) result -> unit
 (** The names it says, or what is wrong with it. *)

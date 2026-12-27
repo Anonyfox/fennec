@@ -18,6 +18,9 @@ type event =
 (* tests that run *)
 type run = { tests : Test_run.t; since : float }
 
+(* What the pages are to have next. A server is started as soon as it can be, which is before their script is made. *)
+type next = Shown | Undecided | Decided of { patch : string option }
+
 type t = {
   places : Side.places;
   warm : Warm.t;
@@ -34,8 +37,9 @@ type t = {
   mutable answers : Served.answer list; (* that nobody was told of *)
   mutable styles : string option; (* of the components, as the pages have them *)
   (* the server *)
-  mutable state : int; (* what the pages show, by the server's name for it *)
-  mutable is_held : bool; (* it lets no page know that it is another one until the page can have its new script *)
+  mutable state : int; (* what the server says it is *)
+  mutable shown : int; (* what the pages were told last *)
+  mutable next : next;
   mutable is_up : bool;
   mutable heard : string; (* a line that has not ended *)
   mutable number : int;
@@ -69,15 +73,20 @@ let pages t = Warm.served t.warm
 
 let start_now t =
   Forks.tell_visitors t.parent None;
-  t.is_stale <- false;
-  t.is_held <- Served.is_working (pages t);
   t.is_up <- false;
   t.heard <- "";
-  let settings = (Wire.env_web_root, Served.root (pages t)) :: (Wire.env_dev_state, state_name t.state) :: (if t.is_held then [ (Wire.env_hold_reload, "1") ] else []) @ t.settings in
+  let settings = (Wire.env_web_root, Served.root (pages t)) :: (Wire.env_dev_state, state_name t.state) :: (Wire.env_hold_reload, "1") :: t.settings in
   Serving.start t.serving ~folder:t.places.root ~settings (Warm.server t.warm)
 
 (* one database is for one server at a time, so the one that runs is not ended before the next one can begin *)
-let start t = if Forks.state t.parent = Loading then t.is_awaited <- true else start_now t
+let start_when_loaded t =
+  t.is_stale <- false;
+  if Forks.state t.parent = Loading then t.is_awaited <- true else start_now t
+
+let start t =
+  if t.next = Shown then t.next <- Decided { patch = None };
+  start_when_loaded t
+
 let tell_visitors t text = Forks.tell_visitors t.parent (Some text)
 
 let stop_tests t = Option.iter (fun run -> Test_run.stop run.tests) t.run; t.run <- None
@@ -135,7 +144,7 @@ let create (places : Side.places) ~ask ~settings ~tell ?instead_of () =
   in
   Option.iter stop_tests instead_of;
   let t =
-    { places; warm; parent; runner; serving; tell; settings; saved = []; since = now (); is_wrong = false; is_stale = false; answers = []; styles = None; state = Option.fold ~none:0 ~some:(fun old -> old.state + 1) instead_of; is_held = false;
+    { places; warm; parent; runner; serving; tell; settings; saved = []; since = now (); is_wrong = false; is_stale = false; answers = []; styles = None; next = Shown; shown = Option.fold ~none:0 ~some:(fun old -> old.shown) instead_of; state = Option.fold ~none:0 ~some:(fun old -> old.state + 1) instead_of;
       is_up = false; heard = ""; number = Option.fold ~none:0 ~some:(fun old -> old.number) instead_of; has_ended = false; is_told_broken = false; untested = []; run = None; foundation = stamps (places.fennec :: program.ocamlc :: program.packages @ program.for_tests @ in_c program); archives = stamps (archives program); is_page_another = false; to_tell = []; is_awaited = false }
   in
   t.styles <- styles_now t;
@@ -145,11 +154,19 @@ let create (places : Side.places) ~ask ~settings ~tell ?instead_of () =
 
 (* ---- the pages and the server ---- *)
 
-(* A file, for a patch can be longer than a line. The server reads it at once *)
-let send t patch =
-  let file = t.places.own / "news" / (string_of_int (t.state mod 8) ^ ".json") in
-  Side.write file patch;
-  t.tell (Wire.patch_frame ^ file)
+(* The server that is up and the scripts belong together: now the pages can know. A patch is in a file, for it can be longer than a line. The server reads it at once. *)
+let show t =
+  match t.next with
+  | Decided { patch } when t.is_up ->
+    (match patch with
+     | None -> t.tell Wire.release_frame
+     | Some patch ->
+       let file = t.places.own / "news" / (string_of_int (t.state mod 8) ^ ".json") in
+       Side.write file patch;
+       t.tell (Wire.patch_frame ^ file));
+    t.shown <- t.state;
+    t.next <- Shown
+  | Shown | Undecided | Decided _ -> ()
 
 let told t what =
   let answers = t.answers in
@@ -158,34 +175,37 @@ let told t what =
   t.is_page_another <- false;
   [ Served { what; wrong = List.concat_map (fun (answer : Served.answer) -> answer.wrong) answers; ms = (now () -. t.since) *. 1000. } ]
 
-let is_drawn file = List.mem (Filename.extension file) [ ".mlx"; ".css" ]
+(* [Some] when the pages can take over what is new without being loaded again *)
+let patch t =
+  let styles = styles_now t in
+  let fits = t.shown = t.state - 1 && News.fits ~read:(fun file -> read (t.places.root / file)) ~saved:t.saved t.answers in
+  let patch = if fits then Some (News.patch ~from:(state_name t.shown) ~into:(state_name t.state) ~styles:(if styles = t.styles then None else styles) (List.hd t.answers)) else None in
+  t.styles <- styles;
+  patch
 
-let settle t =
+let rec settle t =
   let pages_wait = Served.is_working (pages t) in
-  if t.is_held && t.is_up && not pages_wait then (t.is_held <- false; t.tell Wire.release_frame);
-  if Warm.is_working t.warm || Warm.is_behind t.warm then []
-  else if t.is_wrong then begin
-    (* the pages have what was fine last, and a sheet goes with that *)
+  if Warm.is_working t.warm then []
+  else if t.is_wrong || Warm.is_behind t.warm then begin
+    (* what was fine last is not kept from the pages, and a sheet goes with that *)
+    if t.next = Undecided && not pages_wait then t.next <- Decided { patch = None };
     let sheets, others = List.partition (fun (answer : Served.answer) -> answer.sheets <> [] && answer.scripts = [] && answer.wrong = []) t.answers in
-    if sheets <> [] then (t.answers <- others; t.tell "css");
+    if t.is_wrong && sheets <> [] then (t.answers <- others; t.tell "css");
     []
   end
   else if t.is_stale then begin
-    (* what is only drawn can be taken over, and that is told by the server that the pages are connected to: so the next one waits for the script *)
-    let can_fit = t.is_up && List.for_all is_drawn t.saved in
-    if can_fit && pages_wait then []
-    else begin
-      let from = state_name t.state in
-      t.state <- t.state + 1;
-      let styles = styles_now t in
-      let fits = can_fit && News.fits ~read:(fun file -> read (t.places.root / file)) ~saved:t.saved t.answers in
-      if fits then send t (News.patch ~from ~into:(state_name t.state) ~styles:(if styles = t.styles then None else styles) (List.hd t.answers));
-      t.styles <- styles;
-      start t;
-      told t (if fits then Patched else Server)
-    end
+    t.state <- t.state + 1;
+    t.next <- Undecided;
+    start_when_loaded t;
+    settle t
   end
-  else if t.saved <> [] && not pages_wait then begin
+  else if pages_wait then []
+  else if t.next = Undecided then begin
+    let patch = patch t in
+    t.next <- Decided { patch };
+    told t (if patch = None then Server else Patched)
+  end
+  else if t.saved <> [] then begin
     let some what = List.exists what t.answers in
     if t.is_page_another || some (fun answer -> answer.scripts <> [] || answer.files <> []) then (t.tell "reload"; told t Page)
     else if some (fun answer -> answer.sheets <> []) then (t.tell "css"; told t Styles)
@@ -250,7 +270,9 @@ let step t =
   Serving.step t.serving;
   let broken = match Forks.state t.parent with Broken why when not t.is_told_broken -> t.is_told_broken <- true; [ Broken why ] | _ -> [] in
   let tested = hear_tests t in
-  before @ compiled @ served @ tested @ hear_server t @ broken
+  let of_server = hear_server t in
+  show t;
+  before @ compiled @ served @ tested @ of_server @ broken
 
 let warm t = t.warm
 
