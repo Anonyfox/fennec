@@ -6,6 +6,23 @@ let home t = t.home
 let looked_at = List.filter (fun folder -> not (List.mem folder [ "test"; "vendor"; "private" ])) Place.folders
 let is_looked_at file = match String.split_on_char '/' file with top :: _ -> List.mem top looked_at | [] -> false
 
+(* [sed -i], editors and agents write a file beside the one they mean, and give it that one's name then: [sedFtLfAW], [card.mlx~], [card.mlx.tmp.4711] *)
+let is_beside file =
+  let name = Filename.basename file in
+  let is_source ending = List.mem ending [ "ml"; "mli"; "mlx"; "css"; "scss" ] in
+  is_looked_at file
+  && (not (String.starts_with ~prefix:"public/" file))
+  && name <> "dune"
+  &&
+  match List.rev (String.split_on_char '.' name) with
+  | [ _ ] -> true
+  | last :: before -> String.ends_with ~suffix:"~" last || ((not (is_source last)) && List.exists (fun part -> is_source part || part = "tmp") before)
+  | [] -> false
+
+let%test "what is written beside the file that is meant" =
+  List.for_all is_beside [ "web/components/sedFtLfAW"; "web/components/card.mlx.tmp.4711.8f3a"; "web/apps/shop/index.mlx~"; "lib/4913"; "texts/de.tmp.json" ]
+  && not (List.exists is_beside [ "web/components/card.mlx"; "web/components/logo.svg"; "texts/de.json"; "lib/money.mli"; "lib/dune"; "public/CNAME"; "server.ml"; "dune-project" ])
+
 (* of a picture, a font or a translation it matters that it is there *)
 let is_read file = List.mem (Filename.extension file) [ ".ml"; ".mlx"; ".css"; ".scss" ]
 let above path = match Filename.dirname path with "." -> "" | folder -> folder

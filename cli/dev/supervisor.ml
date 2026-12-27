@@ -3,6 +3,7 @@
 module Live = Fennec_live.Live
 module Warm = Fennec_loop.Warm
 module Side = Fennec_loop.Side
+module Picture = Fennec_loop.Picture
 module Watch = Fennec_watch.Watch
 module Wire = Fennec_host.Dev_proto
 module Journal = Fennec_fastlane.Journal
@@ -380,13 +381,15 @@ let look_after_dune t watch =
 (* [`Nothing] is built from it. [`Later] dune looks whether something is. *)
 let kind_of t file =
   let is_there = Sys.file_exists (t.app.root / file) in
-  let own = if t.places.home = "" then Some file else Side.in_app t.places.home file in
-  match Option.map (String.split_on_char '/') own with
+  let is_unknown () = not (Hashtbl.mem t.seen file || List.exists (fun folder -> Sys.file_exists (folder / "default" / file)) [ t.places.dune; t.places.own ]) in
+  let own_path = if t.places.home = "" then Some file else Side.in_app t.places.home file in
+  match Option.map (String.split_on_char '/') own_path with
   | Some [ ".env" ] -> `Settings
   | Some ("test" :: _ | "dist" :: _) -> `Nothing
   | _ when (Filename.basename file).[0] = '.' -> `Nothing
   (* an editor's, which came and went *)
-  | _ when (not is_there) && (not (Hashtbl.mem t.seen file)) && (not (Sys.file_exists (t.places.dune / "default" / file))) && not (Sys.file_exists (t.places.own / "default" / file)) -> `Nothing
+  | _ when (not is_there) && is_unknown () -> `Nothing
+  | Some _ when Picture.is_beside (Option.get own_path) && is_unknown () -> `Later
   | Some [ name ] when Filename.extension name = ".md" -> `Later
   | None when Filename.extension file = ".md" -> `Later
   | _ -> `Save

@@ -18,6 +18,7 @@ type t = {
   modules : Modules.t;
   work : Work.t;
   settings : (string * string) list; (* of whatever runs *)
+  ocamldep : string Lazy.t;
   recipes : (kind, recipes) Hashtbl.t;
   steps : (int, step list) Hashtbl.t; (* what is left of a job that runs, by its turn *)
   keys : (int, string) Hashtbl.t; (* what a job's outcome is kept by *)
@@ -25,7 +26,8 @@ type t = {
   kept_since : string Queue.t;
   prepared : (string, unit) Hashtbl.t; (* what the compiler is given, where it is not dune's of today *)
   stale : (string, unit) Hashtbl.t; (* sources that say something else than what the compiler would be given *)
-  named : (string, unit) Hashtbl.t; (* those that ocamldep was asked about here: of the others dune knows it *)
+  named : (string, unit) Hashtbl.t; (* those that ocamldep was asked about here: of the others it is known since dune has made them *)
+  names : Names.t;
   interfaces : (Modules.id, string) Hashtbl.t; (* what the interface that is there was compiled from, and with *)
   making : (string, unit) Hashtbl.t; (* makers that have to run, by their mode *)
   not_made : (string, string) Hashtbl.t; (* what is wrong, by the mode of the maker *)
@@ -80,12 +82,6 @@ let link from file = if not (is_link ~of_:from file) then remove (replace ~by:(F
 let said_in file = match read file with text -> Some text | exception Sys_error _ -> None
 let names_in folder = try Sys.readdir folder with Sys_error _ -> [||]
 
-(* web/a.mlx.pp.ml: Card Fur — what ocamldep says, and dune keeps *)
-let named line =
-  match String.index_opt line ':' with
-  | None -> None
-  | Some i -> Some (String.sub line 0 i, List.filter (( <> ) "") (String.split_on_char ' ' (String.trim (String.sub line (i + 1) (String.length line - i - 1)))))
-
 (* paths in the project, of what the app calls by its own *)
 let at home path = if home = "" then path else home / path
 
@@ -124,8 +120,6 @@ let source_of prepared =
   | None, Some source -> source ^ ".mli"
   | None, None -> prepared
 
-let first_line file = match In_channel.with_open_bin file In_channel.input_line with Some line -> named line | None -> None | exception Sys_error _ -> None
-
 (* A folder's module says who is in it. It says something else when one comes or goes. *)
 let folder_modules t ~objects within =
   let last list = List.nth list (List.length list - 1) in
@@ -147,29 +141,43 @@ let folder t ~objects within =
   let about = Shape.folder ~objects:(Option.get (in_app home objects)) within in
   { about with objects; source = at home about.source }
 
+(* what dune gives its compiler, of all files of the app *)
+let prepared_by_dune t =
+  let rec below folder all name =
+    let path = folder / name in
+    if String.ends_with ~suffix:".pp.ml" name || String.ends_with ~suffix:".pp.mli" name then path :: all
+    else if name = "" || name.[0] = '.' || name.[0] = '_' || String.contains name '.' then all
+    else Array.fold_left (below path) all (names_in (of_dune t path))
+  in
+  let home = t.places.home in
+  let on_top = List.filter (fun name -> String.contains name '.' || List.mem name Picture.looked_at) (Array.to_list (names_in (of_dune t home))) in
+  let all = List.fold_left (fun all name -> if home = "" then below "" all name else below home all name) [] on_top in
+  List.map (fun path -> if String.starts_with ~prefix:"/" path then String.sub path 1 (String.length path - 1) else path) all
+
+let ocamldep_beside compiler =
+  let folder = Filename.dirname compiler in
+  match List.find_opt (fun file -> Sys.file_exists (folder / file)) [ "ocamldep.opt"; "ocamldep" ] with Some file -> folder / file | None -> "ocamldep"
+
 let sync t =
+  let all = prepared_by_dune t in
+  Names.learn t.names ~ocamldep:(Lazy.force t.ocamldep) ~folder:(of_dune t "") all;
   let of_library objects =
-    let descriptions = of_dune t (Filename.dirname objects) in
-    let there_now = Hashtbl.create 64 in
-    let one file =
-      if String.ends_with ~suffix:".impl.d" file then begin
-        let name = String.sub file 0 (String.length file - String.length ".impl.d") in
-        Hashtbl.replace there_now name ();
-        let interface = descriptions / (name ^ ".intf.d") in
-        let anew = is_new t (descriptions / file) in
-        if is_new t interface || anew || Hashtbl.mem t.touched (objects / (name ^ ".cmi")) then
-          match first_line (descriptions / file) with
-          | None -> ()
-          | Some (prepared, says) -> (
-            let said_there = first_line interface in
-            match about_of t.places.home (source_of prepared) with
-            | Some about when about.name = name ->
-              let id = Modules.put t.modules { about with interface = Option.map (fun (file, _) -> source_of file) said_there } in
-              Modules.names t.modules id (says @ Option.fold ~none:[] ~some:snd said_there)
-            | _ -> failwith (source_of prepared ^ " is not where a file of an app is"))
+    let there_now = Hashtbl.create 64 and interfaces = Hashtbl.create 64 in
+    let here = List.filter_map (fun file -> match about_of t.places.home (source_of file) with Some about when about.objects = objects -> Some (file, about) | _ -> None) all in
+    let of_interface, of_module = List.partition (fun (file, _) -> Filename.extension file = ".mli") here in
+    List.iter (fun (file, (about : Modules.about)) -> Hashtbl.replace interfaces about.name file) of_interface;
+    let one (file, (about : Modules.about)) =
+      Hashtbl.replace there_now about.name ();
+      let interface = Hashtbl.find_opt interfaces about.name in
+      let is_other = is_new t (of_dune t file) and has_other = Option.fold ~none:false ~some:(fun file -> is_new t (of_dune t file)) interface in
+      let id = Modules.find t.modules ~objects ~name:about.name in
+      let had = Option.fold ~none:None ~some:(fun id -> (Modules.about t.modules id).interface) id in
+      if is_other || has_other || id = None || had <> Option.map source_of interface || Hashtbl.mem t.touched (objects / (about.name ^ ".cmi")) then begin
+        let id = Modules.put t.modules { about with interface = Option.map source_of interface } in
+        Modules.names t.modules id (List.concat_map (fun file -> Option.value (Names.said t.names file) ~default:[]) (file :: Option.to_list interface))
       end
     in
-    Array.iter one (names_in descriptions);
+    List.iter one of_module;
     let is_gone id = let about = Modules.about t.modules id in about.objects = objects && (not about.is_folder) && not (Hashtbl.mem there_now about.name) in
     List.iter (Modules.remove t.modules) (List.filter is_gone (Modules.all t.modules));
     let of_objects id = let about = Modules.about t.modules id in if about.objects = objects && not about.is_folder then folders_of about else [] in
@@ -262,8 +270,11 @@ let create places ~picture ~context ~is_there ~known ~ask ~pool =
   let settings = [ ("BUILD_PATH_PREFIX_MAP", "/workspace_root=" ^ own) ] in
   let is_here (library : Shape.library) = is_there && ((not library.server_only) || context = "default") && Sys.file_exists (places.dune / context / at places.home library.objects) in
   let libraries = List.filter_map (fun (library : Shape.library) -> if is_here library then Some (at places.home library.objects) else None) Shape.libraries in
+  let known = List.filter (fun (rule : Recipe.rule) -> rule.context = context) (Recipe.rules ~root:places.rules known) in
+  (* dune takes the one in PATH, and [ocamldep] is beside it *)
+  let ocamldep = lazy (match List.find_map (fun (rule : Recipe.rule) -> match rule.run with program :: _ when String.starts_with ~prefix:"ocamlc" (Filename.basename program) -> Some program | _ -> None) known with Some compiler -> ocamldep_beside compiler | None -> "ocamldep") in
   let t =
-    { places; picture; context; pool; settings; libraries; modules; work = Work.create ~looks ~takes modules; recipes = table (); steps = table (); keys = table (); kept = table (); kept_since = Queue.create (); prepared = table (); stale = table (); named = table (); interfaces = table (); making = table (); not_made = table (); signatures = table (); near = table (); apart = table (); unwritten = table (); took; began = table (); interfaces_begun = table (); touched = table ();
+    { places; picture; context; pool; settings; ocamldep; names = Names.create (places.own / (context ^ ".names")); libraries; modules; work = Work.create ~looks ~takes modules; recipes = table (); steps = table (); keys = table (); kept = table (); kept_since = Queue.create (); prepared = table (); stale = table (); named = table (); interfaces = table (); making = table (); not_made = table (); signatures = table (); near = table (); apart = table (); unwritten = table (); took; began = table (); interfaces_begun = table (); touched = table ();
       made = []; seen = table (); is_renamed = false; accepted = table (); looks = Hashtbl.create 256 }
   in
   (* Of an earlier time: whatever is not there is taken from dune when it is needed. What is dune's still, and would be linked again below, stays. *)
@@ -287,7 +298,6 @@ let create places ~picture ~context ~is_there ~known ~ask ~pool =
   (* one of each kind stands for all: one that dune has spoken of, if there is any *)
   let questions ((about : Modules.about), source) = Recipe.questions ~source ~objects:about.objects ~name:about.name in
   let derive rules ((about : Modules.about), source) = Recipe.derive rules ~context ~source ~objects:about.objects ~name:about.name in
-  let known = List.filter (fun (rule : Recipe.rule) -> rule.context = context) (Recipe.rules ~root:places.rules known) in
   let named = Hashtbl.create 64 in
   List.iter (fun (rule : Recipe.rule) -> List.iter (fun target -> Hashtbl.replace named target ()) rule.targets) known;
   (* it was asked for all that belongs to one at once, and not all of it has a rule *)
@@ -319,11 +329,6 @@ let create places ~picture ~context ~is_there ~known ~ask ~pool =
   mirror t;
   List.iter (fun file -> let path = at places.home file in if Sys.file_exists (of_dune t path) then link (of_dune t path) (there t path)) [ Fennec_layout.Facts.side_file; Shape.facts ];
   t
-
-(* a program of OCaml's lies beside the compiler *)
-let beside program name =
-  let folder = Filename.dirname program in
-  match List.find_opt (fun file -> Sys.file_exists (folder / file)) [ name ^ ".opt"; name ] with Some file -> folder / file | None -> name
 
 (* What was made once of the same files is there still: whoever undoes a change waits for nothing. *)
 let most_kept = 400
@@ -455,9 +460,8 @@ let fetch t file =
   (* an error shows the line *)
   if (not (Sys.file_exists (there t file))) && Sys.file_exists (of_dune t file) then link (of_dune t file) (there t file)
 
-let names_in_source t (about : Modules.about) file =
-  let dunes () = of_dune t (Filename.dirname about.objects / (about.name ^ if is_interface file then ".intf.d" else ".impl.d")) in
-  match first_line (if Hashtbl.mem t.named file then names_file t file else dunes ()) with Some (_, names) -> names | None -> []
+let names_in_source t file =
+  if Hashtbl.mem t.named file then Option.value (Option.map Names.in_line (said_in (names_file t file))) ~default:[] else Option.value (Names.said t.names (Recipe.prepared file)) ~default:[]
 
 let prepare t (job : Work.job) (about : Modules.about) =
   let steps file =
@@ -473,7 +477,7 @@ let prepare t (job : Work.job) (about : Modules.about) =
     | None -> write prepared (Shape.folder_text { about with objects = Option.get (in_app t.places.home about.objects) } (folder_modules t ~objects:about.objects about.within)); []
     | Some ppx ->
       Option.fold ~none:[] ~some:(fun pre -> let made = there t (Option.get (Recipe.made file)) in remove made; [ { words = fill pre; output = Some made } ]) recipe.pre
-      @ [ { words = fill ppx; output = None }; { words = [ beside compiler "ocamldep"; "-modules"; (if is_interface file then "-intf" else "-impl"); Recipe.prepared file ]; output = Some (names_file t file) } ]
+      @ [ { words = fill ppx; output = None }; { words = [ ocamldep_beside compiler; "-modules"; (if is_interface file then "-intf" else "-impl"); Recipe.prepared file ]; output = Some (names_file t file) } ]
   in
   let files = if about.is_folder then sources about else List.filter (Hashtbl.mem t.stale) (sources about) in
   Hashtbl.replace t.steps job.turn (List.concat_map steps files)
@@ -565,7 +569,7 @@ let compile t (job : Work.job) (about : Modules.about) =
   let of_source file = Digest.to_hex (Digest.file (there t (Recipe.prepared file))) in
   let with_ ids = List.map (looks t) ids in
   let needs = with_ (Modules.needs t.modules job.id) in
-  let of_interface file = String.concat " " (of_source file :: with_ (Modules.meaning t.modules job.id (names_in_source t about file))) in
+  let of_interface file = String.concat " " (of_source file :: with_ (Modules.meaning t.modules job.id (names_in_source t file))) in
   let interface = Option.map of_interface about.interface in
   Hashtbl.replace t.keys job.turn (Digest.to_hex (Digest.string (String.concat " " ((about.objects :: about.name :: List.map of_source (sources about)) @ needs))));
   (* The others see it when it is done. A folder's module says in which folder it was made, so it is made in its place; it is nobody's until then. *)
@@ -638,7 +642,7 @@ let finish_prepare t (job : Work.job) (about : Modules.about) =
   forget t job;
   let done_ file = if Hashtbl.mem t.stale file then (Hashtbl.remove t.stale file; Hashtbl.replace t.named file ()) in
   List.iter done_ (sources about);
-  Work.prepared t.work job (Ok (if about.is_folder then [] else List.concat_map (names_in_source t about) (sources about)))
+  Work.prepared t.work job (Ok (if about.is_folder then [] else List.concat_map (names_in_source t) (sources about)))
 
 (* the next program of a job, or its end *)
 let go_on t (job : Work.job) about =
