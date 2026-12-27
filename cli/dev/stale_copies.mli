@@ -12,5 +12,8 @@
     right. Costs a [stat] or two per file. Call it while no dune holds that build dir. *)
 val heal : ?env:(string * string) list -> ?flags:string list -> root:string -> context:string -> string list -> string list
 
+(** Whether dune has a copy of this source that says something else. *)
+val is_other : root:string -> context:string -> string -> bool
+
 (** What to tell the user about the healed files. *)
 val notice : string list -> string

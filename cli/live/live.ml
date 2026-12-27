@@ -129,10 +129,8 @@ let in_c (program : Program.t) =
 let is_broken parent = match Forks.state parent with Broken _ -> true | Loading | Ready -> false
 let close t = Forks.close t.parent
 
-let create (places : Side.places) ~ask ~settings ~tell ?instead_of () =
+let start_parent (places : Side.places) ~instead_of (program : Program.t) =
   let ( let* ) = Result.bind in
-  let warm = Warm.create places ~ask in
-  let program = Warm.program warm in
   let folder = places.own / "programs" in
   let* runner = Test_run.runner ~ocamlc:program.ocamlc ~folder ~packages:program.packages in
   let its how = how ~ocamlc:program.ocamlc ~folder ~stubs:program.stubs ~settings:[] program.packages in
@@ -142,6 +140,18 @@ let create (places : Side.places) ~ask ~settings ~tell ?instead_of () =
     | Some { parent; serving; _ } when not (is_broken parent) -> Result.map (fun () -> (parent, serving)) (its (Forks.again parent))
     | _ -> from_nothing ()
   in
+  Ok (runner, parent, serving)
+
+let create (places : Side.places) ?known ~ask ~settings ~tell ?instead_of () =
+  let ( let* ) = Result.bind in
+  (* Loading the packages takes as long as all the rest, and only which ones has to be known for it *)
+  let early = Option.map (fun rules -> start_parent places ~instead_of (Warm.program_by places rules)) known in
+  let warm =
+    try Warm.create places ?known ~ask ()
+    with why -> (match early with Some (Ok (_, parent, _)) when instead_of = None -> Forks.close parent | _ -> ()); raise why
+  in
+  let program = Warm.program warm in
+  let* runner, parent, serving = match early with Some started -> started | None -> start_parent places ~instead_of program in
   Option.iter stop_tests instead_of;
   let t =
     { places; warm; parent; runner; serving; tell; settings; saved = []; since = now (); is_wrong = false; is_stale = false; answers = []; styles = None; next = Shown; shown = Option.fold ~none:0 ~some:(fun old -> old.shown) instead_of; state = Option.fold ~none:0 ~some:(fun old -> old.state + 1) instead_of;
@@ -275,6 +285,7 @@ let step t =
   before @ compiled @ served @ tested @ of_server @ broken
 
 let warm t = t.warm
+let foundation t = List.map fst t.foundation
 
 let dune_has_built t =
   if are_new t.foundation <> [] || Warm.is_outgrown t.warm then `Anew

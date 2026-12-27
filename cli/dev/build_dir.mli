@@ -47,6 +47,9 @@ val workspace_root : string -> string option
     {[ match Build_dir.here () with Ok root -> build root | Error why -> prerr_endline ("fennec clean: " ^ why) ]} *)
 val here : unit -> (string, string) result
 
+(** A file of ours beside what dune has built. *)
+val in_build_root : root:string -> string -> string
+
 (** Where dune keeps what it has built in the active build root. *)
 val dune_record : root:string -> string
 

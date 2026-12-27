@@ -19,7 +19,7 @@ the budgets beside it. Each round is about other files, for the first save of a 
 and compare two versions by turns.
 
 **`same`** takes random steps: a save, several at once, the next one while the last is being worked on, one undone, all undone, a file moved,
-one deleted that others need. The same files lie in a second folder, where a plain `dune build` makes the server. After each step both have to name the
+one deleted that others need, or all of that while `fennec dev` was not running. The same files lie in a second folder, where a plain `dune build` makes the server. After each step both have to name the
 same broken files and the same failing tests, or serve the same pages and scripts. `--seed` repeats a run. With an odd one the
 app lies in a folder of its project, with an even one it is the project; `--below FOLDER` says it outright.
 

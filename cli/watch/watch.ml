@@ -102,6 +102,8 @@ let changed t =
   all ();
   List.sort compare (List.of_seq (Hashtbl.to_seq_keys told))
 
+let files t = List.of_seq (Hashtbl.to_seq t.files)
+
 let stop t =
   Hashtbl.iter (fun number _ -> forget t.events number) t.places;
   Hashtbl.reset t.places;

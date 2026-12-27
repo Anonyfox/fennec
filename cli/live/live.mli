@@ -16,8 +16,8 @@
 
 type t
 
-val create : Fennec_loop.Side.places -> ask:(string list -> string) -> settings:(string * string) list -> tell:(string -> unit) -> ?instead_of:t -> unit -> (t, string) result
-(** Once dune has built all and rests: see {!Fennec_loop.Warm.create}. [settings] are the server's, and [tell] hands a line to the one that runs, by its control socket.
+val create : Fennec_loop.Side.places -> ?known:string -> ask:(string list -> string) -> settings:(string * string) list -> tell:(string -> unit) -> ?instead_of:t -> unit -> (t, string) result
+(** Once dune has built all and rests: see {!Fennec_loop.Warm.create}, of [known] too. [settings] are the server's, and [tell] hands a line to the one that runs, by its control socket.
     [instead_of]: another one, which is over with that. Its server and its places go on here, and since anything can be otherwise now, all tests run.
     @raise Failure when the app is not made as Fennec makes one *)
 
@@ -64,5 +64,8 @@ val dune_has_built : t -> [ `Same | `Otherwise of string list | `Anew ]
     another one, or its dune says something else or it has another set of scripts, so all has to begin anew with {!create}. *)
 
 val warm : t -> Fennec_loop.Warm.t
+
+val foundation : t -> string list
+(** The files that it stands on and that are not the project's: this program, the compiler, the packages. *)
 
 val close : t -> unit

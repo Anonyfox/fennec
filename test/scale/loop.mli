@@ -22,8 +22,9 @@ val files_below : root:string -> string -> string list
 val read : string -> string
 (** [""] for a file that is not there. *)
 
-val start : fennec:string -> dir:string -> port:int -> unit -> t
-(** @raise Failure when it does not serve within ten minutes *)
+val start : ?is_right:bool -> fennec:string -> dir:string -> port:int -> unit -> t
+(** Once it serves, or has said what is wrong, which is a failure unless the files are known not to be right.
+    @raise Failure when it does neither within ten minutes *)
 
 val mark : t -> int
 (** The last thing told until now. *)

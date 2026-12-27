@@ -16,8 +16,8 @@ type places = {
 type task
 type pool = (string * task) Pool.t
 
-val create : places -> picture:Picture.t -> context:string -> is_there:bool -> ask:(string list -> string) -> pool:pool -> t
-(** From what lies in dune's folder after a build. [ask] is [dune rules] for some targets.
+val create : places -> picture:Picture.t -> context:string -> is_there:bool -> known:string -> ask:(string list -> string) -> pool:pool -> t
+(** From what lies in dune's folder after a build. [ask] is [dune rules] for some targets, and [known] what it has said of others: it takes a second, so nothing is asked that is known.
     @raise Failure when the app is not made as Fennec makes one
 
     [is_there]: whether dune builds this side at all. An app whose pages have no script has none for the browser, and what lies there is from a time when it had. Such a side knows every

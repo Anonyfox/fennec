@@ -18,4 +18,7 @@ val changed : t -> string list
 (** The files that were written, made, moved or deleted since it was asked last, by their paths in [root], each once. It never waits. A save
     that is over before this is called is among them. *)
 
+val files : t -> (string * (float * int * int)) list
+(** All that are there, as {!changed} saw them last: when each was written, its number and its size. *)
+
 val stop : t -> unit

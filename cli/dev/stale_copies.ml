@@ -4,7 +4,7 @@ let read path = try Some (In_channel.with_open_bin path In_channel.input_all) wi
 let size path = match Unix.stat path with { Unix.st_kind = S_REG; st_size; _ } -> Some st_size | _ -> None | exception Unix.Unix_error _ -> None
 
 (* only a copy that exists can be wrong; the sizes settle most cases without reading *)
-let differs ~root ~context file =
+let is_other ~root ~context file =
   let source = Filename.concat root file and copy = Filename.concat context file in
   match size copy with
   | None -> false
@@ -29,16 +29,16 @@ let recopy ~root ~build files =
   build files
 
 let heal_with ~root ~context ~build dirs =
-  match List.filter (differs ~root ~context) (List.concat_map (files_under ~root) dirs) with
+  match List.filter (is_other ~root ~context) (List.concat_map (files_under ~root) dirs) with
   | [] -> []
   | edited -> (
     build edited;
-    match List.filter (differs ~root ~context) edited with
+    match List.filter (is_other ~root ~context) edited with
     | [] -> []
     | wrong ->
       recopy ~root ~build wrong;
       (* one that differs even now is not dune's to copy: a leftover, or a rule's own output *)
-      List.filter (fun file -> not (differs ~root ~context file)) wrong)
+      List.filter (fun file -> not (is_other ~root ~context file)) wrong)
 
 let%test "an edit is built; a copy recorded wrongly is made again, the source left as it was [budget 2000ms: a tree of files on disk]" =
   let root = Filename.temp_dir "fennec-stale" "" in

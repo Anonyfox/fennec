@@ -80,7 +80,7 @@ let () =
     ignore (Sys.command (Printf.sprintf "cd %s && DUNE_BUILD_DIR=%s dune rules --profile fastdev %s > %s 2>/dev/null" (Filename.quote dir) rules (String.concat " " (List.map Filename.quote targets)) out));
     Loop.read out
   in
-  let warm = Fennec_loop.Warm.create places ~ask in
+  let warm = Fennec_loop.Warm.create places ~ask () in
   Printf.printf "ready after %.0f ms\n%!" ((Unix.gettimeofday () -. begun) *. 1000.);
   let number = ref (int_of_float (Unix.time ()) mod 100_000 * 100) in
   let served = Fennec_loop.Warm.served warm in

@@ -84,8 +84,10 @@ let stop t =
   (try Unix.kill t.pid Sys.sigint with Unix.Unix_error _ -> ());
   ignore (Unix.waitpid [] t.pid)
 
-let start ~fennec ~dir ~port () =
-  let agent = Filename.concat dir ".fennec/agent" in
+let start ?(is_right = true) ~fennec ~dir ~port () =
+  (* the project has it, and the app can lie in a folder of that *)
+  let rec project dir = if Sys.file_exists (Filename.concat dir "dune-project") then dir else project (Filename.dirname dir) in
+  let agent = Filename.concat (project dir) ".fennec/agent" in
   Fennec_dev.Scaffold.mkdir_p agent;
   let output = Filename.concat agent "output.txt" in
   let out = Unix.openfile output [ O_WRONLY; O_CREAT; O_TRUNC ] 0o644 and nothing = Unix.openfile "/dev/null" [ O_RDONLY ] 0 in
@@ -101,7 +103,7 @@ let start ~fennec ~dir ~port () =
   let ended () = match Unix.waitpid [ WNOHANG ] pid with 0, _ -> false | _ -> true in
   let is kind = List.exists (fun event -> text "kind" event = kind) (events t) in
   let gone = ref false in
-  if (not (until ~limit:600. (fun () -> is "ready" || is "build_failed" || (gone := ended (); !gone)))) || !gone || is "build_failed" then begin
+  if (not (until ~limit:600. (fun () -> is "ready" || is "build_failed" || (gone := ended (); !gone)))) || !gone || (is_right && is "build_failed") then begin
     if not !gone then stop t;
     failwith ("fennec dev does not serve:\n" ^ read output)
   end;

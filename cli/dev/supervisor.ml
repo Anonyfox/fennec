@@ -37,13 +37,15 @@ type t = {
   record_pids : dune:int option -> server:int option -> unit;
   progress : Dune_progress.t;
   limiter : Crash_limiter.t;
-  mutable live : Live.t option; (* once dune has built all for the first time *)
+  mutable live : Live.t option; (* once all is built *)
   mutable settings : Dot_env.t;
   mutable layout : float * int; (* of the file that says how the app is built *)
   mutable prompt : Prompt.t option;
   (* dune *)
   mutable build : Dune_build.t option;
   mutable is_out_of_date : bool; (* what the one that runs builds *)
+  mutable building : (string * Left_off.look) list; (* the files as they were when it began *)
+  mutable is_unproven : bool; (* this one goes on from where the last one left off, and dune has not looked at it *)
   seen : (string, unit) Hashtbl.t; (* files that somebody has saved, which dune may have no copy of *)
   mutable unbuilt : string list; (* what was saved since dune was fine, and *)
   mutable is_wanted : bool; (* somebody waits for its answer: only dune knows what comes of these *)
@@ -182,7 +184,13 @@ let on_up t live urls =
   Ui.ready t.ui ~urls ~gateway:t.gateway ~backend:(Dev_db.summary ()) ~dir:t.watched;
   let was_down = t.is_told_down in
   t.is_told_down <- false;
-  if not t.is_ready then (t.is_ready <- true; if not (is_older_than_save t) then t.untold <- None; emit t (Ready { url = t.gateway; dir = t.watched }))
+  if not t.is_ready then begin
+    t.is_ready <- true;
+    (* that it serves says it all, but for what was saved while nobody looked: that has tests, and a verdict of its own *)
+    let is_more_to_say = is_older_than_save t || (t.is_unproven && Option.fold ~none:false ~some:(fun untold -> Untold.files untold <> []) t.untold) in
+    if not is_more_to_say then t.untold <- None;
+    emit t (Ready { url = t.gateway; dir = t.watched })
+  end
   else if was_down && t.untold = None then (Ui.notice t.ui Info "the server is up again"; emit t Server_restart)
 
 let kept_words = 60
@@ -290,7 +298,8 @@ let on_event t live : Live.event -> unit = function
 
 (* ---- dune ---- *)
 
-let start_dune t ~is_quiet =
+let start_dune t watch ~is_quiet =
+  t.building <- Watch.files watch;
   let build = Dune_build.start ~root:t.app.root ~is_quiet [ App.dev t.app ] in
   t.build <- Some build;
   t.is_out_of_date <- false;
@@ -301,11 +310,13 @@ let ask t targets =
   if Command.succeeded said then said.out else failwith (String.trim said.err)
 
 (* All of it from what dune has built. An older one serves until the new one does. *)
-let go_live t =
+let go_live ?known t =
   let before = t.live in
-  let made = try Live.create t.places ~ask:(ask t) ~settings:(settings t) ~tell:(ping t.control) ?instead_of:before () with Failure why -> Error why in
+  let made = try Live.create t.places ?known ~ask:(ask t) ~settings:(settings t) ~tell:(ping t.control) ?instead_of:before () with Failure why -> Error why in
   Command.while_waiting ignore;
   match made with
+  (* what was left there is not what it was taken for, so dune makes it anew *)
+  | Error _ when known <> None -> t.is_wanted <- true
   | Error why -> fail t ~files:t.unbuilt ("fennec cannot work on this app: " ^ why)
   | Ok live ->
     t.live <- Some live;
@@ -335,10 +346,16 @@ let on_good_build t said =
          on_untold t (fun _ -> Untold.saved None ~now:(now ()) files);
          Ui.notice t.ui Warn (Printf.sprintf "dune has made %s otherwise than fennec had, and dune's counts now" (match others with [ one ] -> one | _ -> Printf.sprintf "%d files" (List.length others)))
        end));
+  (* The next [fennec dev] can begin with this. Unless dune has copied something wrongly: that is found when one begins with dune. *)
+  let is_as_copied file = not (Stale_copies.is_other ~root:t.app.root ~context:(t.places.dune / "default") file) in
+  (match t.live with
+   | Some live when List.for_all is_as_copied files -> Left_off.keep ~root:t.app.root ~folder:t.app.folder { files = t.building; foundation = Live.foundation live; rules = Warm.rules (Live.warm live) }
+   | _ -> ());
   t.unbuilt <- []
 
 let on_build t (ended : Dune_build.ended) =
   t.build <- None;
+  t.is_unproven <- false;
   Dune_progress.close t.progress;
   t.record_pids ~dune:None ~server:t.server;
   if t.is_out_of_date then ()
@@ -351,12 +368,12 @@ let on_build t (ended : Dune_build.ended) =
     fail t ~files ended.said
   end
 
-let look_after_dune t =
+let look_after_dune t watch =
   Option.iter (fun build -> Option.iter (on_build t) (Dune_build.ended build)) t.build;
   if t.build = None && now () >= t.not_before then
-    if t.is_wanted then start_dune t ~is_quiet:false
-    else if t.unbuilt <> [] && (not t.was_wrong) && t.untold = None && now () -. t.since > quiet && Option.fold ~none:true ~some:(fun live -> not (Live.is_working live)) t.live then
-      start_dune t ~is_quiet:true
+    if t.is_wanted then start_dune t watch ~is_quiet:false
+    else if (t.unbuilt <> [] || (t.is_unproven && (t.is_ready || t.is_told_down))) && (not t.was_wrong) && t.untold = None && now () -. t.since > quiet && Option.fold ~none:true ~some:(fun live -> not (Live.is_working live)) t.live then
+      start_dune t watch ~is_quiet:true
 
 (* ---- saves ---- *)
 
@@ -396,8 +413,8 @@ let on_settings t =
   List.iter (Ui.notice t.ui Warn) (Dot_env.mistakes t.settings);
   Option.iter (fun live -> Live.settings live (settings t); start_server t live; Ui.notice t.ui Info ".env has changed, and the server has it now") t.live
 
-let look_at_files t watch =
-  let files = List.map (fun file -> (file, kind_of t file)) (Watch.changed watch) in
+let take_in t files =
+  let files = List.map (fun file -> (file, kind_of t file)) files in
   let of_kind kind = List.filter_map (fun (file, its) -> if its = kind then Some file else None) files in
   (* it is in a folder that is not looked into *)
   let layout = Side.stamp (t.app.home / App_dune.path) in
@@ -406,6 +423,13 @@ let look_at_files t watch =
   if saves <> [] then on_saves t saves;
   t.unbuilt <- t.unbuilt @ of_kind `Later;
   if of_kind `Settings <> [] && Dot_env.has_changed t.settings then on_settings t
+
+let look_at_files t watch = take_in t (Watch.changed watch)
+
+(* What was saved while nobody looked is a save like any other. *)
+let go_on_from t (rules, others) =
+  go_live ~known:rules t;
+  if t.live = None then () else (t.is_unproven <- true; take_in t others)
 
 (* ---- the agents ---- *)
 
@@ -440,7 +464,7 @@ let work t : Ui.work option =
 
 let step t watch =
   listen t (fun () -> look_at_files t watch);
-  look_after_dune t;
+  look_after_dune t watch;
   Option.iter (fun live ->
       (match t.again with Some at when now () >= at && not (Live.is_working live) -> start_server t live | _ -> ());
       List.iter (on_event t live) (Live.step live)) t.live;
@@ -498,8 +522,10 @@ let run ~ui ?port ?(until_idle = false) ?console (app : App.t) =
   Dev_secret.ensure ~root ();
   if Version_skew.concerns ~root ~dirs:[ app.folder ] () then Option.iter (Ui.notice ui Warn) (Version_skew.check ~root ());
   Ui.meanwhile ui "building";
-  if Dune_build.distrust ~root then Ui.notice ui Info "dune was killed before it had saved what it built — building everything again";
-  (match Stale_copies.heal ~flags:(Build_dir.profile_flag ()) ~root ~context:(Build_dir.context_dir ~root) [ app.folder ] with
+  let is_distrusted = Dune_build.distrust ~root in
+  if is_distrusted then Ui.notice ui Info "dune was killed before it had saved what it built — building everything again";
+  let left = if is_distrusted then None else Left_off.find ~root ~folder:app.folder ~files:(Watch.files watch) in
+  if left = None then (match Stale_copies.heal ~flags:(Build_dir.profile_flag ()) ~root ~context:(Build_dir.context_dir ~root) [ app.folder ] with
    | [] -> ()
    | healed -> Ui.notice ui Warn (Stale_copies.notice healed));
   Command.while_waiting ignore;
@@ -512,7 +538,7 @@ let run ~ui ?port ?(until_idle = false) ?console (app : App.t) =
     { ui; app; port; where; places; control; gateway = Printf.sprintf "http://%s:%d" (Paw.Listener.host where) port; watched = (if home = "" then Filename.basename root else home); agents;
       tell_of_debug = lazy (if not debug then Ui.notice ui Info "`fennec dev --debug` says where an exception was raised");
       record_pids; progress = Dune_progress.of_build_dir dune; limiter = Crash_limiter.create (); live = None; settings; layout = Side.stamp (app.home / App_dune.path);
-      prompt = Option.bind console (Prompt.start ui ~root ~settings:(Dot_env.for_app settings)); build = None; is_out_of_date = false; seen = Hashtbl.create 16; unbuilt = []; is_wanted = true; not_before = 0.; was_wrong = false;
+      prompt = Option.bind console (Prompt.start ui ~root ~settings:(Dot_env.for_app settings)); build = None; is_out_of_date = false; building = []; is_unproven = false; seen = Hashtbl.create 16; unbuilt = []; is_wanted = left = None; not_before = 0.; was_wrong = false;
       untold = None; since = now (); needed = now (); ports = []; have = []; is_blocked = false; server = None; started = 0.; is_ready = false; is_told_down = false; again = None; words = []; heard = [] }
   in
   (* the last thing that is started is the first to end *)
@@ -521,6 +547,7 @@ let run ~ui ?port ?(until_idle = false) ?console (app : App.t) =
   Ending.add (fun () -> Option.iter (fun build -> Dune_build.stop build; finish build) t.build);
   Ending.add (fun () -> emit t Stopped);
   Ending.add (fun () -> Ui.working ui (Some { what = "stopping"; since = now (); steps = Fun.const None }));
+  Option.iter (go_on_from t) left;
   let rec loop () =
     if until_idle && On_demand.is_over ~last:t.needed ~now:(now ()) then (Ui.notice ui Info "nobody has needed it for an hour"; Ending.now ());
     (try step t watch with

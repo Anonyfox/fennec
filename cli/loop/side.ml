@@ -36,6 +36,7 @@ type t = {
   interfaces_begun : (int, string) Hashtbl.t; (* the same of a job that runs, by its turn *)
   began : (int, float) Hashtbl.t; (* when a job's compiler was started, by its turn *)
   unwritten : (Modules.id, string * string) Hashtbl.t; (* interfaces as they will be, with what they look like: whoever is about to be read is written first *)
+  near : (Modules.id, (string, string) Hashtbl.t) Hashtbl.t; (* what lies in the folder that its compiler looks into: where each link goes *)
   apart : (Modules.id, unit) Hashtbl.t; (* those whose code is still where it was made *)
   seen : (string, float * int) Hashtbl.t; (* dune's files as they were looked at last *)
   mutable is_renamed : bool;
@@ -70,8 +71,12 @@ let write_by by file text =
 
 let write file text = let folder = Filename.dirname file in make_folder folder; write_by folder file text
 
-(* two names of the same file stay two when one is to take the place of the other *)
-let link from file = remove (replace ~by:(Filename.dirname file) file (Unix.link from))
+let is_link ~of_:from file =
+  match (Unix.lstat file, Unix.stat from) with ours, its -> ours.st_ino = its.st_ino && ours.st_dev = its.st_dev | exception Unix.Unix_error _ -> false
+
+(* Two names of the same file stay two when one is to take the place of the other. And to look is a hundred times cheaper than to link: a start finds
+   nearly all of an app as the last one left it. *)
+let link from file = if not (is_link ~of_:from file) then remove (replace ~by:(Filename.dirname file) file (Unix.link from))
 let said_in file = match read file with text -> Some text | exception Sys_error _ -> None
 let names_in folder = try Sys.readdir folder with Sys_error _ -> [||]
 
@@ -187,6 +192,7 @@ let take t objects =
 let one_folder t name folders =
   let place = there t name in
   make_folder place;
+  let before = names_in place in
   let taken = Hashtbl.create 512 in
   List.iter
     (fun folder ->
@@ -194,21 +200,21 @@ let one_folder t name folders =
         (fun file ->
           if Filename.extension file = ".cmi" && not (Hashtbl.mem taken file) then begin
             Hashtbl.replace taken file ();
-            let link = place / file in
-            remove link;
-            Unix.symlink (folder / file) link
+            let link = place / file and goes_to = folder / file in
+            if (try Unix.readlink link <> goes_to with Unix.Unix_error _ -> true) then (remove link; Unix.symlink goes_to link)
           end)
         (names_in folder))
     folders;
+  (* of a package that is no longer there *)
+  Array.iter (fun file -> if not (Hashtbl.mem taken file) then remove (place / file)) before;
   place
 
+(* the packages: those of the app itself come before them, see [near] *)
 let folders t number (recipe : Recipe.t) =
-  (* those of the app itself come first, and what is in them changes *)
-  let own, others = List.partition (fun folder -> List.mem folder t.libraries) recipe.visible in
+  let others = List.filter (fun folder -> not (List.mem folder t.libraries)) recipe.visible in
   let whole folder = if Filename.is_relative folder then of_dune t folder else folder in
   let name what = Printf.sprintf ".libraries/%s%d" what number in
-  List.concat_map (fun folder -> [ "-I"; folder ]) own
-  @ (if others = [] then [] else [ "-I"; one_folder t (name "visible") (List.map whole others) ])
+  (if others = [] then [] else [ "-I"; one_folder t (name "visible") (List.map whole others) ])
   @ if recipe.hidden = [] then [] else [ "-H"; one_folder t (name "hidden") (List.map whole recipe.hidden) ]
 
 let key (about : Modules.about) file : kind = (about.objects, Filename.extension file, about.interface <> None)
@@ -229,7 +235,7 @@ let mirror t =
   in
   List.iter (fun name -> below (at t.places.home name)) ("server.ml" :: Picture.looked_at)
 
-let create places ~picture ~context ~is_there ~ask ~pool =
+let create places ~picture ~context ~is_there ~known ~ask ~pool =
   let modules = Modules.create () in
   let own = places.own / context in
   let looks id = let about = Modules.about modules id in try Some (Digest.file (own / about.objects / (about.name ^ ".cmi"))) with Sys_error _ -> None in
@@ -244,31 +250,51 @@ let create places ~picture ~context ~is_there ~ask ~pool =
   let is_here (library : Shape.library) = is_there && ((not library.server_only) || context = "default") && Sys.file_exists (places.dune / context / at places.home library.objects) in
   let libraries = List.filter_map (fun (library : Shape.library) -> if is_here library then Some (at places.home library.objects) else None) Shape.libraries in
   let t =
-    { places; picture; context; pool; env; libraries; modules; work = Work.create ~looks ~takes modules; recipes = table (); steps = table (); keys = table (); kept = table (); kept_since = Queue.create (); prepared = table (); stale = table (); named = table (); interfaces = table (); making = table (); not_made = table (); signatures = table (); apart = table (); unwritten = table (); took; began = table (); interfaces_begun = table (); touched = table ();
+    { places; picture; context; pool; env; libraries; modules; work = Work.create ~looks ~takes modules; recipes = table (); steps = table (); keys = table (); kept = table (); kept_since = Queue.create (); prepared = table (); stale = table (); named = table (); interfaces = table (); making = table (); not_made = table (); signatures = table (); near = table (); apart = table (); unwritten = table (); took; began = table (); interfaces_begun = table (); touched = table ();
       made = []; seen = table (); is_renamed = false; accepted = table (); looks = Hashtbl.create 256 }
   in
-  (* of an earlier time: whatever is not there is taken from dune when it is needed *)
+  (* Of an earlier time: whatever is not there is taken from dune when it is needed. What is dune's still, and would be linked again below, stays. *)
+  let stays folder path = ((is_compiled path && List.mem folder libraries) || Sys.file_exists (places.root / path)) && is_link ~of_:(of_dune t path) (own / path) in
   let rec clean folder =
-    Array.iter
-      (fun name -> let path = folder / name in if name <> ".libraries" then match Unix.lstat path with { st_kind = S_DIR; _ } -> clean path | { st_kind = S_REG; _ } -> remove path | _ -> () | exception Unix.Unix_error _ -> ())
-      (names_in folder)
+    let one name =
+      let path = if folder = "" then name else folder / name in
+      match Unix.lstat (own / path) with
+      | { st_kind = S_DIR; _ } -> clean path
+      | { st_kind = S_REG; _ } -> if not (stays folder path) then remove (own / path)
+      | _ -> ()
+      | exception Unix.Unix_error _ -> ()
+    in
+    Array.iter (fun name -> if name <> ".libraries" && name <> ".near" then one name) (names_in (own / folder))
   in
-  clean own;
+  clean "";
   List.iter (take t) libraries;
   sync t;
   let all = List.map (Modules.about modules) (Modules.all modules) in
   if is_there && all = [] then failwith "dune has made no modules yet";
-  (* one of each kind stands for all *)
+  (* one of each kind stands for all: one that dune has spoken of, if there is any *)
+  let questions ((about : Modules.about), source) = Recipe.questions ~source ~objects:about.objects ~name:about.name in
+  let derive rules ((about : Modules.about), source) = Recipe.derive rules ~context ~source ~objects:about.objects ~name:about.name in
+  let known = List.filter (fun (rule : Recipe.rule) -> rule.context = context) (Recipe.rules ~root:places.rules known) in
+  let named = Hashtbl.create 64 in
+  List.iter (fun (rule : Recipe.rule) -> List.iter (fun target -> Hashtbl.replace named target ()) rule.targets) known;
+  (* it was asked for all that belongs to one at once, and not all of it has a rule *)
+  let from_known one = if Hashtbl.mem named (List.hd (questions one)) then derive known one else None in
   let kinds = Hashtbl.create 8 in
-  List.iter (fun about -> List.iter (fun file -> if not (Hashtbl.mem kinds (key about file)) then Hashtbl.replace kinds (key about file) (about, file)) (sources about)) all;
+  let one about source =
+    let kind = key about source in
+    match Hashtbl.find_opt kinds kind with
+    | Some (_, Some _) -> ()
+    | None -> Hashtbl.replace kinds kind ((about, source), from_known (about, source))
+    | Some (_, None) -> Option.iter (fun recipe -> Hashtbl.replace kinds kind ((about, source), Some recipe)) (from_known (about, source))
+  in
+  List.iter (fun about -> List.iter (one about) (sources about)) all;
   let kinds = List.of_seq (Hashtbl.to_seq kinds) in
-  let question (_, ((about : Modules.about), source)) = Recipe.questions ~source ~objects:about.objects ~name:about.name in
-  let rules = Recipe.rules ~root:places.rules (ask (List.concat_map question kinds)) in
+  let rules = lazy (Recipe.rules ~root:places.rules (ask (List.concat_map (fun (_, (one, recipe)) -> if recipe = None then questions one else []) kinds))) in
   List.iteri
-    (fun number (kind, ((about : Modules.about), source)) ->
-      match Recipe.derive rules ~context ~source ~objects:about.objects ~name:about.name with
+    (fun number (kind, (one, recipe)) ->
+      match if recipe = None then derive (Lazy.force rules) one else recipe with
       | Some recipe -> Hashtbl.replace t.recipes kind { recipe; folders = folders t number recipe }
-      | None -> failwith ("dune has no rule for " ^ source))
+      | None -> failwith ("dune has no rule for " ^ snd one))
     kinds;
   (* the ppx of the browser's side stands in the folder of the server's *)
   let ppx = places.own / "default" / ".ppx" in
@@ -474,8 +500,13 @@ let looks_now t about text =
   looks
 
 (* all that a compiler of this one can come to read *)
-let write_for t id =
+let each_need t id f =
   let seen = Hashtbl.create 64 in
+  let rec go id = List.iter (fun need -> if not (Hashtbl.mem seen need) then (Hashtbl.replace seen need (); f need; go need)) (Modules.needs t.modules id) in
+  Hashtbl.replace seen id ();
+  go id
+
+let write_for t id =
   let one id =
     Option.iter
       (fun (text, looks) ->
@@ -486,11 +517,30 @@ let write_for t id =
         Hashtbl.replace t.looks file (stamp file, looks))
       (Hashtbl.find_opt t.unwritten id)
   in
-  let rec go id =
-    if Hashtbl.length t.unwritten > 0 then
-      List.iter (fun need -> if not (Hashtbl.mem seen need) then (Hashtbl.replace seen need (); one need; go need)) (Modules.needs t.modules id)
+  if Hashtbl.length t.unwritten > 0 then each_need t id one
+
+(* A compiler lists each folder that it may look into before it does anything. In an app of 4,400 modules that takes longer than the rest of its work, for a dozen files that it reads.
+   So a module has a folder of its own with a link to each interface that it can come to read, by the way from there: what is behind it is always the one of now. *)
+let near t id =
+  let about = Modules.about t.modules id in
+  let folder = ".near" / about.objects / about.name in
+  let up = String.concat "/" (List.map (Fun.const "..") (String.split_on_char '/' folder)) in
+  let there_now =
+    match Hashtbl.find_opt t.near id with
+    | Some links -> links
+    | None ->
+      let links = Hashtbl.create 32 in
+      make_folder (there t folder);
+      Array.iter (fun name -> Hashtbl.replace links name (try Unix.readlink (there t (folder / name)) with Unix.Unix_error _ -> "")) (names_in (there t folder));
+      Hashtbl.replace t.near id links;
+      links
   in
-  go id
+  let wanted = Hashtbl.create 32 in
+  each_need t id (fun need -> let its = Modules.about t.modules need in Hashtbl.replace wanted (its.name ^ ".cmi") (up / its.objects / (its.name ^ ".cmi")));
+  let gone = Hashtbl.fold (fun name goes_to all -> if Hashtbl.find_opt wanted name = Some goes_to then all else name :: all) there_now [] in
+  List.iter (fun name -> remove (there t (folder / name)); Hashtbl.remove there_now name) gone;
+  Hashtbl.iter (fun name goes_to -> if not (Hashtbl.mem there_now name) then (Unix.symlink goes_to (there t (folder / name)); Hashtbl.replace there_now name goes_to)) wanted;
+  [ "-I"; folder ]
 
 let compile t (job : Work.job) (about : Modules.about) =
   bring t job.id;
@@ -504,7 +554,8 @@ let compile t (job : Work.job) (about : Modules.about) =
   (* The others see it when it is done. A folder's module says in which folder it was made, so it is made in its place; it is nobody's until then. *)
   let objects = if about.is_folder then about.objects else apart about.objects in
   if about.is_folder then touch t about;
-  let one file = let { recipe; folders } = recipe t about file in { words = fill about file folders ~objects recipe.compile; output = None } in
+  let near = near t job.id in
+  let one file = let { recipe; folders } = recipe t about file in { words = fill about file (near @ folders) ~objects recipe.compile; output = None } in
   (* the interface first: the compiler looks for it beside what it makes. It is there already when neither it nor what it names is another one *)
   let is_there = interface <> None && Hashtbl.find_opt t.interfaces job.id = interface in
   if is_there then link (interface_of t about) (made_apart t about ".cmi");

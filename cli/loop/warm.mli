@@ -2,8 +2,9 @@
 
 type t
 
-val create : Side.places -> ask:(string list -> string) -> t
-(** See {!Side.create} and {!Served.create}. It takes a second, and reads what dune has made: to be called when dune has built and rests. *)
+val create : Side.places -> ?known:string -> ask:(string list -> string) -> unit -> t
+(** See {!Side.create} and {!Served.create}. It takes a second, and reads what dune has made: to be called when dune has built and rests.
+    [known] are the {!rules} of an earlier time, when nothing that says how the app is built has changed since. *)
 
 val save : t -> string list -> [ `Begun | `Unknown ]
 (** These files, by their paths in the project, have changed, are new or are gone. [`Unknown]: one of them is nothing that it can make something of, so
@@ -11,6 +12,16 @@ val save : t -> string list -> [ `Begun | `Unknown ]
 
 val program : t -> Program.t
 (** What the app consists of, as dune has said when this began. *)
+
+val program_by : Side.places -> string -> Program.t
+(** The same by the {!rules} alone.
+    @raise Failure when they are not those of an app *)
+
+val rules : t -> string
+(** All that dune has said. *)
+
+val says_how : string -> bool
+(** Whether it says in this file how something is built, by its name. *)
 
 val server : t -> string list
 (** What a server loads after the packages, in this order. It is there when an answer has nothing wrong. *)

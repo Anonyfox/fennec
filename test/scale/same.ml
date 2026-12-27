@@ -38,7 +38,7 @@ module Plain = struct
     let pid = Unix.create_process_env (List.fold_left Filename.concat t.dir [ "_build/default"; t.below; "server.bc" ]) [| "server.bc" |] env Unix.stdin log log in
     Unix.close log;
     Fun.protect ~finally:(fun () -> Unix.kill pid Sys.sigkill; ignore (Unix.waitpid [] pid)) @@ fun () ->
-    if not (Loop.until ~limit:20. (fun () -> fst (Loop.get ~port:t.port "/app0") = 200)) then failwith ("the plain server does not serve:\n" ^ Loop.read (Filename.concat t.dir ".fennec/server.txt"));
+    if not (Loop.until ~limit:60. (fun () -> fst (Loop.get ~port:t.port "/app0") = 200)) then failwith ("the plain server does not serve:\n" ^ Loop.read (Filename.concat t.dir ".fennec/server.txt"));
     asked ()
 end
 
@@ -91,9 +91,10 @@ let () =
   Sys.set_signal Sys.sigpipe Signal_ignore;
   Sys.catch_break true;
   Printf.printf "%d files, seed %d, in %s\n%!" (List.length files) !seed place;
-  let loop = Loop.start ~fennec:!fennec ~dir:(Filename.concat looped below) ~port:!port () in
+  let start = Loop.start ~fennec:!fennec ~dir:(Filename.concat looped below) ~port:!port in
+  let loop = ref (start ()) in
   let are_the_same =
-    Fun.protect ~finally:(fun () -> Loop.stop loop) @@ fun () ->
+    Fun.protect ~finally:(fun () -> Loop.stop !loop) @@ fun () ->
   let plain = { Plain.dir = plain; below; port = !port + 20 } in
   let set dir file text = let path = Filename.concat dir (at ~below file) in match text with Some text -> Fennec_dev.Scaffold.write_file path text | None -> if Sys.file_exists path then Sys.remove path in
   (* into the model and into the looped folder; dune's own copy gets the same once it has come to rest *)
@@ -102,7 +103,7 @@ let () =
     set looped file text
   in
   (* a test that fails is told with the save that broke it, and not again with every other *)
-  let told_failing = ref [] and wrong = ref 0 and late = ref 0 in
+  let told_failing = ref [] and is_untested = ref false and starts = ref 0 and went_on = ref 0 and wrong = ref 0 and late = ref 0 in
   let compare_all told =
     List.iter
       (fun file -> set plain.dir file (Hashtbl.find_opt current file))
@@ -133,6 +134,7 @@ let () =
     end
     else begin
       let names = String.concat "; " in
+      if !is_untested then (is_untested := false; told_failing := truth.failing);
       (match List.filter (fun name -> not (List.mem name truth.failing)) told.failing with [] -> () | more -> problem "it said that these fail, and with dune they do not: %s" (names more));
       told_failing := List.filter (fun name -> List.mem name truth.failing) (told.failing @ !told_failing);
       (match List.filter (fun name -> not (List.mem name !told_failing)) truth.failing with [] -> () | more -> problem "it has not said that these fail: %s" (names more));
@@ -159,14 +161,36 @@ let () =
     let save_text = List.find (fun (one : Saves.t) -> one.name = "component, text") (Saves.all ~apps ~area:0) in
     let was = Hashtbl.find current save_text.file in
     let told text =
-      let after = Loop.mark loop in
+      let after = Loop.mark !loop in
       save save_text.file (Some text);
-      let told = Loop.told loop ~about:save_text.file ~after in
+      let told = Loop.told !loop ~about:save_text.file ~after in
       let is_so = contains told.summary "taken over by the open pages" <> None in
       if not is_so then Printf.printf "a new text in a component did not reach the open pages: %s\n%!" told.summary;
       is_so
     in
     List.for_all told [ save_text.change 1 was; was ]
+  in
+  (* nobody looks, and all of it is there when somebody does again. Now and then dune has not come to an end before *)
+  let while_away changes =
+    (* what is wrong is dune's to say at a start, so all is repaired before most of them *)
+    if Random.int 100 < 70 then begin
+      List.iter (fun file -> save file (Hashtbl.find_opt first file)) (Steps.changed model);
+      told_failing := [];
+      Unix.sleepf 15.
+    end;
+    Loop.stop !loop;
+    List.iter (fun (_, file, text) -> save file text) changes;
+    loop := start ~is_right:false ();
+  in
+  let told_of ?(on_its_own = ignore) changes ~after ~limit =
+    let _, last_file, _ = List.nth changes (List.length changes - 1) in
+    match Loop.told !loop ~limit ~about:last_file ~after with
+    | told -> on_its_own (); told
+    | exception (Failure _ as why) ->
+      (* What it begins with is no save, and no test runs for it. That it serves for the first time is then what it has to say *)
+      let told = try Loop.told !loop ~limit:100. ~after with Failure _ -> raise why in
+      is_untested := told.kind = "ready";
+      told
   in
   for step_number = 1 to !steps do
     let changes = Steps.next model in
@@ -176,16 +200,18 @@ let () =
     if changes <> [] then begin
       Printf.printf "%3d %s%!" step_number (String.concat ", " (List.map (fun (what, file, _) -> what ^ " " ^ Filename.basename file) changes));
       let last = List.length changes - 1 in
-      let after = ref (Loop.mark loop) in
-      List.iteri
+      let is_away = Random.int 100 < 25 in
+      if is_away then print_string ", while nobody looked";
+      let after = ref (Loop.mark !loop) in
+      if not is_away then List.iteri
         (fun i (_, file, text) ->
           if i = last && overlapping then Unix.sleepf (Random.float 0.4);
-          after := Loop.mark loop;
+          after := Loop.mark !loop;
           save file text)
         changes;
-      let judged = compare_all (let _, last_file, _ = List.nth changes last in Loop.told loop ~about:last_file ~after:!after) in
+      let judged = compare_all (if is_away then (while_away changes; incr starts; told_of changes ~after:0 ~limit:10. ~on_its_own:(fun () -> incr went_on)) else told_of changes ~after:!after ~limit:20.) in
       (* the build of the first save may have come to its end just after the second *)
-      let next () = if List.length changes > 1 then (match Loop.told loop ~limit:5. ~after:(!after + 1) with told -> Some told | exception Failure _ -> None) else None in
+      let next () = if List.length changes > 1 && not is_away then (match Loop.told !loop ~limit:5. ~after:(!after + 1) with told -> Some told | exception Failure _ -> None) else None in
       match (judged, if judged = [] then None else next ()) with
       | [], _ -> print_endline ": the same"
       | problems, Some told when compare_all told = [] -> incr late; print_endline ": the same, with its second word. The first:"; List.iter print_endline problems
@@ -195,6 +221,7 @@ let () =
         List.iter print_endline problems
     end
   done;
+  Printf.printf "%d starts, %d of them without waiting for dune\n" !starts !went_on;
   Printf.printf "%d of %d steps came out otherwise than with dune, and %d were told of too early\n" !wrong !steps !late;
   !wrong = 0 && is_taken_over
   in

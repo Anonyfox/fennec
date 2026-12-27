@@ -1,23 +1,28 @@
-type t = { places : Side.places; picture : Picture.t; scripts : string list; server : Side.t; browser : Side.t; served : Served.t; pool : Side.pool; root : string; home : string; mutable since : float option; mutable is_behind : bool; program : Program.t; mutable order : int * (Modules.id option * string) list; mutable missed : string list; mutable handed_over : string list }
+type t = { places : Side.places; picture : Picture.t; scripts : string list; server : Side.t; browser : Side.t; served : Served.t; pool : Side.pool; root : string; home : string; mutable since : float option; mutable is_behind : bool; program : Program.t; rules : string; mutable order : int * (Modules.id option * string) list; mutable missed : string list; mutable handed_over : string list }
 type tests = { files : string list; only : string list; libraries : (string * string) list }
 type answer = { wrong : Side.wrong list; warned : Side.wrong list; server : string list; browser : string list; ms : float }
 
 let cores = max 2 (Domain.recommended_domain_count ())
 
-let create (places : Side.places) ~ask =
+let program_by (places : Side.places) rules = Program.derive (Recipe.rules ~root:places.rules rules) ~dune:places.dune ~home:places.home
+
+let create (places : Side.places) ?known ~ask () =
   let picture = Picture.create ~root:places.root ~home:places.home in
   let pool = Pool.create ~most:cores in
-  (* dune is asked once for all *)
-  let answers = Hashtbl.create 2 in
-  let ask targets = match Hashtbl.find_opt answers targets with Some said -> said | None -> let said = ask (Program.targets ~home:places.home @ Served.questions places @ targets) in Hashtbl.replace answers targets said; said in
+  (* Dune is asked once for all, by the first who has to ask. It speaks of both sides, so the second one finds there what it needs. *)
+  let rules = ref (Option.value known ~default:"") in
+  let ask targets =
+    let said = ask (if !rules = "" then Program.targets ~home:places.home @ Served.questions places @ targets else targets) in
+    rules := !rules ^ "\n" ^ said;
+    said
+  in
   let scripts = Served.scripts_there places in
-  let side context ~is_there = Side.create places ~picture ~context ~is_there ~ask ~pool in
+  let side context ~is_there = Side.create places ~picture ~context ~is_there ~known:!rules ~ask ~pool in
   let server = side "default" ~is_there:true in
-  let said = Hashtbl.fold (fun _ said all -> said :: all) answers [] in
-  let program = Program.derive (List.concat_map (Recipe.rules ~root:places.rules) said) ~dune:places.dune ~home:places.home in
+  let program = program_by places !rules in
   let browser = side "browser" ~is_there:(scripts <> []) in
-  let served = Served.create places ~picture ~ask:(fun _ -> String.concat "\n" said) ~browser in
-  { places; picture; scripts; server; browser; served; pool; root = places.root; home = places.home; since = None; program; order = (-1, []); is_behind = false; missed = []; handed_over = [] }
+  let served = Served.create places ~picture ~ask:(fun _ -> !rules) ~browser in
+  { places; picture; scripts; server; browser; served; pool; root = places.root; home = places.home; since = None; program; rules = !rules; order = (-1, []); is_behind = false; missed = []; handed_over = [] }
 
 (* the browser's few modules first: its script is made while the server's are compiled *)
 let step_both (t : t) = Side.step t.browser; Side.step t.server
@@ -64,6 +69,7 @@ let says_how file = List.mem (Filename.basename file) [ "dune"; "dune-project"; 
 let is_outgrown t = List.exists says_how t.missed || Served.scripts_there t.places <> t.scripts
 
 let program (t : t) = t.program
+let rules (t : t) = t.rules
 let served (t : t) = t.served
 let table_of keys = let table = Hashtbl.create 64 in List.iter (fun key -> Hashtbl.replace table key ()) keys; table
 
