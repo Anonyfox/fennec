@@ -1,0 +1,168 @@
+type id = int
+type about = { objects : string; name : string; within : string list; is_folder : bool; source : string; interface : string option }
+
+(* A name can mean another module when one comes or goes, so what is kept is the names: who says one is known by it, and what it means is looked up
+   when somebody asks. What all of them say is few names each, so that costs nothing. *)
+type t = {
+  modules : (id, about) Hashtbl.t;
+  by_name : (string * string, id) Hashtbl.t; (* objects, name as in Card *)
+  by_file : (string, id) Hashtbl.t;
+  open_to_all : (string, id) Hashtbl.t; (* by the name that anybody can say *)
+  in_folder : (string * string, id) Hashtbl.t; (* objects, folder as in Pages__Shop: all that is below it *)
+  said : (id, string list) Hashtbl.t;
+  saying : (string, id) Hashtbl.t;
+  mutable next : id;
+  (* what was looked up already. A module that comes or goes can change what any name means *)
+  known_needs : (id, id list) Hashtbl.t;
+  known_needed_by : (id, id list) Hashtbl.t;
+}
+
+let create () =
+  let table () = Hashtbl.create 256 in
+  { modules = table (); by_name = table (); by_file = table (); open_to_all = table (); in_folder = table (); said = table (); saying = table (); next = 0; known_needs = table (); known_needed_by = table () }
+
+let capital = String.capitalize_ascii
+let about t id = Hashtbl.find t.modules id
+let is_there t id = Hashtbl.mem t.modules id
+let find t ~objects ~name = Hashtbl.find_opt t.by_name (objects, capital name)
+let of_file t file = Hashtbl.find_opt t.by_file file
+let all t = Hashtbl.fold (fun id _ all -> id :: all) t.modules [] |> List.sort compare
+
+let rec without id table key =
+  (* the other modules of this key stay *)
+  match Hashtbl.find_opt table key with
+  | None -> ()
+  | Some first when first = id -> Hashtbl.remove table key
+  | Some other -> Hashtbl.remove table key; without id table key; Hashtbl.add table key other
+
+let look_again t = Hashtbl.reset t.known_needs; Hashtbl.reset t.known_needed_by
+
+let names_ t id said =
+  List.iter (without id t.saying) (Option.value (Hashtbl.find_opt t.said id) ~default:[]);
+  let said = List.sort_uniq compare said in
+  Hashtbl.replace t.said id said;
+  List.iter (fun name -> Hashtbl.add t.saying name id) said
+
+let forget_place t id =
+  let was = about t id in
+  Hashtbl.remove t.by_name (was.objects, capital was.name);
+  List.iter (fun file -> if Hashtbl.find_opt t.by_file file = Some id then Hashtbl.remove t.by_file file) (was.source :: Option.to_list was.interface);
+  if was.within = [] then without id t.open_to_all (capital was.name);
+  List.iter (fun folder -> without id t.in_folder (was.objects, folder)) was.within
+
+let place t id about =
+  Hashtbl.replace t.modules id about;
+  Hashtbl.replace t.by_name (about.objects, capital about.name) id;
+  List.iter (fun file -> Hashtbl.replace t.by_file file id) (about.source :: Option.to_list about.interface);
+  if about.within = [] then Hashtbl.add t.open_to_all (capital about.name) id;
+  List.iter (fun folder -> Hashtbl.add t.in_folder (about.objects, folder) id) about.within
+
+let put t about =
+  look_again t;
+  match find t ~objects:about.objects ~name:about.name with
+  | Some id -> forget_place t id; place t id about; id
+  | None -> let id = t.next in t.next <- id + 1; place t id about; id
+
+let remove t id = look_again t; names_ t id []; forget_place t id; Hashtbl.remove t.said id; Hashtbl.remove t.modules id
+
+(* What a name means for a module: the nearest folder that has it. A folder itself stands for all that is in it, and so does a library that
+   keeps its modules to itself. *)
+let meant t from name =
+  let rec look = function
+    | folder :: around -> (
+      let inside = folder ^ "__" ^ name in
+      match (Hashtbl.find_all t.in_folder (from.objects, inside), Hashtbl.find_opt t.by_name (from.objects, inside)) with
+      | (_ :: _ as several), _ -> several
+      | [], Some one -> [ one ]
+      | [], None -> look around)
+    | [] -> (
+      match Hashtbl.find_opt t.open_to_all name with
+      | Some one -> [ one ]
+      | None -> Hashtbl.fold (fun (_, folder) id all -> if folder = name then id :: all else all) t.in_folder [])
+  in
+  look (List.rev from.within)
+
+let names_of t id = Option.value (Hashtbl.find_opt t.said id) ~default:[]
+
+let once known look t id = match Hashtbl.find_opt (known t) id with Some found -> found | None -> let found = look t id in Hashtbl.replace (known t) id found; found
+
+let needs =
+  once (fun t -> t.known_needs) @@ fun t id ->
+  let it = about t id in
+  let around = if it.is_folder then [] else List.filter_map (fun folder -> find t ~objects:it.objects ~name:folder) it.within in
+  List.filter (( <> ) id) (around @ List.concat_map (meant t it) (names_of t id)) |> List.sort_uniq compare
+
+(* What it is called in the folder where it is: [Index] for [Pages__Shop__Index]. *)
+let short folders name =
+  match folders with [] -> capital name | folder :: _ -> let n = String.length folder + 2 in String.sub name n (String.length name - n)
+
+let path within = List.rev (snd (List.fold_left (fun (around, path) folder -> ([ folder ], short around folder :: path)) ([], []) within))
+
+let needed_by =
+  once (fun t -> t.known_needed_by) @@ fun t id ->
+  let it = about t id in
+  let rec ways = function folder :: above -> short above folder :: ways above | [] -> [] in
+  let around = List.rev it.within in
+  let ways = if it.is_folder then ways around else short around it.name :: ways around in
+  let say name = List.filter (fun other -> List.mem id (meant t (about t other) name)) (Hashtbl.find_all t.saying name) in
+  let inside = if it.is_folder then List.filter (fun other -> not (about t other).is_folder) (Hashtbl.find_all t.in_folder (it.objects, capital it.name)) else [] in
+  List.filter (( <> ) id) (inside @ List.concat_map say ways) |> List.sort_uniq compare
+
+let names t id said =
+  if Hashtbl.find_opt t.said id <> Some (List.sort_uniq compare said) then begin
+    let before = needs t id in
+    names_ t id said;
+    Hashtbl.remove t.known_needs id;
+    List.iter (Hashtbl.remove t.known_needed_by) (before @ needs t id)
+  end
+
+let%fixture app () =
+  let t = create () in
+  let shared name = put t { objects = "o"; name; within = []; is_folder = false; source = "web/components/" ^ name ^ ".mlx"; interface = None } in
+  let page name file =
+    let deeper all folder = match all with inner :: _ when folder <> "" -> (inner ^ "__" ^ capital folder) :: all | _ -> all in
+    let folders = match Filename.dirname file with "." -> "" | folders -> folders in
+    let within = List.rev (List.fold_left deeper [ "Pages" ] (String.split_on_char '/' folders)) in
+    put t { objects = "p"; name = "pages__" ^ name; within; is_folder = false; source = "web/apps/" ^ file; interface = None } in
+  (t, shared, page)
+
+let%test "a page means what is next to it, and else what all can name" =
+  let t, shared, page = app () in
+  let card = shared "card" and order = shared "order" in
+  let index = page "Shop__Index" "shop/index.mlx" and own = page "Shop__Order" "shop/order.mlx" and other = page "Desk__Index" "desk/index.mlx" in
+  List.iter (fun id -> names t id [ "Card"; "Order"; "Fur" ]) [ index; other ];
+  needs t index = [ card; own ] && needs t other = List.sort compare [ card; order ] && needed_by t own = [ index ] && needed_by t order = [ other ] && needed_by t card = [ index; other ]
+
+let%test "a module that comes takes the name, and one that goes gives it back" =
+  let t, shared, page = app () in
+  let order = shared "order" and index = page "Shop__Index" "shop/index.mlx" in
+  names t index [ "Order" ];
+  let before = needs t index in
+  let own = page "Shop__Order" "shop/order.mlx" in
+  let while_there = needs t index in
+  remove t own;
+  before = [ order ] && while_there = [ own ] && needs t index = [ order ] && of_file t "shop/order.mlx" = None && needed_by t order = [ index ]
+
+let%test "a folder of pages stands for all in it, and so does a library for who is outside" =
+  let t, _, page = app () in
+  let one = page "Shop__Products__Index" "shop/products/index.mlx" and two = page "Shop__Products__New" "shop/products/new.mlx" and routes = page "Routes" "routes.ml" in
+  let server = put t { objects = "s"; name = "dune__exe__Server"; within = [ "Dune__exe" ]; is_folder = false; source = "server.ml"; interface = None } in
+  names t routes [ "Shop" ];
+  names t server [ "Pages" ];
+  needs t routes = [ one; two ] && needs t server = [ one; two; routes ] && needed_by t one = [ routes; server ] && needed_by t routes = [ server ]
+
+let%test "what is moved keeps who needs it" =
+  let t, shared, _ = app () in
+  let card = shared "card" and list = shared "list" in
+  names t list [ "Card" ];
+  let moved = put t { objects = "o"; name = "card"; within = []; is_folder = false; source = "web/components/parts/card.mlx"; interface = Some "web/components/parts/card.mli" } in
+  moved = card && needed_by t card = [ list ] && of_file t "web/components/card.mlx" = None && of_file t "web/components/parts/card.mli" = Some card
+
+let%test "who is in a folder needs the module of it, which a new page changes" =
+  let t, _, page = app () in
+  let index = page "Shop__Index" "shop/index.mlx" and deep = page "Shop__P__Pack___Index" "shop/p/pack_/index.mlx" and desk = page "Desk__Index" "desk/index.mlx" in
+  let shop = put t { objects = "p"; name = "pages__Shop"; within = [ "Pages"; "Pages__Shop" ]; is_folder = true; source = "web/apps/pages__Shop.ml-gen"; interface = None } in
+  let routes = page "Routes" "routes.ml" in
+  names t routes [ "Shop" ];
+  names t index [ "P" ];
+  needed_by t shop = List.sort compare [ index; deep; routes ] && needs t desk = [] && needs t index = List.sort compare [ deep; shop ] && needed_by t deep = [ index; routes ]

@@ -41,6 +41,12 @@ let before t ~page =
   let folder file = String.sub file 0 (String.length file - String.length "layout.mlx") in
   List.filter_map (fun (file, proof) -> if file <> page && String.starts_with ~prefix:(folder file) page then Some proof else None) t.asks
 
+let about t ~page =
+  let only list one = List.filter (( = ) one) list in
+  let app = match String.index_opt page '/' with Some i -> String.sub page 0 i | None -> page in
+  let around (file, _) = file = page || String.starts_with ~prefix:(String.sub file 0 (String.length file - String.length "layout.mlx")) page in
+  to_string { t with static = only t.static app; live = only t.live page; plain = only t.plain page; asks = List.filter around t.asks }
+
 let agree t ~page ~loads ~submits ~crosses =
   let write what = Error (Printf.sprintf "write `%s` at the beginning of a line, and nothing but attributes between the two words: it is read before the page is compiled" what) in
   let no_such what = Error (Printf.sprintf "a line begins with `%s`, but the page has no such thing: put something in front of the line, if it is a text" what) in
@@ -55,6 +61,12 @@ let agree t ~page ~loads ~submits ~crosses =
   | _ -> no_such "let load` or `let submit"
 
 let%fixture facts files = of_model (Hunt_unit.with_files (("web/apps/shop/layout.mlx", "let static = true") :: files) Model.read)
+
+let%test "a page that comes concerns only itself, and what a layout asks all that is in it" =
+  let few = [ ("web/apps/shop/a/x.mlx", "let load () = 1") ] in
+  let before = facts few and more = facts (("web/apps/shop/b.mlx", "let submit () t = 1") :: few) and asked = facts (("web/apps/shop/a/layout.mlx", "let access = may read") :: few) in
+  let same page now = about before ~page = about now ~page in
+  same "shop/a/x.mlx" more && (not (same "shop/b.mlx" more)) && (not (same "shop/a/x.mlx" asked)) && same "shop/c.mlx" asked
 
 let%test "they come back as they were written" =
   let facts =

@@ -13,5 +13,8 @@ val text : string -> name:string -> string option
 (** The labels of the parameters of [let name ~a ~(b : t) () = …], and what stands behind the [=], in one line. *)
 val function_ : string -> name:string -> (string list * string) option
 
+(** What {!Model.read} takes from a page or a layout. As long as this is the same, the app is. *)
+val outline : string -> string
+
 (** The actions of a page or a component, [let%action name ~a …], each with its labels. *)
 val actions : string -> (string * string list) list

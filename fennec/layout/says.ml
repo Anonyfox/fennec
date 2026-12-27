@@ -76,6 +76,18 @@ let actions source =
   in
   List.filter_map of_one (items (String.split_on_char '\n' source))
 
+let outline source =
+  let of_item (line, more) =
+    if String.starts_with ~prefix:"let%action" line || List.exists (fun name -> after name line <> None) [ "access"; "base"; "static" ] then Some (String.concat "\n" (line :: more))
+    else if is_t line then Some "type t"
+    else List.find_opt (fun name -> after name line <> None) [ "load"; "submit" ]
+  in
+  String.concat "\n" (List.filter_map of_item (items (String.split_on_char '\n' source)))
+
+let%test "what a page does is not what the app is made of" =
+  let page body access = "type t = int\nlet access = " ^ access ^ "\nlet load () =\n  " ^ body ^ "\nlet view _ = " ^ body in
+  outline (page "1" "public") = outline (page "2" "public") && outline (page "1" "public") <> outline (page "1" "may read") && outline "let load = 1" <> outline "let submit = 1"
+
 let%test "only what begins a line is said, and only under the whole name" =
   has "type t = int\nlet load () = ()" ~name:"load"
   && has "let load\n  conn = ()" ~name:"load"

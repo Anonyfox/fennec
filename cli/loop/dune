@@ -1,0 +1,11 @@
+; The answer to a save before dune has one: the commands are dune's own, run by `fennec` itself, in the order in which modules need each other.
+
+(library
+ (name fennec_loop)
+ (libraries unix fennec.layout fur.tools)
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

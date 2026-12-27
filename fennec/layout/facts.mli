@@ -27,5 +27,8 @@ val locate : string -> (string * string list) option
 (** What is asked before this page or this layout, from the outside in. *)
 val before : t -> page:string -> Proof.t list
 
+(** What of all this the ppx asks for when it has this page. As long as it is the same, so is what becomes of the page. *)
+val about : t -> page:string -> string
+
 (** Whether the tree of a page has what was read of its text. The error says how to write it. *)
 val agree : t -> page:string -> loads:bool -> submits:bool -> crosses:bool -> (unit, string) result

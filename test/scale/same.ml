@@ -15,18 +15,6 @@ module Plain = struct
     let code = Sys.command line in
     (code = 0, Loop.read out)
 
-  (* File "web/components/a.mlx", line 3, characters 1-2: an error is told with it, and so is a warning *)
-  let wrong_files printed =
-    let lines = String.split_on_char '\n' printed in
-    let named line = match String.split_on_char '"' line with "File " :: file :: _ -> Some file | _ -> None in
-    let rec go at = function
-      | line :: rest when named line <> None -> go (named line) rest
-      | line :: rest when String.starts_with ~prefix:"Error" line -> Option.to_list at @ go None rest
-      | _ :: rest -> go at rest
-      | [] -> []
-    in
-    List.sort_uniq compare (go None lines)
-
   (* FAIL  what is tested (0.1ms) (web/components/a.mlx:22) *)
   let failing printed =
     let name line = match String.rindex_opt line '(' with Some i when i > 0 -> (match String.rindex_from_opt line (i - 1) '(' with Some j -> Some (String.trim (String.sub line 4 (j - 4))) | None -> None) | _ -> None in
@@ -34,7 +22,7 @@ module Plain = struct
 
   let build t =
     let builds, printed = command t t.targets in
-    if not builds then { builds; wrong = wrong_files printed; failing = []; printed }
+    if not builds then { builds; wrong = Steps.wrong_files printed; failing = []; printed }
     else
       let _, tested = command t [ "@runtest" ] in
       { builds; wrong = []; failing = failing tested; printed = tested }
@@ -73,8 +61,8 @@ let () =
   let looped = Filename.concat place "looped" and plain = Filename.concat place "plain" in
   let areas = !areas and apps = !apps in
   let files = Grown.files ~areas ~apps in
-  let first = Hashtbl.of_seq (List.to_seq files) in
-  let current = Hashtbl.copy first in
+  let model = Steps.start ~areas ~apps ~seed:!seed in
+  let { Steps.first; current; _ } = model in
   let folders = [ looped; plain ] in
   (* what an earlier run left *)
   List.iter
@@ -86,49 +74,23 @@ let () =
     folders;
   Sys.set_signal Sys.sigpipe Signal_ignore;
   Sys.catch_break true;
-  Random.init !seed;
   Printf.printf "%d files, seed %d, in %s\n%!" (List.length files) !seed place;
   let loop = Loop.start ~fennec:!fennec ~dir:looped ~port:!port () in
   let are_the_same =
     Fun.protect ~finally:(fun () -> Loop.stop loop) @@ fun () ->
   let plain = { Plain.dir = plain; port = !port + 20; targets = [ "@./dev" ]; exe = "_build/default/server.bc" } in
-  let any list = List.nth list (Random.int (List.length list)) in
-  let number = ref (Random.int 1000 * 1000) in
   let set dir file text = let path = Filename.concat dir file in match text with Some text -> Fennec_dev.Scaffold.write_file path text | None -> if Sys.file_exists path then Sys.remove path in
   (* into the model and into the looped folder; dune's own copy gets the same once it has come to rest *)
   let save file text =
     (match text with Some text -> Hashtbl.replace current file text | None -> Hashtbl.remove current file);
     set looped file text
   in
-  let random_save () =
-    incr number;
-    let save_of = any (Saves.all ~apps ~area:(Random.int areas)) in
-    (save_of.name, save_of.file, Some (save_of.change !number (Option.value (Hashtbl.find_opt first save_of.file) ~default:"")))
-  in
-  let changed () =
-    let of_first = Hashtbl.fold (fun file text all -> if Hashtbl.find_opt current file <> Some text then file :: all else all) first [] in
-    List.sort compare (Hashtbl.fold (fun file _ all -> if Hashtbl.mem first file then all else file :: all) current of_first)
-  in
-  let undo file = ("undo", file, Hashtbl.find_opt first file) in
-  let step () =
-    match (Random.int 100, changed ()) with
-    | n, (_ :: _ as files) when n < 30 -> [ undo (any files) ]
-    | n, (_ :: _ as files) when n < 36 -> List.map undo files
-    | n, _ when n < 46 -> List.init (2 + Random.int 3) (fun _ -> random_save ())
-    | n, _ when n < 52 -> [ (let i = Random.int areas in ("delete", Printf.sprintf "web/components/%s/card%d_%d.mlx" (Grown.folder i) i (Random.int 3), None)) ]
-    | n, _ when n < 60 ->
-      let i = Random.int areas in
-      let name = Printf.sprintf "card%d_%d.mlx" i (Random.int 3) in
-      let old = Printf.sprintf "web/components/%s/%s" (Grown.folder i) name in
-      (match Hashtbl.find_opt current old with Some text -> [ ("moved", old, None); ("to here", "web/components/moved/" ^ name, Some text) ] | None -> [ random_save () ])
-    | _ -> [ random_save () ]
-  in
   (* a test that fails is told with the save that broke it, and not again with every other *)
   let told_failing = ref [] and wrong = ref 0 and late = ref 0 in
   let compare_all told =
     List.iter
       (fun file -> set plain.dir file (Hashtbl.find_opt current file))
-      (List.sort_uniq compare (changed () @ List.map fst files @ List.filter (fun file -> not (Hashtbl.mem current file)) (List.concat_map (fun top -> Loop.files_below ~root:plain.dir top) [ "collections"; "workflows"; "web" ])));
+      (List.sort_uniq compare (Steps.changed model @ List.map fst files @ List.filter (fun file -> not (Hashtbl.mem current file)) (List.concat_map (fun top -> Loop.files_below ~root:plain.dir top) [ "collections"; "workflows"; "web" ])));
     let truth = Plain.build plain in
     let problems = ref [] in
     let problem fmt = Printf.ksprintf (fun text -> problems := text :: !problems) fmt in
@@ -162,10 +124,10 @@ let () =
     List.rev !problems
   in
   for step_number = 1 to !steps do
-    let changes = step () in
+    let changes = Steps.next model in
     (* now and then the next one is saved while the last one is being worked on *)
     let overlapping = Random.int 100 < 20 in
-    let changes = List.filter (fun (_, file, text) -> Hashtbl.find_opt current file <> text) (changes @ if overlapping then [ random_save () ] else []) in
+    let changes = List.filter (fun (_, file, text) -> Hashtbl.find_opt current file <> text) (changes @ if overlapping then [ Steps.save model ] else []) in
     if changes <> [] then begin
       Printf.printf "%3d %s%!" step_number (String.concat ", " (List.map (fun (what, file, _) -> what ^ " " ^ Filename.basename file) changes));
       let last = List.length changes - 1 in
