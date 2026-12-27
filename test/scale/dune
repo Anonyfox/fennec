@@ -1,0 +1,21 @@
+; How long a save takes in an app of any size, and whether what is said and served is what a plain `dune build` makes of it. See README.md.
+
+(library
+ (name scale)
+ (modules grown saves loop)
+ (enabled_if
+  (= %{context_name} default))
+ (libraries fennec_dev yojson unix)
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))
+
+(executables
+ (names measure same)
+ (modules measure same)
+ (enabled_if
+  (= %{context_name} default))
+ (libraries scale fennec_dev unix))

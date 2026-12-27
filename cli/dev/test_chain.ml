@@ -53,8 +53,10 @@ let error_to_string = function
   | No_archive l -> Printf.sprintf "installed library %S has no single bytecode archive to load" l
   | No_describe -> "dune describe produced no libraries"
 
+(* "" for the root of the project, which is where the library of most apps is *)
 let folder_of ~build_prefix (l : lib) =
-  if starts_with ~prefix:build_prefix l.source_dir then
+  if l.source_dir ^ "/" = build_prefix then ""
+  else if starts_with ~prefix:build_prefix l.source_dir then
     String.sub l.source_dir (String.length build_prefix) (String.length l.source_dir - String.length build_prefix)
   else l.source_dir
 
@@ -164,6 +166,10 @@ let%test "an installed library is loaded from its folder, where there is no doub
 let%test "of two apps in one workspace each has its own library app" =
   let app folder = project (folder ^ ":app") folder [] ~called:"app" in
   List.for_all (fun folder -> chain ~folder "app" [ app "den"; app "den/shop"; app "shop" ] = Ok [ folder ^ "/app.cma" ]) [ "den"; "den/shop"; "shop" ]
+
+let%test "an app that is the whole project" =
+  let at_the_root name needs = library name (String.sub build_prefix 0 (String.length build_prefix - 1)) needs in
+  chain ~folder:"." "app" [ at_the_root "app" [ "packages" ]; at_the_root "packages" [] ] = Ok [ "packages.cma"; "app.cma" ]
 
 let%test "what dune does not know, and a dune that says nothing" =
   chain "nope" (den ()) = Error (Unknown_lib "nope")
