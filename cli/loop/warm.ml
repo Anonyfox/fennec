@@ -79,26 +79,16 @@ let concerned (t : t) files =
   let modules = Side.modules t.server and files = table_of files in
   Program.concerned modules (List.filter (fun id -> Hashtbl.mem files (Side.compiled t.server (Modules.about modules id))) (Modules.all modules))
 
-let settled (t : t) ~working_on =
-  let concerned = table_of (concerned t working_on) in
-  files t (fun id -> not (is_of_server t id || Hashtbl.mem concerned id))
-
-let tests ?(whole = false) (t : t) which =
+(* the server itself would start *)
+let tests (t : t) which =
   let modules = Side.modules t.server in
-  let is_test id = Program.has_tests modules id && not (is_of_server t id) in
+  let is_loaded id = not (is_of_server t id) in
   let looked_at = match which with `All -> Modules.all modules | `Concerned_by files -> concerned t files in
-  let ids = List.filter is_test looked_at in
-  if ids = [] then None
-  else begin
-    let abouts = List.map (Modules.about modules) ids in
+  match List.map (Modules.about modules) (List.filter (fun id -> Program.has_tests modules id && is_loaded id) looked_at) with
+  | [] -> None
+  | abouts ->
     let libraries = List.sort_uniq compare (List.map (fun (about : Modules.about) -> Program.library about.objects) abouts) in
-    let is_loaded = match which with
-      (* the server itself would start *)
-      | `All -> fun id -> not (is_of_server t id)
-      | `Concerned_by _ when whole -> fun id -> not (is_of_server t id)
-      | `Concerned_by _ -> Hashtbl.mem (table_of (Program.with_needs modules ids)) in
     Some { files = files t is_loaded; only = (match which with `All -> [] | `Concerned_by _ -> List.map (fun (about : Modules.about) -> about.source) abouts); libraries }
-  end
 
 let related (t : t) file ~by =
   let modules = Side.modules t.server in

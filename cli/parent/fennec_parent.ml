@@ -1,29 +1,34 @@
-(* The parent of all servers and test runs of [fennec dev]. It has loaded the framework and the packages of an app once. For each server and each run it
-   makes a copy of itself, which takes a millisecond, and that one loads the app's own modules: no program is linked, and none is started. OCaml takes
-   a module in only once, so nothing of the app is ever loaded here. A copy can also become a parent itself, that has those modules of the app which
-   nobody works on.
+(* The parent of all servers and test runs of [fennec dev]. It has loaded the framework and the packages of an app once, and has the app's own modules
+   linked. For each server and each run it makes a copy of itself, which takes a millisecond, and that one runs them: no program is linked, and none is started. After a
+   change only what has changed is linked again.
 
    It knows neither Fennec nor hunt nor any app. [fennec] carries this file, and compiles it with the compiler of the project. *)
 
 open Fennec_parent_words
 
-(* a fork has nothing to read *)
-let line = ref (Unix.dup ~cloexec:true Unix.stdin)
-let ended, ends = Unix.pipe ~cloexec:true ()
-(* what the modules here have written when they were loaded. Whoever has them from here says it as well *)
-let said_already = ref ""
-let forks : (int, int) Hashtbl.t = Hashtbl.create 4
-let sockets_held : ((Unix.sockaddr * bool) * Unix.file_descr) list ref = ref []
+(* what outlives a program that starts [Again]; of a socket that is its number *)
+type kept = { line : Unix.file_descr; sockets : ((Unix.sockaddr * bool) * Unix.file_descr) list; answers : string option; forks : (int * int) list }
 
-let answers : string option ref = ref None
+(* At first the line is the input, and later a pipe with this. An argument would be one of the server's. *)
+let kept : kept =
+  match (Unix.fstat Unix.stdin).st_kind with
+  | S_FIFO -> hear Unix.stdin
+  | _ -> { line = Unix.dup Unix.stdin; sockets = []; answers = None; forks = [] }
+
+let line = kept.line
+let ended, ends = Unix.pipe ~cloexec:true ()
+let forks : (int, int) Hashtbl.t = Hashtbl.of_seq (List.to_seq kept.forks)
+let sockets_held = ref kept.sockets
+let answers = ref kept.answers
+let () = List.iter Unix.set_close_on_exec (line :: List.map snd kept.sockets)
 
 (* the parts of OCaml itself that this program is linked with *)
-let is_here file = List.mem (Filename.basename file) [ "stdlib.cma"; "unix.cma"; "threads.cma"; "dynlink.cma" ]
+let is_here file = List.mem (Filename.basename file) [ "stdlib.cma"; "unix.cma"; "threads.cma" ]
 
 let load files =
-  match List.iter Dynlink.loadfile (List.filter (fun file -> not (is_here file)) files) with
+  match List.iter Fennec_linker.load (List.filter (fun file -> not (is_here file)) files) with
   | () -> Gc.compact (); None
-  | exception Dynlink.Error why -> Some (Dynlink.error_message why)
+  | exception Fennec_linker.Does_not_fit why -> Some why
 
 let listen places =
   let keep, others = List.partition (fun (place, _) -> List.mem place places) !sockets_held in
@@ -63,63 +68,52 @@ let speak_to_who_asked number =
   let name = string_of_int number ^ "\n" in
   ignore (Unix.write_substring line name 0 (String.length name));
   List.iter (Unix.dup2 ~cloexec:false line) [ Unix.stdout; Unix.stderr ];
-  Unix.close line;
-  print_string !said_already;
-  flush stdout
+  Unix.close line
 
 let fail code why = prerr_string why; exit code
 
-let load_the_app file =
-  try Dynlink.loadfile file with
+let run_the_app pieces =
+  match Fennec_linker.check pieces; Fennec_linker.run pieces with
+  | () -> ()
+  | exception Fennec_linker.Does_not_fit why -> fail does_not_fit (why ^ "\n")
   (* what the app itself has raised, said as OCaml says it *)
-  | Dynlink.Error (Library's_module_initializers_failed why) -> let trace = Printexc.get_raw_backtrace () in fail 2 ("Fatal error: exception " ^ Printexc.to_string why ^ "\n" ^ Printexc.raw_backtrace_to_string trace)
-  | Dynlink.Error why -> fail does_not_fit (Printf.sprintf "%s: %s\n" file (Dynlink.error_message why))
+  | exception why -> let trace = Printexc.get_raw_backtrace () in fail 2 ("Fatal error: exception " ^ Printexc.to_string why ^ "\n" ^ Printexc.raw_backtrace_to_string trace)
 
 let set = List.iter (fun (name, value) -> Unix.putenv name value)
 
-let run ~parent_is fork =
+let run ~parent_is fork pieces =
   Sys.set_signal Sys.sigchld Signal_default;
   Sys.set_signal Sys.sigpipe Signal_default;
-  List.iter Unix.close [ !line; ended; ends ];
+  List.iter Unix.close [ line; ended; ends ];
   speak_to_who_asked fork.number;
   set ((parent, string_of_int parent_is) :: (sockets, held ()) :: fork.settings);
   Sys.chdir fork.folder;
-  List.iter load_the_app fork.files;
+  (match pieces with Ok pieces -> run_the_app pieces | Error why -> fail does_not_fit (why ^ "\n"));
   exit 0
-
-let become_a_parent ~at ~folder ~settings files =
-  Unix.close !line;
-  Hashtbl.reset forks;
-  (* it hears of its own children, and the other one of its *)
-  let own_ended, own_ends = Unix.pipe ~cloexec:true () in
-  Unix.dup2 ~cloexec:true own_ended ended;
-  Unix.dup2 ~cloexec:true own_ends ends;
-  Unix.set_nonblock ends;
-  List.iter Unix.close [ own_ended; own_ends ];
-  line := call at;
-  set ((address, at) :: settings);
-  Sys.chdir folder;
-  let written = Filename.temp_file "fennec" ".said" in
-  let paper = Unix.openfile written [ O_RDWR; O_TRUNC; O_CLOEXEC ] 0o600 in
-  Unix.unlink written;
-  List.iter (Unix.dup2 ~cloexec:false paper) [ Unix.stdout; Unix.stderr ];
-  let wrong = match List.iter Dynlink.loadfile files with () -> None | exception Dynlink.Error why -> Some (Dynlink.error_message why) in
-  flush_all ();
-  ignore (Unix.lseek paper 0 SEEK_SET);
-  said_already := In_channel.input_all (Unix.in_channel_of_descr paper);
-  say !line (Loaded wrong);
-  if wrong <> None then Unix._exit 1
 
 (* ---- in the parent ---- *)
 
-(* a module of the app may have started a domain, and then there are no copies *)
-let copy () = try Unix.fork () with Failure why -> say !line (Loaded (Some why)); exit 1
+(* a package may have started a domain, and then there are no copies *)
+let copy () = try Unix.fork () with Failure why -> say line (Loaded (Some why)); exit 1
 
 let fork (asked : fork) =
   let parent_is = Unix.getpid () in
+  let pieces = match List.concat_map Fennec_linker.pieces asked.files with pieces -> Ok pieces | exception Fennec_linker.Does_not_fit why -> Error why in
   match copy () with
-  | 0 -> (try run ~parent_is asked with Unix.Unix_error (why, call, about) -> fail does_not_fit (Printf.sprintf "%s %s: %s\n" call about (Unix.error_message why)))
-  | pid -> Hashtbl.replace forks pid asked.number; say !line (Began { number = asked.number; pid })
+  | 0 -> (try run ~parent_is asked pieces with Unix.Unix_error (why, call, about) -> fail does_not_fit (Printf.sprintf "%s %s: %s\n" call about (Unix.error_message why)))
+  | pid -> Hashtbl.replace forks pid asked.number; say line (Began { number = asked.number; pid })
+
+let again program env =
+  let from, into = Unix.pipe ~cloexec:true () in
+  let sockets = !sockets_held in
+  (* a pipe takes more than this without somebody who reads *)
+  say into { line; sockets; answers = !answers; forks = List.of_seq (Hashtbl.to_seq forks) };
+  Unix.close into;
+  Unix.dup2 ~cloexec:false from Unix.stdin;
+  Unix.close from;
+  List.iter Unix.clear_close_on_exec (line :: List.map snd sockets);
+  try Unix.execvpe program.(0) program env
+  with Unix.Unix_error (why, _, _) -> say line (Loaded (Some (program.(0) ^ ": " ^ Unix.error_message why))); exit 1
 
 (* A copy speaks with him: he may take his time, or have called without wanting anything. *)
 let receive text listens =
@@ -145,32 +139,40 @@ let rec reap () =
   | 0, _ | (exception Unix.Unix_error (ECHILD, _, _)) -> ()
   | exception Unix.Unix_error (EINTR, _, _) -> reap ()
   | pid, status ->
-    Option.iter (fun number -> Hashtbl.remove forks pid; say !line (Ended { number; status })) (Hashtbl.find_opt forks pid);
+    Option.iter (fun number -> Hashtbl.remove forks pid; say line (Ended { number; status })) (Hashtbl.find_opt forks pid);
     reap ()
 
-(* what lacks a part is of no use to anybody *)
-let load_or_end files = let wrong = load files in say !line (Loaded wrong); if wrong <> None then exit 1
+let end_forks () = Hashtbl.iter (fun pid _ -> try Unix.kill pid Sys.sigterm with Unix.Unix_error _ -> ()) forks
 
-let answer = function Load files -> load_or_end files | Listen places -> listen places | Answer text -> answers := text | Fork asked -> fork asked
-  | Further { address; folder; settings; files } -> if copy () = 0 then become_a_parent ~at:address ~folder ~settings files
+(* what lacks a part is of no use to anybody *)
+let load_or_end files = let wrong = load files in say line (Loaded wrong); if wrong <> None then (end_forks (); exit 1)
+
+let answer = function
+  | Load files -> load_or_end files
+  | Forget files -> List.iter Fennec_linker.forget files
+  | Listen places -> listen places
+  | Answer text -> answers := text
+  | Fork asked -> fork asked
+  | Again { program; env } -> again program env
 
 let rec attend () =
   let listening = if !answers = None then [] else List.map snd !sockets_held in
-  (match Unix.select (!line :: ended :: listening) [] [] (-1.) with
+  (match Unix.select (line :: ended :: listening) [] [] (-1.) with
    | exception Unix.Unix_error (EINTR, _, _) -> ()
    | ready, _, _ ->
      if List.mem ended ready then (ignore (Unix.read ended (Bytes.create 64) 0 64); reap ());
-     if List.mem !line ready then answer (hear !line)
+     if List.mem line ready then answer (hear line)
      else Option.iter (fun text -> List.iter (fun socket -> if List.mem socket ready then receive text socket) listening) !answers);
   attend ()
 
 let () =
-  Dynlink.allow_unsafe_modules true;
   let nothing = Unix.openfile "/dev/null" [ O_RDONLY; O_CLOEXEC ] 0 in
   Unix.dup2 ~cloexec:false nothing Unix.stdin;
   Unix.close nothing;
   Unix.set_nonblock ends;
   Sys.set_signal Sys.sigpipe Signal_ignore;
   Sys.set_signal Sys.sigchld (Signal_handle (fun _ -> try ignore (Unix.write_substring ends "." 0 1) with Unix.Unix_error _ -> ()));
+  (* who has ended while this program started *)
+  reap ();
   (* nobody asks any more: all of it ends *)
-  try attend () with End_of_file | Unix.Unix_error _ -> Hashtbl.iter (fun pid _ -> try Unix.kill pid Sys.sigterm with Unix.Unix_error _ -> ()) forks
+  try attend () with End_of_file | Unix.Unix_error _ -> end_forks ()

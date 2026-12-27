@@ -17,11 +17,11 @@
 type t
 
 val create : Fennec_loop.Side.places -> ask:(string list -> string) -> settings:(string * string) list -> tell:(string -> unit) -> ?instead_of:t -> unit -> (t, string) result
-(** Once dune has built all and rests: see {!Fennec_loop.Warm.create}. [settings] are the server's, and [tell] hands a line to the one that runs, by its control socket. [instead_of]: another one, which is closed when this one can start a server; and since
-    anything can be otherwise now, all tests run.
+(** Once dune has built all and rests: see {!Fennec_loop.Warm.create}. [settings] are the server's, and [tell] hands a line to the one that runs, by its control socket.
+    [instead_of]: another one, which is over with that. Its server and its places go on here, and since anything can be otherwise now, all tests run.
     @raise Failure when the app is not made as Fennec makes one *)
 
-val listen : t -> Unix.file_descr list -> unit
+val listen : t -> keep:int list -> Unix.file_descr list -> unit
 (** See {!Fennec_forks.Forks.listen}. *)
 
 val settings : t -> (string * string) list -> unit

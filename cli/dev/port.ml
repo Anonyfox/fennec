@@ -222,8 +222,8 @@ let is_answered port =
   List.exists (fun host -> try at host with Unix.Unix_error _ -> false) [ Unix.inet_addr_loopback; Unix.inet6_addr_loopback ]
 
 (* A server that was left behind lets others listen beside it, so it has to be asked for *)
-let take where ~have ports =
-  let one (sockets, held) port = if (not (List.mem port have)) && is_answered port then (sockets, port :: held) else match Paw.Listener.open_ ~beside:true where ~port with Ok more -> (sockets @ more, held) | Error _ -> (sockets, port :: held) in
+let take where ports =
+  let one (sockets, held) port = if is_answered port then (sockets, port :: held) else match Paw.Listener.open_ ~beside:true where ~port with Ok more -> (sockets @ more, held) | Error _ -> (sockets, port :: held) in
   let sockets, held = List.fold_left one ([], []) (List.sort_uniq compare ports) in
   (sockets, List.rev held)
 
@@ -233,9 +233,9 @@ let%test_unit "a port that is free, and one that somebody has" =
   Unix.bind theirs (ADDR_INET (Unix.inet_addr_loopback, 0));
   Unix.listen theirs 1;
   let port = match Unix.getsockname theirs with ADDR_INET (_, port) -> port | ADDR_UNIX _ -> 0 in
-  Hunt_unit.check "it is not taken away" (take where ~have:[] [ port ] = ([], [ port ]));
+  Hunt_unit.check "it is not taken away" (take where [ port ] = ([], [ port ]));
   Unix.close theirs;
-  let sockets, held = take where ~have:[] [ port ] in
+  let sockets, held = take where [ port ] in
   List.iter Unix.close sockets;
   Hunt_unit.check "and free it can be had" (held = [] && List.length sockets = 1)
 

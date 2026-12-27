@@ -5,17 +5,18 @@ type fork = {
   number : int;  (** what the fork is called from then on *)
   folder : string;  (** where it runs *)
   settings : (string * string) list;  (** its environment, beside the parent's own *)
-  files : string list;  (** what it loads, in this order. The last one may stay as long as it wants: a server does *)
+  files : string list;  (** what it runs, in this order. The last one may stay as long as it wants: a server does *)
 }
 
 type request =
   | Load of string list  (** archives that every fork has from then on *)
+  | Forget of string list  (** these files are not what they were *)
   | Listen of (Unix.sockaddr * bool) list  (** at these places and no others, for the servers to come; [true]: IPv6 only *)
   | Answer of string option
       (** to whoever comes to one of these places, as long as there is no server: this, once he has said what he wants. Without it he waits for the next server *)
   | Fork of fork
-  | Further of { address : string; folder : string; settings : (string * string) list; files : string list }
-      (** another parent, which has these files too. It calls at this address, and is asked and answers there *)
+  | Again of { program : string array; env : string array }
+      (** start as this program, without what is loaded. The process stays, with the places, the forks that run and this line, so nobody who comes notices *)
 
 type word =
   | Loaded of string option  (** or why not. Then it has ended *)

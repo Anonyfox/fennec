@@ -24,40 +24,42 @@ let () =
   let named save = !only = "" || Fennec_dev.Scaffold.subst ~find:!only ~repl:"" save.Saves.name <> save.name in
   let number = ref (int_of_float (Unix.time ()) mod 100_000 * 100) in
   let missed = ref 0 in
-  List.iter
-    (fun (save : Saves.t) ->
-      let path = Filename.concat dir save.file in
-      let before = Option.value (List.assoc_opt save.file files) ~default:"" in
-      let round () =
-        incr number;
-        let after = Loop.mark loop in
-        let text = save.change !number before in
-        let saved = Unix.gettimeofday () in
-        Fennec_dev.Scaffold.write_file path text;
-        let told = Loop.told loop ~after in
-        let told_ms = ms saved in
-        let right = match save.outcome with Fine -> told.kind <> "build_failed" && told.failed = 0 | Wrong_types -> told.kind = "build_failed" | Failed_test -> told.failed > 0 in
-        if not right then failwith (Printf.sprintf "%s: it was told\n%s" save.name told.summary);
-        let seen_ms =
-          Option.map
-            (fun (address, words) ->
-              let there () = let _, page = Loop.get ~port:!port address in Fennec_dev.Scaffold.subst ~find:(words !number) ~repl:"" page <> page in
-              if Loop.until ~limit:30. there then ms saved else failwith (save.name ^ ": it is not in the page"))
-            save.shown
-        in
-        Unix.sleepf 0.7;
-        let after = Loop.mark loop in
-        if before = "" then Sys.remove path else Fennec_dev.Scaffold.write_file path before;
-        ignore (Loop.told loop ~after);
-        Unix.sleepf 0.7;
-        (told_ms, seen_ms, Option.fold ~none:nan ~some:float told.build_ms)
-      in
+  (* whoever works on an app goes from file to file, so each round is about other ones *)
+  let rounds_of_saves = List.init !rounds (fun i -> Array.of_list (Saves.all ~apps:!apps ~area:(((!areas / 2) + i) mod !areas))) in
+  let round (save : Saves.t) =
+    let path = Filename.concat dir save.file in
+    let before = Option.value (List.assoc_opt save.file files) ~default:"" in
+    incr number;
+    let after = Loop.mark loop in
+    let text = save.change !number before in
+    let saved = Unix.gettimeofday () in
+    Fennec_dev.Scaffold.write_file path text;
+    let told = Loop.told loop ~after in
+    let told_ms = ms saved in
+    let right = match save.outcome with Fine -> told.kind <> "build_failed" && told.failed = 0 | Wrong_types -> told.kind = "build_failed" | Failed_test -> told.failed > 0 in
+    if not right then failwith (Printf.sprintf "%s: it was told\n%s" save.name told.summary);
+    let seen_ms =
+      Option.map
+        (fun (address, words) ->
+          let there () = let _, page = Loop.get ~port:!port address in Fennec_dev.Scaffold.subst ~find:(words !number) ~repl:"" page <> page in
+          if Loop.until ~limit:30. there then ms saved else failwith (save.name ^ ": it is not in the page"))
+        save.shown
+    in
+    Unix.sleepf 0.7;
+    let after = Loop.mark loop in
+    if before = "" then Sys.remove path else Fennec_dev.Scaffold.write_file path before;
+    ignore (Loop.told loop ~after);
+    Unix.sleepf 0.7;
+    (told_ms, seen_ms, Option.fold ~none:nan ~some:float told.build_ms)
+  in
+  Array.iteri
+    (fun i (save : Saves.t) ->
       if named save then begin
-        let all = List.init !rounds (fun _ -> round ()) in
+        let all = List.map (fun saves -> round saves.(i)) rounds_of_saves in
         let told = List.map (fun (t, _, _) -> t) all and seen = List.filter_map (fun (_, s, _) -> s) all in
         if median told > float save.budget_ms then incr missed;
         Printf.printf "%-32s %7d %9.0f %9.0f %9.0f %9s\n%!" save.name save.budget_ms (median told) (List.fold_left max 0. told) (median (List.map (fun (_, _, d) -> d) all))
           (if seen = [] then "" else Printf.sprintf "%.0f" (median seen))
       end)
-    (Saves.all ~apps:!apps ~area:(!areas / 2));
+    (List.hd rounds_of_saves);
   Printf.printf "\n%d over their budget\n" !missed

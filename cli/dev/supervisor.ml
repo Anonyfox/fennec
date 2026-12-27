@@ -135,15 +135,18 @@ let name_holder t port =
 (* The parent of all servers opens the ports, and keeps them from one server to the next. What stands in the way is told before that, and a server of ours that was left behind is
    ended. *)
 let open_ports t live =
-  let sockets, held = Port.take t.where ~have:t.have t.ports in
-  let cleared = List.filter (fun port -> List.exists (fun exe -> Port.reclaim ~exe port) (ours t)) held in
-  List.iter (fun port -> Ui.notice t.ui Warn (Printf.sprintf "cleared a leftover dev server on :%d" port)) cleared;
-  let more, held = Port.take t.where ~have:t.have held in
-  let sockets = sockets @ more in
-  if held = [] then (Live.listen live sockets; t.have <- t.ports);
-  List.iter Unix.close sockets;
-  t.is_blocked <- held <> [];
-  Option.iter (name_holder t) (List.nth_opt held 0)
+  if t.ports <> t.have || t.is_blocked then begin
+    let keep, wanted = List.partition (fun port -> List.mem port t.have) t.ports in
+    let sockets, held = Port.take t.where wanted in
+    let cleared = List.filter (fun port -> List.exists (fun exe -> Port.reclaim ~exe port) (ours t)) held in
+    List.iter (fun port -> Ui.notice t.ui Warn (Printf.sprintf "cleared a leftover dev server on :%d" port)) cleared;
+    let more, held = Port.take t.where held in
+    let sockets = sockets @ more in
+    if held = [] then (Live.listen live ~keep sockets; t.have <- t.ports);
+    List.iter Unix.close sockets;
+    t.is_blocked <- held <> [];
+    Option.iter (name_holder t) (List.nth_opt held 0)
+  end
 
 let ports_of_app t =
   let text = try In_channel.with_open_bin (t.app.home / "server.ml") In_channel.input_all with Sys_error _ -> "" in
@@ -174,7 +177,7 @@ let ping control line =
 let on_up t live urls =
   t.words <- [];
   t.heard <- [];
-  wants_ports t live (t.ports @ List.filter_map (fun (_, url) -> Port.port_of_url url) urls);
+  wants_ports t live (ports_of_app t @ List.filter_map (fun (_, url) -> Port.port_of_url url) urls);
   Ui.ready t.ui ~urls ~gateway:t.gateway ~backend:(Dev_db.summary ()) ~dir:t.watched;
   let was_down = t.is_told_down in
   t.is_told_down <- false;
@@ -280,6 +283,7 @@ let on_event t live : Live.event -> unit = function
   | Broken why ->
     Ui.notice t.ui Error ("the packages could not be loaded: " ^ why);
     t.server <- None;
+    t.have <- [];
     tell_down t { ending = "could not load its packages"; said = String.split_on_char '\n' why }
 
 (* ---- dune ---- *)
@@ -304,7 +308,8 @@ let go_live t =
   | Ok live ->
     t.live <- Some live;
     t.is_blocked <- false;
-    t.ports <- ports_of_app t;
+    (* the server that comes says which ones it needs, and until then nobody is to find one of them closed *)
+    t.ports <- List.sort_uniq compare (t.ports @ ports_of_app t);
     open_ports t live;
     if not t.is_blocked then Live.start live;
     if before <> None then begin

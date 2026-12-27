@@ -1,5 +1,5 @@
-(** Runs of an app without a program for them: a parent has the framework and the packages loaded, and makes a copy of itself for each, which loads the
-    app's own modules. That is so for a server and for some tests alike.
+(** Runs of an app without a program for them: a parent has the framework and the packages loaded, and has the
+    app's own modules linked, and makes a copy of itself for each, which runs them. That is so for a server and for some tests alike.
 
     {[
       let parent = Result.get_ok (Forks.start ~ocamlc ~folder:"_build/loop.noindex/parent" ~stubs ~settings:[] archives) in
@@ -19,6 +19,10 @@ val start : ocamlc:string -> folder:string -> stubs:string list -> settings:(str
 (** Compiles the parent, once for a compiler, into [folder], starts it, and has it load these archives. What is forked before that is done comes after it.
     [stubs] are the folders of their libraries in C, [settings] its environment beside this process's own. *)
 
+val again : t -> ocamlc:string -> folder:string -> stubs:string list -> settings:(string * string) list -> string list -> (unit, string) result
+(** From the beginning, with other archives, but at the same places and with the forks that run: whoever comes meanwhile is answered by these, and waits when there is none.
+    Not for one that is {!Broken}. *)
+
 val compile : ocamlc:string -> folder:string -> ?of_:string -> into:string -> (string * string) list -> string list -> (string, string) result
 (** The files with these names and texts, in this order, with these options, made into a file of that name somewhere in [folder]; its path, or what the
     compiler says. It is made once, for this compiler and whatever [of_] says else. *)
@@ -31,13 +35,11 @@ val waiting : t -> Unix.file_descr list
 val step : t -> unit
 (** To be called when {!waiting} has something to read, and now and then: it also ends what does not listen to {!stop}. *)
 
-val further : t -> folder:string -> settings:(string * string) list -> string list -> t
-(** A parent like this one that has loaded these files as well, there, and with these settings, for forks that need them all the same. What they write when they are loaded, each fork
-    of it says again. It is {!Broken} when one of them raises, or starts a domain; the same files loaded by a {!fork} then say what is wrong. It has to be closed
-    like any other. *)
+val changed : t -> string list -> unit
+(** These files are not what they were when a {!fork} had them, or are gone. Each is linked once, and never looked at again before this is said. *)
 
-val listen : t -> Unix.file_descr list -> unit
-(** At the places of these sockets, and no others, for the servers that are forked from then on, and those of parents that are made from then on: they are not opened anew by each, so whoever comes between two of
+val listen : t -> keep:int list -> Unix.file_descr list -> unit
+(** At the places of these sockets, and at those that it has with the ports [keep], and no others, for the servers that are forked from then on: they are not opened anew by each, so whoever comes between two of
     them waits. These here may be closed afterwards. *)
 
 val tell_visitors : t -> string option -> unit
@@ -46,7 +48,7 @@ val tell_visitors : t -> string option -> unit
 type fork
 
 val fork : t -> folder:string -> settings:(string * string) list -> string list -> fork
-(** The files are loaded in their order, which runs them. *)
+(** The modules of these files are run in their order. *)
 
 val pid : fork -> int option
 (** Once it has begun. *)
@@ -58,7 +60,7 @@ val status : fork -> Unix.process_status option
 (** Once it has ended, and all it wrote is here. *)
 
 val does_not_fit : Unix.process_status -> bool
-(** Its files could not be loaded, for they, or the archives, are of different builds: nothing in the app has failed. *)
+(** Its files are of different builds, or one is missing: none was run, and nothing in the app has failed. *)
 
 val stop : fork -> unit
 (** Asks it to end, and ends it when it has not after a moment. *)

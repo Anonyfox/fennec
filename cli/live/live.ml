@@ -16,7 +16,7 @@ type event =
   | Broken of string
 
 (* tests that run *)
-type run = { tests : Test_run.t; is_whole : bool; since : float }
+type run = { tests : Test_run.t; since : float }
 
 type t = {
   places : Side.places;
@@ -49,8 +49,7 @@ type t = {
   mutable archives : (string * (float * int)) list;
   mutable is_page_another : bool;
   mutable to_tell : event list;
-  mutable before : t option; (* it serves until this one can *)
-  mutable is_awaited : bool; (* a server was wanted meanwhile *)
+  mutable is_awaited : bool; (* a server is wanted as soon as the parent has the packages *)
 }
 
 let now = Unix.gettimeofday
@@ -64,7 +63,7 @@ let stamps files = List.map (fun file -> (file, Side.stamp file)) files
 let are_new stamps = List.filter_map (fun (file, was) -> if Side.stamp file = was then None else Some file) stamps
 let archives (program : Program.t) = List.filter_map (function Program.Archive file -> Some file | Library _ -> None) program.own
 
-let listen t = Serving.listen t.serving
+let listen t = Forks.listen t.parent
 let settings t settings = t.settings <- settings
 let pages t = Warm.served t.warm
 
@@ -74,11 +73,11 @@ let start_now t =
   t.is_held <- Served.is_working (pages t);
   t.is_up <- false;
   t.heard <- "";
-  let its_own = (Wire.env_dev_state, state_name t.state) :: (if t.is_held then [ (Wire.env_hold_reload, "1") ] else []) in
-  let settings = (Wire.env_web_root, Served.root (pages t)) :: t.settings in
-  Serving.start t.serving { folder = t.places.root; settings; its_own; files = Warm.server t.warm; settled = Warm.settled t.warm }
+  let settings = (Wire.env_web_root, Served.root (pages t)) :: (Wire.env_dev_state, state_name t.state) :: (if t.is_held then [ (Wire.env_hold_reload, "1") ] else []) @ t.settings in
+  Serving.start t.serving ~folder:t.places.root ~settings (Warm.server t.warm)
 
-let start t = if t.before = None then start_now t else t.is_awaited <- true
+(* one database is for one server at a time, so the one that runs is not ended before the next one can begin *)
+let start t = if Forks.state t.parent = Loading then t.is_awaited <- true else start_now t
 let tell_visitors t text = Forks.tell_visitors t.parent (Some text)
 
 let stop_tests t = Option.iter (fun run -> Test_run.stop run.tests) t.run; t.run <- None
@@ -91,33 +90,25 @@ let save t files =
 
 (* ---- the tests ---- *)
 
-let run_tests ?(is_whole = false) ?since t which =
-  match t.runner, Warm.tests ~whole:is_whole t.warm which with
+let run_tests t which =
+  match (t.runner, Warm.tests t.warm which) with
   | None, _ | _, None -> false
   | Some runner, Some tests ->
     let built = t.places.dune / "default" in
     let libraries = List.map (fun (name, folder) -> (name, built / folder)) tests.libraries in
     let files = (Warm.program t.warm).for_tests @ tests.files in
-    let since = Option.value since ~default:(now ()) in
-    t.run <- Some { tests = Test_run.start t.parent runner ~folder:built ~files ~only:tests.only ~libraries; is_whole; since };
+    t.run <- Some { tests = Test_run.start t.parent runner ~folder:built ~files ~only:tests.only ~libraries; since = now () };
     true
 
 let test t = if t.untested = [] || not (run_tests t (`Concerned_by t.untested)) then (t.untested <- []; [ Tested None ]) else []
 
 let hear_tests t =
-  match t.run with
+  match Option.bind t.run (fun run -> Option.map (fun result -> (run, result)) (Test_run.result run.tests)) with
   | None -> []
-  | Some run -> (
-    match Test_run.result run.tests with
-    | None -> []
-    | Some result ->
-      t.run <- None;
-      (* only what they name was loaded. A module that has to be there without being named is missing then, so a test that fails is asked again *)
-      if (result.failed > 0 || result.does_not_fit) && (not run.is_whole) && run_tests ~is_whole:true ~since:run.since t (`Concerned_by t.untested) then []
-      else begin
-        if result.failed = 0 && not result.does_not_fit then t.untested <- [];
-        [ Tested (Some { result; ms = (now () -. run.since) *. 1000. }) ]
-      end)
+  | Some (run, result) ->
+    t.run <- None;
+    if result.failed = 0 && not result.does_not_fit then t.untested <- [];
+    [ Tested (Some { result; ms = (now () -. run.since) *. 1000. }) ]
 
 (* ---- from the start ---- *)
 
@@ -126,16 +117,26 @@ let in_c (program : Program.t) =
   let below folder = List.filter_map (fun name -> if Filename.extension name = ".so" then Some (folder / name) else None) (try Array.to_list (Sys.readdir folder) with Sys_error _ -> []) in
   List.concat_map below program.stubs
 
+let is_broken parent = match Forks.state parent with Broken _ -> true | Loading | Ready -> false
+let close t = Forks.close t.parent
+
 let create (places : Side.places) ~ask ~settings ~tell ?instead_of () =
   let ( let* ) = Result.bind in
   let warm = Warm.create places ~ask in
   let program = Warm.program warm in
   let folder = places.own / "programs" in
   let* runner = Test_run.runner ~ocamlc:program.ocamlc ~folder ~packages:program.packages in
-  let* parent = Forks.start ~ocamlc:program.ocamlc ~folder ~stubs:program.stubs ~settings:[] program.packages in
+  let its how = how ~ocamlc:program.ocamlc ~folder ~stubs:program.stubs ~settings:[] program.packages in
+  let from_nothing () = Option.iter close instead_of; Result.map (fun parent -> (parent, Serving.create parent)) (its Forks.start) in
+  let* parent, serving =
+    match instead_of with
+    | Some { parent; serving; _ } when not (is_broken parent) -> Result.map (fun () -> (parent, serving)) (its (Forks.again parent))
+    | _ -> from_nothing ()
+  in
+  Option.iter stop_tests instead_of;
   let t =
-    { places; warm; parent; runner; serving = Serving.create parent; tell; settings; saved = []; since = now (); is_wrong = false; is_stale = false; answers = []; styles = None; state = 0; is_held = false;
-      is_up = false; heard = ""; number = 0; has_ended = false; is_told_broken = false; untested = []; run = None; foundation = stamps (places.fennec :: program.ocamlc :: program.packages @ program.for_tests @ in_c program); archives = stamps (archives program); is_page_another = false; to_tell = []; before = instead_of; is_awaited = false }
+    { places; warm; parent; runner; serving; tell; settings; saved = []; since = now (); is_wrong = false; is_stale = false; answers = []; styles = None; state = Option.fold ~none:0 ~some:(fun old -> old.state + 1) instead_of; is_held = false;
+      is_up = false; heard = ""; number = Option.fold ~none:0 ~some:(fun old -> old.number) instead_of; has_ended = false; is_told_broken = false; untested = []; run = None; foundation = stamps (places.fennec :: program.ocamlc :: program.packages @ program.for_tests @ in_c program); archives = stamps (archives program); is_page_another = false; to_tell = []; is_awaited = false }
   in
   t.styles <- styles_now t;
   t.untested <- (if instead_of = None then [] else List.filter (fun file -> Filename.extension file = ".cmo") (Warm.server warm));
@@ -220,29 +221,18 @@ let hear_server t =
       started @ written @ ended
     end
 
-let rec waiting t = Option.fold ~none:[] ~some:waiting t.before @ Warm.waiting t.warm @ Served.waiting (pages t) @ Serving.waiting t.serving
+let waiting t = Warm.waiting t.warm @ Served.waiting (pages t) @ Forks.waiting t.parent
 let is_working t = Warm.is_working t.warm || Served.is_working (pages t) || t.saved <> []
-let is_up t = t.before = None && t.is_up && not (t.is_stale || Serving.is_starting t.serving)
+let is_up t = t.is_up && not (t.is_stale || t.is_awaited || Serving.is_starting t.serving)
 
 let is_changed t files =
   if files <> [] then begin
     t.is_stale <- true;
-    Serving.changed t.serving files;
+    Forks.changed t.parent files;
     t.untested <- files @ List.filter (fun file -> not (List.mem file files)) t.untested
   end
 
-let rec close t = Option.iter close t.before; t.before <- None; stop_tests t; Serving.close t.serving; Forks.close t.parent
-
-(* One database is for one server at a time. So the other one ends when this one has its packages, and not before *)
-let succeed t old =
-  if Forks.state t.parent <> Loading then begin
-    close old;
-    t.before <- None;
-    if t.is_awaited then (t.is_awaited <- false; start_now t)
-  end
-
-let rec step t =
-  Option.iter (fun old -> ignore (step old); succeed t old) t.before;
+let step t =
   let before = t.to_tell in
   t.to_tell <- [];
   let compiled =
@@ -255,6 +245,8 @@ let rec step t =
   in
   Option.iter (fun answer -> t.answers <- answer :: t.answers) (Served.step (pages t));
   let served = settle t in
+  Forks.step t.parent;
+  if t.is_awaited && Forks.state t.parent <> Loading then (t.is_awaited <- false; start_now t);
   Serving.step t.serving;
   let broken = match Forks.state t.parent with Broken why when not t.is_told_broken -> t.is_told_broken <- true; [ Broken why ] | _ -> [] in
   let tested = hear_tests t in

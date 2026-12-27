@@ -23,8 +23,8 @@ val reclaim : exe:string -> int -> bool
 (** The first listener on [port] that is NOT ours — a process to name for the user, not kill. *)
 val foreign_holder : exe:string -> int -> (int * string) option
 
-(** Sockets at these ports, and the ports that somebody else has. [have]: where we are listening already. *)
-val take : Paw.Listener.t -> have:int list -> int list -> Unix.file_descr list * int list
+(** Sockets at these ports, and the ports that somebody has. *)
+val take : Paw.Listener.t -> int list -> Unix.file_descr list * int list
 
 (** The port of an address that the server reported ([http://localhost:9134] → [9134]). *)
 val port_of_url : string -> int option
