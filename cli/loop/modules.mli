@@ -32,6 +32,9 @@ val find : t -> objects:string -> name:string -> id option
 val of_file : t -> string -> id option
 (** Whose source or interface this is. *)
 
+val of_path : t -> string -> id list
+(** Those that a compiler reads to know what a path in an interface is, with the folders on the way: [Item.t], [Pages.Shop.Index.t]. None for one of a package. *)
+
 val names_of : t -> id -> string list
 val names : t -> id -> string list -> unit
 (** What a module names, as [ocamldep -modules] says it, instead of what it did. *)
@@ -47,6 +50,13 @@ val meaning : t -> id -> string list -> id list
 
 val needed_by : t -> id -> id list
 (** Those that name it. *)
+
+val all_needs : t -> id -> id list
+val all_users : t -> id -> id list
+(** The same with those that they need, and so on: all that a compiler can come to read, and all who go back to this one. Without itself. *)
+
+val names_digest : t -> id -> string
+(** Another one when it names others. *)
 
 val below : t -> objects:string -> string -> id list
 (** All that is in the folder of a library which the compiler calls so, however deep. *)

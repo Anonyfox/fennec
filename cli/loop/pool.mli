@@ -24,6 +24,9 @@ val stop : 'a t -> ('a -> bool) -> unit
 
 val is_empty : 'a t -> bool
 
+val ask : 'a t -> folder:string -> string list -> unit -> string option
+(** Asks a program that stands by, beside all that runs, and gives a way to wait for what it says. [None] when it does not stand by, or says nothing. *)
+
 val begin_ : 'a t -> folder:string -> string -> unit
 (** This program will be started, so it can stand by from now on, if it is one of those that can. *)
 

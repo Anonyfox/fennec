@@ -15,6 +15,28 @@ let save model =
   let save_of = any (Saves.all ~apps:model.apps ~area:(Random.State.int model.random model.areas)) in
   (save_of.name, save_of.file, Some (save_of.change model.number (Option.value (Hashtbl.find_opt model.first save_of.file) ~default:"")))
 
+(* What changes between modules: a workflow begins to use another one or a collection, speaks of its types, or takes it over, and has it no longer with the next such save. And what is nobody
+   else's affair: something inside, and what is said about it. *)
+let between model =
+  let below n = Random.State.int model.random n in
+  let any list = List.nth list (below (List.length list)) in
+  let i = below model.areas in
+  let file = Printf.sprintf "workflows/%s/flow%d_%d.ml" (Grown.folder i) i (below 4) in
+  model.number <- model.number + 1;
+  let n = model.number in
+  (* those of the areas before need none of this one's *)
+  let other = if i = 0 then Printf.sprintf "Item%d" (below model.areas) else any [ Printf.sprintf "Item%d" (below model.areas); Printf.sprintf "Flow%d_%d" (below i) (below 4) ] in
+  let of_type = if String.starts_with ~prefix:"Item" other then ".t" else ".outcome_1" in
+  let what, more =
+    any
+      [ ("uses", Printf.sprintf "let used () = ignore %s.%s; %d\n" other (if of_type = ".t" then "label" else "worth") n);
+        ("speaks of", Printf.sprintf "let same (it : %s%s) = it\nlet number = %d\n" other of_type n);
+        ("includes", Printf.sprintf "module Taken = struct include %s let number = %d end\n" other n);
+        ("inside", Printf.sprintf "let inside x = let twice y = y * %d in %s twice x\n" n (if below 2 = 0 then "let more z = z + 1 in more @@" else ""));
+        ("says", Printf.sprintf "(** %d *)\nlet said = 1\n" n) ]
+  in
+  (what, file, Some (Option.value (Hashtbl.find_opt model.first file) ~default:"" ^ more))
+
 let next model =
   let { areas; first; current; random; _ } = model in
   let below n = Random.State.int random n in
@@ -40,6 +62,7 @@ let next model =
     let name = card i in
     let old = Printf.sprintf "web/components/%s/%s" (Grown.folder i) name in
     match Hashtbl.find_opt current old with Some text -> [ ("moved", old, None); ("to here", "web/components/moved/" ^ name, Some text) ] | None -> [ save model ])
+  | n, _ when n < 80 -> [ between model ]
   | _ -> [ save model ]
 
 let keep model file text = match text with Some text -> Hashtbl.replace model.current file text | None -> Hashtbl.remove model.current file
@@ -55,7 +78,6 @@ let wrong_files printed =
     | [] -> []
   in
   List.sort_uniq compare (go None lines)
-
 
 let%test "the same number makes the same steps, and only what differs is changed" =
   let all () = let model = start ~areas:4 ~apps:2 ~seed:7 in let steps = List.init 20 (fun _ -> let step = next model in List.iter (fun (_, file, text) -> keep model file text) step; step) in (steps, changed model) in

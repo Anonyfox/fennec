@@ -67,12 +67,97 @@ let take news =
   List.iter (fun line -> try one line with _ -> ()) heard;
   Gc.minor ()
 
+(* ---- what those who use a module have to know of it ---- *)
+
+(* All that has a number of its own in a signature, with that number; and the names of constructors and fields, which have one that nobody else in it says. *)
+let each_numbered ?(named = fun _ _ -> ()) (sign : Types.signature) f =
+  let open Types in
+  let f it (uid : Uid.t) = f (Obj.repr it) uid in
+  let labels = List.iter (fun label -> f label label.ld_uid; named (Obj.repr label) label.ld_id) in
+  let parts (it : type_declaration) =
+    match it.type_kind with
+    | Type_record (its, _) -> labels its
+    | Type_variant (ways, _) -> List.iter (fun way -> f way way.cd_uid; named (Obj.repr way) way.cd_id; match way.cd_args with Cstr_record its -> labels its | Cstr_tuple _ -> ()) ways
+    | Type_abstract _ | Type_open -> ()
+  in
+  Types.with_type_mark @@ fun mark ->
+  let every = Btype.type_iterators mark in
+  let all =
+    { every with
+      it_value_description = (fun all it -> f it it.val_uid; every.it_value_description all it);
+      it_type_declaration = (fun all it -> f it it.type_uid; parts it; every.it_type_declaration all it);
+      it_extension_constructor = (fun all it -> f it it.ext_uid; every.it_extension_constructor all it);
+      it_module_declaration = (fun all it -> f it it.md_uid; every.it_module_declaration all it);
+      it_modtype_declaration = (fun all it -> f it it.mtd_uid; every.it_modtype_declaration all it);
+      it_class_declaration = (fun all it -> f it it.cty_uid; every.it_class_declaration all it);
+      it_class_type_declaration = (fun all it -> f it it.clty_uid; every.it_class_type_declaration all it) }
+  in
+  all.it_signature all sign
+
+(* The digest of an interface, and the same one again for one that means the same: without the numbers that OCaml gives to all names and definitions it meets, and without where in the source
+   something stands and what is said about it there. *)
+let face (sign : Types.signature) =
+  Clflags.keep_locs := false;
+  Clflags.keep_docs := false;
+  Ident.reinit ();
+  Subst.reset_for_saving ();
+  let text it = Marshal.to_string (it : Types.signature) [] in
+  (* a copy that is nobody's *)
+  let own : Types.signature = Marshal.from_string (text (Subst.signature Make_local (Subst.for_saving Subst.identity) sign)) 0 in
+  let instead it was is = for i = 0 to Obj.size it - 1 do if Obj.field it i == was then Obj.set_field it i is done in
+  let named it id = instead it (Obj.repr id) (Obj.repr (Ident.create_persistent (Ident.name id))) in
+  each_numbered ~named own (fun it uid -> instead it (Obj.repr uid) (Obj.repr Types.Uid.internal_not_actually_unique));
+  Digest.to_hex (Digest.string (text own))
+
+(* The other modules that it speaks of: who uses it can come to read those. *)
+let shows (sign : Types.signature) =
+  let found = Hashtbl.create 16 in
+  let is_module (id : Ident.t) = Ident.global id && not (Ident.is_predef id) in
+  let rec path : Path.t -> unit = function
+    | Pident id -> if is_module id then Hashtbl.replace found (Ident.name id) ()
+    | Pdot (within, _) as whole -> if is_module (Path.head within) then Hashtbl.replace found (Path.name whole) ()
+    | Papply (a, b) -> path a; path b
+    | Pextra_ty (it, _) -> path it
+  in
+  Types.with_type_mark (fun mark -> let all = { (Btype.type_iterators mark) with it_path = path } in all.it_signature all sign);
+  List.sort compare (Hashtbl.fold (fun name () all -> name :: all) found [])
+
+(* With [include] a module takes over definitions of another one, and their numbers and places with them. *)
+let takes name (sign : Types.signature) =
+  let found = Hashtbl.create 4 in
+  each_numbered sign (fun _ uid -> match uid with Item { comp_unit; _ } when comp_unit <> name -> Hashtbl.replace found comp_unit () | _ -> ());
+  Hashtbl.fold (fun name () all -> name :: all) found []
+
+(* What a debugger is told of a module has all that is open in it, whatever that is *)
+let is_for_debugging code =
+  Sys.file_exists code
+  && In_channel.with_open_bin code (fun from ->
+         ignore (really_input_string from (String.length Config.cmo_magic_number));
+         seek_in from (input_binary_int from);
+         (input_value from : Cmo_format.compilation_unit).cu_debug <> 0)
+
+let about interface =
+  let { Cmi_format.cmi_name; cmi_sign; _ } = Cmi_format.read_cmi interface in
+  let takes = takes cmi_name cmi_sign @ if is_for_debugging (Filename.remove_extension interface ^ ".cmo") then [ "*" ] else [] in
+  String.concat " " (face cmi_sign :: takes) ^ "\n" ^ String.concat " " (shows cmi_sign) ^ "\n"
+
+(* beside what was made, which is named by -o *)
+let rec write_about = function
+  | "-o" :: made :: _ ->
+    let made = Filename.remove_extension made in
+    if Sys.file_exists (made ^ ".cmi") then Out_channel.with_open_bin (made ^ ".about") (fun out -> output_string out (about (made ^ ".cmi")))
+  | _ :: rest -> write_about rest
+  | [] -> ()
+
 let () =
   Gc.set { (Gc.get ()) with minor_heap_size = 4 * 1024 * 1024; space_overhead = 1000 };
   let news, to_all = Unix.pipe ~cloexec:true () in
   Unix.set_nonblock to_all;
   match Fur_copies.words ~also:(news, fun () -> take news) () with
   | [] -> exit 2
+  | _ :: "-about" :: interfaces -> List.iter (fun interface -> prerr_string (try about interface with _ -> "\n\n")) interfaces
   | words ->
     Interface.load := load to_all;
-    exit (Maindriver.main (Array.of_list words) Format.err_formatter)
+    let code = Maindriver.main (Array.of_list words) Format.err_formatter in
+    if code = 0 then (try write_about words with _ -> ());
+    exit code

@@ -3,16 +3,13 @@ type job = { id : Modules.id; what : what; turn : int }
 
 type state = {
   mutable to_prepare : bool;
-  mutable is_new : bool; (* it says something else than when it was compiled: what it will look like is anybody's guess *)
+  mutable is_new : bool; (* it says something else than when it was compiled: what it will mean to others is anybody's guess *)
   mutable to_compile : bool; (* since it was compiled, it or something that it needs has become another *)
   mutable is_tried : bool; (* as it is now, and came out wrong *)
   mutable error : string option;
   mutable is_held : bool; (* something that it needs, or that this needs, is wrong *)
-  mutable looks : string option; (* from outside, as it was compiled last *)
   mutable running : (int * what) option;
 }
-
-type outcome = { looks : string; expected : (Modules.id * string) list }
 
 (* The one that has the longest way behind it first: what waits for it takes that long however many there are to do the rest. *)
 module Jobs = Set.Make (struct
@@ -27,18 +24,15 @@ type t = {
   mutable ready : Jobs.t;
   ways : (Modules.id, float) Hashtbl.t; (* how long it takes from the start of one until the last of those that wait for it is done *)
   takes : Modules.id -> float;
-  others_now : (Modules.id, unit) Hashtbl.t; (* those that somebody has written in and that look different since *)
-  doubts : (Modules.id, bool) Hashtbl.t; (* see [is_in_doubt], as far as it was asked *)
   mutable turn : int;
-  first_looks : Modules.id -> string option;
 }
 
-let create ?(looks = Fun.const None) ?(takes = Fun.const 1.) modules = { first_looks = looks; takes; ways = Hashtbl.create 64; others_now = Hashtbl.create 8; doubts = Hashtbl.create 64; modules; states = Hashtbl.create 64; waits_for = Hashtbl.create 64; ready = Jobs.empty; turn = 0 }
+let create ?(takes = Fun.const 1.) modules = { takes; ways = Hashtbl.create 64; modules; states = Hashtbl.create 64; waits_for = Hashtbl.create 64; ready = Jobs.empty; turn = 0 }
 
 let state t id =
   match Hashtbl.find_opt t.states id with
   | Some state -> state
-  | None -> let state = { to_prepare = false; is_new = false; to_compile = false; is_tried = false; error = None; is_held = false; looks = t.first_looks id; running = None } in Hashtbl.replace t.states id state; state
+  | None -> let state = { to_prepare = false; is_new = false; to_compile = false; is_tried = false; error = None; is_held = false; running = None } in Hashtbl.replace t.states id state; state
 
 let undecided t id = Hashtbl.mem t.waits_for id
 
@@ -73,22 +67,8 @@ let again state =
 
 let has_broken_needs t id = List.exists (fun need -> match Hashtbl.find_opt t.states need with Some state -> is_broken state | None -> false) (Modules.needs t.modules id)
 
-(* OCaml numbers all names that a module meets, and the numbers are in its interface. So whoever names one that has another value now will look
-   different, too, though nobody can say how before it is compiled. Those behind it keep their numbers. *)
-let will_look_different t id = List.exists (Hashtbl.mem t.others_now) (Modules.needs t.modules id)
-
-let rec is_in_doubt t id =
-  match Hashtbl.find_opt t.doubts id with
-  | Some is -> is
-  | None ->
-    Hashtbl.replace t.doubts id false;
-    let is = List.exists (fun need -> undecided t need && (will_look_different t need || is_in_doubt t need)) (Modules.needs t.modules id) in
-    Hashtbl.replace t.doubts id is;
-    is
-
 let rec decided t id =
   Hashtbl.remove t.waits_for id;
-  if will_look_different t id then Hashtbl.reset t.doubts;
   let one_less other =
     match Hashtbl.find_opt t.waits_for other with
     | None -> ()
@@ -113,7 +93,6 @@ let plan t roots =
   let before = Hashtbl.fold (fun id _ all -> id :: all) t.waits_for [] in
   Hashtbl.reset t.waits_for;
   Hashtbl.reset t.ways;
-  Hashtbl.reset t.doubts;
   let rec reach id = if not (undecided t id) then (Hashtbl.replace t.waits_for id 0; List.iter reach (Modules.needed_by t.modules id)) in
   List.iter reach (List.filter (Modules.is_there t.modules) (roots @ before));
   let all = Hashtbl.fold (fun id _ all -> id :: all) t.waits_for [] in
@@ -126,7 +105,6 @@ let plan t roots =
   List.iter (fun id -> if Hashtbl.find_opt t.waits_for id = Some 0 then consider t id) (List.sort compare free)
 
 let changed t id =
-  if Hashtbl.length t.waits_for = 0 then Hashtbl.reset t.others_now;
   let state = state t id in
   again state;
   state.to_prepare <- true;
@@ -142,15 +120,15 @@ let gone t id =
   List.iter (fun other -> again (state t other)) who;
   plan t who
 
-(* What waits can be compiled already if all that is not certain about its needs is whether they come out as expected. The one with the fewest of
+(* What waits can be compiled already if all that is not certain about its needs is whether they mean what they did. The one with the fewest of
    those is the least likely to be compiled twice. *)
 let on_trust t =
-  let can_be_trusted need = match Hashtbl.find_opt t.states need with Some state -> (not state.is_new) && (not state.is_held) && state.error = None && state.looks <> None | None -> true in
+  let can_be_trusted need = match Hashtbl.find_opt t.states need with Some state -> (not state.is_new) && (not state.is_held) && state.error = None | None -> true in
   let better id waits best =
     if waits = 0 || (match best with Some (_, fewest) -> fewest <= waits | None -> false) then best
     else
       let state = state t id in
-      if state.to_compile && (not state.is_tried) && (not state.to_prepare) && state.running = None && List.for_all can_be_trusted (Modules.needs t.modules id) && not (is_in_doubt t id) then Some (id, waits) else best
+      if state.to_compile && (not state.is_tried) && (not state.to_prepare) && state.running = None && List.for_all can_be_trusted (Modules.needs t.modules id) then Some (id, waits) else best
   in
   Option.iter (fun (id, _) -> queue t id Compile) (Hashtbl.fold better t.waits_for None)
 
@@ -176,62 +154,68 @@ let compiled t job outcome =
   if is_wanted t job then begin
     let its = state t job.id in
     its.running <- None;
-    let again_too = ref [] in
-    let looks_like id looks =
-      let it = state t id in
-      if it.looks <> Some looks then begin
-        it.looks <- Some looks;
-        List.iter (fun other -> again (state t other)) (Modules.needed_by t.modules id)
-      end
+    let others =
+      match outcome with
+      | Ok others ->
+        its.error <- None;
+        its.is_new <- false;
+        its.to_compile <- false;
+        List.iter (fun id -> again (state t id)) others;
+        others
+      | Error why -> its.error <- Some why; its.is_tried <- true; []
     in
-    (match outcome with
-     | Ok { looks; expected } ->
-       its.error <- None;
-       if its.is_new && its.looks <> Some looks then (Hashtbl.replace t.others_now job.id (); Hashtbl.reset t.doubts);
-       its.is_new <- false;
-       its.to_compile <- false;
-       let is_another (id, looks) = let it = state t id in it.looks <> Some looks && not it.is_new in
-       let to_do = List.filter is_another expected in
-       List.iter (fun (id, looks) -> looks_like id looks) expected;
-       List.iter (fun (id, _) -> again (state t id)) to_do;
-       again_too := List.map fst to_do;
-       looks_like job.id looks
-     | Error why -> its.error <- Some why; its.is_tried <- true);
     (* what was compiled on trust is certain once its needs are *)
     if Hashtbl.find_opt t.waits_for job.id = Some 0 then consider t job.id;
     (* who waits for nobody would not be looked at again *)
     let waits id = match Hashtbl.find_opt t.waits_for id with Some waits -> waits > 0 | None -> false in
-    match List.filter (fun id -> not (waits id)) !again_too with [] -> () | left -> plan t left
+    match List.filter (fun id -> not (waits id)) others with [] -> () | left -> plan t left
   end
 
-let settle t = Hashtbl.reset t.states; Hashtbl.reset t.others_now; Hashtbl.reset t.waits_for; t.ready <- Jobs.empty
+let once_more t (job : job) =
+  if is_wanted t job then begin
+    (state t job.id).running <- None;
+    plan t [ job.id ]
+  end
+
+let settle t = Hashtbl.reset t.states; Hashtbl.reset t.waits_for; t.ready <- Jobs.empty
 
 let is_done t = Hashtbl.fold (fun _ state none -> none && state.running = None) t.states true
 let wrong t = Hashtbl.fold (fun id state all -> match state.error with Some why -> (id, why) :: all | None -> all) t.states [] |> List.sort compare
 let stuck t = Hashtbl.fold (fun id _ all -> id :: all) t.waits_for [] |> List.sort compare
 
-(* An app that is made up. A module names some of those before it. What it looks like is as with OCaml: a digest of its signature, in which its needs may
-   occur, and the digests of all that it was compiled with, and those with. Two that are not of the same make cannot be used together. *)
-type%fixture source = { says : int list; face : int; text : int; shows : bool; no_syntax : bool; no_types : bool }
-type%fixture built = { from : string; imports : (int * string) list (* its own is one of them *) }
+(* An app that is made up. A module names some of those before it. What a compiler makes of it depends on what those mean that it reads: the ones that it names, and those that their interfaces speak of.
+   The digest of its interface has OCaml's numbers in it as well, and the interfaces that it goes back to stand in it with theirs. Two that go back to different ones of the same name cannot be used
+   together. One that [includes] another one has the numbers of that. *)
+type%fixture source = { says : int list; face : int; text : int; shows : bool; includes : bool; no_syntax : bool; no_types : bool }
+type%fixture built = { from : string; about : Readers.about; imports : Imports.t }
 
 module%fixture Made_up = struct
-  type world = { modules : Modules.t; work : t; sources : (int, source) Hashtbl.t; ids : (int, Modules.id) Hashtbl.t; built : (int, built) Hashtbl.t }
+  type world = { modules : Modules.t; work : t; sources : (int, source) Hashtbl.t; ids : (int, Modules.id) Hashtbl.t; built : (int, built) Hashtbl.t; compiling : (int, Modules.id) Hashtbl.t; disturbed : (int, unit) Hashtbl.t }
 
   let name i = Printf.sprintf "M%d" i
-  let number about = int_of_string (String.sub about.Modules.name 1 (String.length about.Modules.name - 1))
-  let looks built = String.concat " " (List.map (fun (i, signature) -> string_of_int i ^ signature) built.imports)
+  let number_of name = int_of_string (String.sub name 1 (String.length name - 1))
+  let number about = number_of about.Modules.name
+  let digest parts = Digest.string (String.concat "," parts)
+  let own i built = Option.get (List.assoc (name i) built.imports)
 
   let compile world ~find i =
     let source = Hashtbl.find world.sources i in
-    let needs = List.filter_map (fun j -> Option.map (fun built -> (j, built)) (if Hashtbl.mem world.sources j then find j else None)) source.says in
-    let imports = List.sort_uniq compare (List.concat_map (fun (_, built) -> built.imports) needs) in
-    if List.length needs < List.length source.says || source.no_types then Error (name i ^ " has wrong types")
+    let find j = if Hashtbl.mem world.sources j then find j else None in
+    let read = Hashtbl.create 8 in
+    let rec reads j = if not (Hashtbl.mem read j) then Option.iter (fun it -> Hashtbl.replace read j it; List.iter (fun path -> reads (number_of (Filename.remove_extension path))) it.about.shows) (find j) in
+    List.iter reads source.says;
+    let read = List.sort compare (List.of_seq (Hashtbl.to_seq read)) in
+    let imports = List.sort_uniq compare (List.concat_map (fun (_, it) -> it.imports) read) in
+    if List.exists (fun j -> find j = None) source.says || source.no_types then Error (name i ^ " has wrong types")
     else if List.length (List.sort_uniq compare (List.map fst imports)) < List.length imports then Error "inconsistent assumptions"
     else
-      let signatures = String.concat "," (List.map (fun (j, built) -> List.assoc j built.imports) needs) in
-      let signature = String.sub (Digest.to_hex (Digest.string (string_of_int source.face ^ if source.shows then signatures else ""))) 0 6 in
-      Ok { from = Printf.sprintf "%d:%d(%s)" source.text source.face signatures; imports = List.sort compare ((i, signature) :: imports) }
+      let faces = List.map (fun (j, it) -> name j ^ it.about.face) read in
+      let shows = if source.shows then List.map (fun j -> name j ^ ".t") source.says else [] in
+      let face = digest ((string_of_int source.face :: shows) @ if source.includes then faces else []) in
+      let taken = if source.includes then List.map (fun j -> own j (Option.get (find j))) source.says else [] in
+      let about = { Readers.face; takes = (if source.includes then List.map name source.says else []); shows } in
+      let imports = List.sort (fun a b -> compare b a) ((name i, Some (digest ((face :: faces) @ taken))) :: imports) in
+      Ok { from = String.concat "," (string_of_int source.text :: faces @ taken); about; imports }
 
   (* everything anew, in the order of need; who needs what is wrong is not looked at *)
   let from_scratch world =
@@ -245,14 +229,27 @@ module%fixture Made_up = struct
       (List.sort compare (List.of_seq (Hashtbl.to_seq_keys world.sources)));
     (made, List.sort compare !wrong)
 
-  (* those that were compiled with it as it was *)
-  let expected world i it =
-    let signature built = List.assoc_opt i built.imports in
-    let was = Option.bind (Hashtbl.find_opt world.built i) signature in
-    let another (j, built) = if j <> i && was <> None && signature built = was && was <> signature it then Some (j, { built with imports = List.map (fun (k, s) -> if k = i then (k, Option.get (signature it)) else (k, s)) built.imports }) else None in
-    let others = List.filter_map another (List.of_seq (Hashtbl.to_seq world.built)) in
-    List.iter (fun (j, built) -> Hashtbl.replace world.built j built) others;
-    List.map (fun (j, built) -> (Hashtbl.find world.ids j, looks built)) others
+  (* who has to be compiled again; the others are renewed *)
+  let others world i it =
+    let id = Hashtbl.find world.ids i in
+    let before = Hashtbl.find_opt world.built i in
+    Hashtbl.replace world.built i it;
+    if Option.map (fun was -> was.imports) before = Some it.imports then []
+    else begin
+      let known = Hashtbl.create 8 in
+      let rec reach id = List.iter (fun other -> if not (Hashtbl.mem known other) then (Hashtbl.replace known other (); reach other)) (Modules.needed_by world.modules id) in
+      reach id;
+      let of_id id = Hashtbl.find_opt world.built (number (Modules.about world.modules id)) in
+      let users = List.of_seq (Hashtbl.to_seq_keys known) in
+      Hashtbl.iter (fun turn id -> if Hashtbl.mem known id then Hashtbl.replace world.disturbed turn ()) world.compiling;
+      let now other = Option.map (fun built -> built.imports) (Hashtbl.find_opt world.built (number_of other)) in
+      let means_another = match before with Some was -> was.about.face <> it.about.face || Imports.has_lost ~before:was.imports ~now:it.imports | None -> true in
+      let renew id = Option.iter (fun its -> Hashtbl.replace world.built (number (Modules.about world.modules id)) { its with imports = Imports.renewed its.imports ~now }) (of_id id) in
+      (* an interface is renewed before anybody reads it, here all of them at once. Each has what it needs from those that are compiled. *)
+      List.iter renew (id :: users);
+      let has_error = List.filter (Hashtbl.mem known) (List.map fst (wrong world.work)) in
+      has_error @ Readers.who world.modules ~about:(fun id -> match of_id id with Some its -> its.about | None -> Readers.unknown "none") ~users ~means_another id
+    end
 
   let set world i = function
     | Some source ->
@@ -275,18 +272,22 @@ module%fixture Made_up = struct
         | Prepare -> let said = if source.no_syntax then Error "no syntax" else Ok (List.map name source.says) in fun () -> prepared world.work job said
         | Compile -> (
           let made = compile world ~find:(Hashtbl.find_opt world.built) i in
+          Hashtbl.replace world.compiling job.turn job.id;
           fun () ->
+            Hashtbl.remove world.compiling job.turn;
             if is_wanted world.work job then
               match made with
+              (* that it takes over something of one that has become another one meanwhile, nobody knew *)
+              | Ok it when it.about.takes <> [] && Hashtbl.mem world.disturbed job.turn -> once_more world.work job
               | Error why -> compiled world.work job (Error why)
-              | Ok it -> let expected = expected world i it in Hashtbl.replace world.built i it; compiled world.work job (Ok { looks = looks it; expected })))
+              | Ok it -> compiled world.work job (Ok (others world i it))))
       (start world.work)
 
   let is_right world =
     let made, bad = from_scratch world in
     is_done world.work && stuck world.work = []
     && List.map (fun (id, _) -> number (Modules.about world.modules id)) (wrong world.work) |> List.sort compare = bad
-    && Hashtbl.fold (fun i it right -> right && match Hashtbl.find_opt world.built i with Some its -> its.from = it.from && its.imports = it.imports | None -> false) made true
+    && Hashtbl.fold (fun i it right -> right && match Hashtbl.find_opt world.built i with Some its -> its.from = it.from && its = it | None -> false) made true
 end
 
 (* what happens: a module says something, or is gone, or one of the jobs that run comes to its end *)
@@ -295,25 +296,28 @@ type%fixture event = Says of int * source | Gone of int | Ends of int
 let%fixture events () =
   let open Hunt_prop.Gen in
   let rarely = map (( = ) 0) (int_bound 7) in
-  let source i =
-    let* says = List.init i (fun j -> map (fun yes -> if yes then [ j ] else []) (map (( = ) 0) (int_bound 2))) |> flatten_list in
-    let* face = int_bound 1 and* text = int_bound 1 and* shows = bool and* no_syntax = rarely and* no_types = rarely in
-    return { says = List.concat says; face; text; shows; no_syntax; no_types }
+  let source ?(is_right = false) i =
+    let rarely = if is_right then return false else rarely in
+    let* says = List.init i (fun j -> map (fun yes -> if yes then [ j ] else []) bool) |> flatten_list in
+    let* face = int_bound 1 and* text = int_bound 1 and* shows = bool and* includes = rarely and* no_syntax = rarely and* no_types = rarely in
+    return { says = List.concat says; face; text; shows; includes; no_syntax; no_types }
   in
   let event = oneof_weighted [ (4, let* i = int_bound 5 in map (fun source -> Says (i, source)) (source i)); (1, map (fun i -> Gone i) (int_bound 5)); (7, map (fun n -> Ends n) (int_bound 5)) ] in
-  list_size (int_range 1 40) event
+  (* an app that is compiled, and what is done to it then *)
+  let app = flatten_list (List.init 6 (fun i -> map (fun source -> Says (i, source)) (source ~is_right:true i))) in
+  pair app (list_size (int_range 1 12) event)
 
-let%fixture print_events events =
+let%fixture print_events (app, events) =
   let one = function
-    | Says (i, s) -> Printf.sprintf "%d says %s%s%s%s" i (String.concat "," (List.map string_of_int s.says)) (Printf.sprintf " face %d text %d" s.face s.text) (if s.shows then " shows" else "") (if s.no_syntax then " NO SYNTAX" else if s.no_types then " NO TYPES" else "")
+    | Says (i, s) -> Printf.sprintf "%d says %s%s%s%s" i (String.concat "," (List.map string_of_int s.says)) (Printf.sprintf " face %d text %d" s.face s.text) ((if s.shows then " shows" else "") ^ if s.includes then " includes" else "") (if s.no_syntax then " NO SYNTAX" else if s.no_types then " NO TYPES" else "")
     | Gone i -> Printf.sprintf "%d is gone" i
     | Ends n -> Printf.sprintf "ends %d" n
   in
-  String.concat "; " (List.map one events)
+  String.concat "; " (List.map one app @ [ "all ends" ] @ List.map one events)
 
-let%fixture live events =
+let%fixture live (app, events) =
   let modules = Modules.create () in
-  let world = Made_up.{ modules; work = create modules; sources = Hashtbl.create 8; ids = Hashtbl.create 8; built = Hashtbl.create 8 } in
+  let world = Made_up.{ modules; work = create modules; sources = Hashtbl.create 8; ids = Hashtbl.create 8; built = Hashtbl.create 8; compiling = Hashtbl.create 8; disturbed = Hashtbl.create 8 } in
   let running = ref [] in
   let start_all () = let rec go () = match Made_up.start world with Some finish -> running := !running @ [ finish ]; go () | None -> () in go () in
   let finish n =
@@ -322,33 +326,35 @@ let%fixture live events =
     | jobs -> let n = n mod List.length jobs in let finish = List.nth jobs n in running := List.filteri (fun i _ -> i <> n) jobs; finish ()
   in
   let happen event = (match event with Says (i, source) -> Made_up.set world i (Some source) | Gone i -> Made_up.set world i None | Ends n -> finish n); start_all () in
-  List.iter happen events;
   let rec to_the_end n = if n > 10_000 then () else if !running <> [] then (finish n; start_all (); to_the_end (n + 1)) in
+  List.iter happen app;
+  to_the_end 0;
+  List.iter happen events;
   to_the_end 0;
   world
 
-let%prop "in whatever order things change and end, all is as if it were compiled anew [budget 250ms: 2,000 stories]" =
+let%prop "in whatever order things change and end, all is as if it were compiled anew [budget 800ms: 2,000 stories]" =
   Hunt_prop.forall ~count:2000 ~print:print_events (events ()) (fun events -> Made_up.is_right (live events))
 
 let%fixture run work ends =
   let rec go done_ = match start work with Some job -> go (ends job :: done_) | None -> List.rev done_ in
   go []
 
-let%test "a text is compiled and nobody else; what looks different goes on to who needs it" =
+let%test "a text is compiled and nobody else; what means something else goes on to who reads it" =
   let modules = Modules.create () in
   let put name says = let id = Modules.put modules { objects = "o"; name; within = []; is_folder = false; source = name ^ ".ml"; interface = None } in Modules.names modules id says; id in
   let item = put "item" [] in
   let card = put "card" [ "Item" ] in
   let page = put "page" [ "Card" ] in
-  let work = create ~looks:(fun _ -> Some "as ever") modules in
-  let ends looks (job : job) =
-    (match job.what with Prepare -> prepared work job (Ok (if job.id = card then [ "Item" ] else [])) | Compile -> compiled work job (Ok { looks = looks job.id; expected = [] }));
+  let work = create modules in
+  let ends others (job : job) =
+    (match job.what with Prepare -> prepared work job (Ok (if job.id = card then [ "Item" ] else [])) | Compile -> compiled work job (Ok (others job.id)));
     (job.id, job.what)
   in
   changed work item;
-  let text = run work (ends (Fun.const "as ever")) in
+  let text = run work (ends (Fun.const [])) in
   changed work item;
-  let face = run work (ends (fun id -> if id = item then "another" else "as ever")) in
+  let face = run work (ends (fun id -> if id = item then [ card ] else [])) in
   text = [ (item, Prepare); (item, Compile) ] && face = [ (item, Prepare); (item, Compile); (card, Compile) ] && is_done work && not (List.mem_assoc page face)
 
 let%test "what many have to wait for comes first" =
@@ -358,9 +364,9 @@ let%test "what many have to wait for comes first" =
   let notes = List.map (fun name -> put name [ "Item" ]) [ "a"; "b"; "c" ] in
   let page = put "page" [ "Item" ] in
   let routes = put "routes" [ "Page" ] in
-  let work = create ~looks:(fun _ -> Some "as ever") ~takes:(fun id -> if id = routes then 90. else 20.) modules in
+  let work = create ~takes:(fun id -> if id = routes then 90. else 20.) modules in
   let ends (job : job) =
-    (match job.what with Prepare -> prepared work job (Ok []) | Compile -> compiled work job (Ok { looks = "another"; expected = [] }));
+    (match job.what with Prepare -> prepared work job (Ok []) | Compile -> compiled work job (Ok (Modules.needed_by modules job.id)));
     if job.what = Compile then Some job.id else None
   in
   changed work item;

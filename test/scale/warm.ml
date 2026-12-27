@@ -14,11 +14,15 @@ let put dir file text =
   match text with Some text -> Fennec_dev.Scaffold.write_file path text | None -> if Sys.file_exists path then Sys.remove path
 
 (* Saves without waiting for what the last one comes to. Every now and then all has to come to rest, and to be as dune has it. *)
-let at_random ~dir ~warm ~build ~areas ~apps ~seed steps =
+let at_random ~dir ~warm:first ~another ~build ~areas ~apps ~seed steps =
+  (* another one takes its place when the app has other scripts than it was made for, as in [fennec dev] *)
+  let current = ref first in
+  let agrees () = if Fennec_loop.Warm.is_outgrown !current then (Fennec_loop.Warm.close !current; current := another ()); Fennec_loop.Warm.agrees !current in
   let model = Steps.start ~areas ~apps ~seed in
   let random = Random.State.make [| seed; 1 |] in
   let latest = ref None and since = ref [] and compared = ref 0 and different = ref 0 and unknown = ref 0 in
   let work limit =
+    let warm = !current in
     let until = Unix.gettimeofday () +. limit and served = Fennec_loop.Warm.served warm in
     let rec go () =
       (match Fennec_loop.Warm.step warm with Some answer -> latest := Some answer | None -> ());
@@ -29,6 +33,7 @@ let at_random ~dir ~warm ~build ~areas ~apps ~seed steps =
     go ()
   in
   let compare_all () =
+    let warm = !current in
     work 60.;
     (* what it does not know it does not speak of *)
     if not (Fennec_loop.Warm.is_behind warm) then begin
@@ -36,7 +41,7 @@ let at_random ~dir ~warm ~build ~areas ~apps ~seed steps =
       let code, said = build () in
       let ours = match !latest with Some { wrong; _ } -> Steps.wrong_files (String.concat "\n" (List.map (fun (w : Fennec_loop.Side.wrong) -> w.said) wrong)) | None -> [] in
       let theirs = Steps.wrong_files said in
-      let bytes = if code = 0 then List.filter (fun (_, same) -> not same) (Fennec_loop.Warm.agrees warm) else [] in
+      let bytes = if code = 0 then List.filter (fun (_, same) -> not same) (agrees ()) else [] in
       incr compared;
       (* while something is wrong in what the pages stand on, dune does not look at them *)
       let is_page file = String.starts_with ~prefix:"web/apps/" file in
@@ -52,12 +57,13 @@ let at_random ~dir ~warm ~build ~areas ~apps ~seed steps =
   for n = 1 to steps do
     let step = Steps.next model in
     List.iter (fun (what, file, text) -> since := (what ^ " " ^ file) :: !since; Steps.keep model file text; put dir file text) step;
-    (match Fennec_loop.Warm.save warm (List.map (fun (_, file, _) -> file) step) with `Begun -> () | `Unknown -> incr unknown; if fst (build ()) = 0 then (ignore (Fennec_loop.Warm.agrees warm); latest := None));
+    (match Fennec_loop.Warm.save !current (List.map (fun (_, file, _) -> file) step) with `Begun -> () | `Unknown -> incr unknown; if fst (build ()) = 0 then (ignore (agrees ()); latest := None));
     work (Random.State.float random 0.06);
     if n mod 8 = 0 || n = steps then compare_all ()
   done;
   Printf.printf "%d steps, compared %d times, %d differ, %d left to dune\n" steps !compared !different !unknown;
   List.iter (fun file -> put dir file (Hashtbl.find_opt model.first file)) (Steps.changed model);
+  Fennec_loop.Warm.close !current;
   if !different > 0 then exit 1
 
 let () =
@@ -80,7 +86,8 @@ let () =
     ignore (Sys.command (Printf.sprintf "cd %s && DUNE_BUILD_DIR=%s dune rules --profile fastdev %s > %s 2>/dev/null" (Filename.quote dir) rules (String.concat " " (List.map Filename.quote targets)) out));
     Loop.read out
   in
-  let warm = Fennec_loop.Warm.create places ~ask () in
+  let another () = Fennec_loop.Warm.create places ~ask () in
+  let warm = another () in
   at_exit (fun () -> Fennec_loop.Warm.close warm);
   Printf.printf "ready after %.0f ms\n%!" ((Unix.gettimeofday () -. begun) *. 1000.);
   let number = ref (int_of_float (Unix.time ()) mod 100_000 * 100) in
@@ -112,7 +119,7 @@ let () =
       in
       go ()
   in
-  if !steps > 0 then at_random ~dir ~warm ~build ~areas:!areas ~apps:!apps ~seed:!seed !steps
+  if !steps > 0 then at_random ~dir ~warm ~another ~build ~areas:!areas ~apps:!apps ~seed:!seed !steps
   else
   List.iter
     (fun (kind : Saves.t) ->

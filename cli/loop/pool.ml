@@ -66,6 +66,17 @@ let stop t unwanted =
   in
   List.iter end_ over
 
+let rec whole ?(said = Buffer.create 4096) line =
+  match Unix.read line piece 0 (Bytes.length piece) with
+  | 0 | (exception Unix.Unix_error (ECONNRESET, _, _)) -> Buffer.contents said
+  | n -> Buffer.add_subbytes said piece 0 n; whole ~said line
+  | exception Unix.Unix_error (EINTR, _, _) -> whole ~said line
+
+let ask t ~folder words =
+  match Option.bind t.standing (fun standing -> Standing.call standing ~folder ~settings:[] words) with
+  | None -> Fun.const None
+  | Some line -> fun () -> Option.map (fun (ending : Fur_copies.ending) -> ending.said) (Fur_copies.ending (Fun.protect ~finally:(fun () -> Unix.close line) (fun () -> whole line)))
+
 let begin_ t ~folder program = Option.iter (fun standing -> Standing.begin_ standing (if Filename.is_relative program then Filename.concat folder program else program)) t.standing
 let close t = stop t (Fun.const true); Option.iter Standing.close t.standing
 

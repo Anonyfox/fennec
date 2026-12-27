@@ -49,6 +49,8 @@ type t = {
   mutable is_unproven : bool; (* this one goes on from where the last one left off, and dune has not looked at it *)
   seen : (string, unit) Hashtbl.t; (* files that somebody has saved, which dune may have no copy of *)
   mutable unbuilt : string list; (* what was saved since dune was fine, and *)
+  mutable is_lost : bool; (* [live] cannot go on: dune builds, and another one begins from that *)
+  mutable lost_with : float; (* the save of that moment *)
   mutable is_wanted : bool; (* somebody waits for its answer: only dune knows what comes of these *)
   mutable not_before : float;
   mutable was_wrong : bool; (* the last word on the files as they are, whoever had it *)
@@ -321,6 +323,7 @@ let go_live ?known t =
   | Error why -> fail t ~files:t.unbuilt ("fennec cannot work on this app: " ^ why)
   | Ok live ->
     t.live <- Some live;
+    t.is_lost <- false;
     t.is_blocked <- false;
     (* the server that comes says which ones it needs, and until then nobody is to find one of them closed *)
     t.ports <- List.sort_uniq compare (t.ports @ ports_of_app t);
@@ -331,6 +334,19 @@ let go_live ?known t =
       on_untold t (fun untold -> Untold.(served (saved (Some untold) ~now:(since untold) []) Backend_restart))
     end
 
+(* Something that nobody has foreseen, as a file of its folder that cannot be written. What it knows can be half of it, so nothing is asked of it any more, while its server goes on. When the same
+   save does it once more, dune cannot help and it is said. *)
+let lose t why =
+  let again = t.lost_with = t.since in
+  t.is_lost <- true;
+  t.lost_with <- t.since;
+  let why = Printexc.to_string why in
+  if again then fail t ~files:t.unbuilt ("fennec cannot go on with this: " ^ why ^ "\n`fennec clean` makes everything anew")
+  else begin
+    Ui.notice t.ui Warn ("fennec could not go on by itself, so dune builds: " ^ why);
+    t.is_wanted <- true
+  end
+
 let on_good_build t said =
   t.was_wrong <- false;
   let is_wanted = t.is_wanted and files = t.unbuilt in
@@ -338,6 +354,7 @@ let on_good_build t said =
   if is_wanted || t.live = None then warn t said;
   (match t.live with
    | None -> go_live t
+   | Some _ when t.is_lost -> go_live t
    | Some live -> (
      match Live.dune_has_built live with
      | `Anew -> go_live t
@@ -373,7 +390,7 @@ let look_after_dune t watch =
   Option.iter (fun build -> Option.iter (on_build t) (Dune_build.ended build)) t.build;
   if t.build = None && now () >= t.not_before then
     if t.is_wanted then start_dune t watch ~is_quiet:false
-    else if (t.unbuilt <> [] || (t.is_unproven && (t.is_ready || t.is_told_down))) && (not t.was_wrong) && t.untold = None && now () -. t.since > quiet && Option.fold ~none:true ~some:(fun live -> not (Live.is_working live)) t.live then
+    else if (t.unbuilt <> [] || (t.is_unproven && (t.is_ready || t.is_told_down))) && (not t.was_wrong) && t.untold = None && now () -. t.since > quiet && Option.fold ~none:true ~some:(fun live -> t.is_lost || not (Live.is_working live)) t.live then
       start_dune t watch ~is_quiet:true
 
 (* ---- saves ---- *)
@@ -406,6 +423,7 @@ let on_saves t files =
   Option.iter Dune_build.stop t.build;
   match t.live with
   | None -> t.is_wanted <- true
+  | Some _ when t.is_lost -> t.is_wanted <- true
   | Some live ->
     if List.mem (if t.places.home = "" then "server.ml" else t.places.home / "server.ml") files then wants_ports t live (ports_of_app t)
     else if t.is_blocked then open_ports t live;
@@ -468,14 +486,17 @@ let work t : Ui.work option =
 let step t watch =
   listen t (fun () -> look_at_files t watch);
   look_after_dune t watch;
+  let live = if t.is_lost then None else t.live in
   Option.iter (fun live ->
-      (match t.again with Some at when now () >= at && not (Live.is_working live) -> start_server t live | _ -> ());
-      List.iter (on_event t live) (Live.step live)) t.live;
+      try
+        (match t.again with Some at when now () >= at && not (Live.is_working live) -> start_server t live | _ -> ());
+        List.iter (on_event t live) (Live.step live)
+      with (Failure _ | Invalid_argument _ | Not_found | Sys_error _ | Unix.Unix_error _) as why -> lose t why) live;
   judge t;
   answer t;
   Ui.working t.ui (work t);
   t.prompt <- (match t.prompt with Some prompt when Prompt.turn prompt = `Closed -> None | prompt -> prompt);
-  let of_dune = Option.to_list (Option.bind t.build Dune_build.waiting) and of_live = Option.fold ~none:[] ~some:Live.waiting t.live in
+  let of_dune = Option.to_list (Option.bind t.build Dune_build.waiting) and of_live = if t.is_lost then [] else Option.fold ~none:[] ~some:Live.waiting t.live in
   let of_prompt = Option.fold ~none:[] ~some:(fun prompt -> [ Unix.stdin; Prompt.fd prompt ]) t.prompt in
   try ignore (Unix.select ((Watch.ready watch :: of_dune) @ of_live @ of_prompt @ Door.waiting t.agents.door) [] [] 0.2) with Unix.Unix_error (EINTR, _, _) -> ()
 
@@ -541,7 +562,7 @@ let run ~ui ?port ?(until_idle = false) ?console (app : App.t) =
     { ui; app; port; where; places; control; gateway = Printf.sprintf "http://%s:%d" (Paw.Listener.host where) port; watched = (if home = "" then Filename.basename root else home); agents;
       tell_of_debug = lazy (if not debug then Ui.notice ui Info "`fennec dev --debug` says where an exception was raised");
       record_pids; progress = Dune_progress.of_build_dir dune; limiter = Crash_limiter.create (); live = None; settings; layout = Side.stamp (app.home / App_dune.path);
-      prompt = Option.bind console (Prompt.start ui ~root ~settings:(Dot_env.for_app settings)); build = None; is_out_of_date = false; building = []; is_unproven = false; seen = Hashtbl.create 16; unbuilt = []; is_wanted = left = None; not_before = 0.; was_wrong = false;
+      prompt = Option.bind console (Prompt.start ui ~root ~settings:(Dot_env.for_app settings)); build = None; is_out_of_date = false; building = []; is_unproven = false; seen = Hashtbl.create 16; unbuilt = []; is_lost = false; lost_with = 0.; is_wanted = left = None; not_before = 0.; was_wrong = false;
       untold = None; since = now (); needed = now (); ports = []; have = []; is_blocked = false; server = None; started = 0.; is_ready = false; is_told_down = false; again = None; words = []; heard = [] }
   in
   (* the last thing that is started is the first to end *)

@@ -6,6 +6,7 @@ type about = { objects : string; name : string; within : string list; is_folder 
 type t = {
   modules : (id, about) Hashtbl.t;
   by_name : (string * string, id) Hashtbl.t; (* objects, name as in Card *)
+  by_unit : (string, id) Hashtbl.t; (* the same, wherever it is *)
   by_file : (string, id) Hashtbl.t;
   open_to_all : (string, id) Hashtbl.t; (* by the name that anybody can say *)
   in_folder : (string * string, id) Hashtbl.t; (* objects, folder as in Pages__Shop: all that is below it *)
@@ -17,11 +18,14 @@ type t = {
   (* what was looked up already *)
   known_needs : (id, id list) Hashtbl.t;
   known_needed_by : (id, id list) Hashtbl.t;
+  known_all_needs : (id, id list) Hashtbl.t; (* of this [version] *)
+  known_all_users : (id, id list) Hashtbl.t;
+  digests : (id, string) Hashtbl.t; (* of what they say *)
 }
 
 let create () =
   let table () = Hashtbl.create 256 in
-  { modules = table (); by_name = table (); by_file = table (); open_to_all = table (); in_folder = table (); of_folder = table (); said = table (); saying = table (); next = 0; version = 0; known_needs = table (); known_needed_by = table () }
+  { modules = table (); by_name = table (); by_unit = table (); by_file = table (); open_to_all = table (); in_folder = table (); of_folder = table (); said = table (); saying = table (); next = 0; version = 0; known_needs = table (); known_needed_by = table (); known_all_needs = table (); known_all_users = table (); digests = table () }
 
 let capital = String.capitalize_ascii
 let about t id = Hashtbl.find t.modules id
@@ -40,15 +44,22 @@ let rec without id table key =
 
 let version t = t.version
 
+let is_another t =
+  t.version <- t.version + 1;
+  Hashtbl.reset t.known_all_needs;
+  Hashtbl.reset t.known_all_users
+
 let names_ t id said =
   List.iter (without id t.saying) (Option.value (Hashtbl.find_opt t.said id) ~default:[]);
   let said = List.sort_uniq compare said in
   Hashtbl.replace t.said id said;
+  Hashtbl.remove t.digests id;
   List.iter (fun name -> Hashtbl.add t.saying name id) said
 
 let forget_place t id =
   let was = about t id in
   Hashtbl.remove t.by_name (was.objects, capital was.name);
+  without id t.by_unit (capital was.name);
   List.iter (fun file -> if Hashtbl.find_opt t.by_file file = Some id then Hashtbl.remove t.by_file file) (was.source :: Option.to_list was.interface);
   if was.within = [] then without id t.open_to_all (capital was.name);
   List.iter (fun folder -> without id t.in_folder (was.objects, folder); without id t.of_folder folder) was.within
@@ -56,6 +67,7 @@ let forget_place t id =
 let place t id about =
   Hashtbl.replace t.modules id about;
   Hashtbl.replace t.by_name (about.objects, capital about.name) id;
+  Hashtbl.add t.by_unit (capital about.name) id;
   List.iter (fun file -> Hashtbl.replace t.by_file file id) (about.source :: Option.to_list about.interface);
   if about.within = [] then Hashtbl.add t.open_to_all (capital about.name) id;
   List.iter (fun folder -> Hashtbl.add t.in_folder (about.objects, folder) id; Hashtbl.add t.of_folder folder id) about.within
@@ -73,7 +85,7 @@ let ways it =
 (* A module that comes or goes changes what its names mean, for those who say them, and a folder's own is needed by all that is in it. Everybody else
    needs what they needed: in a large app that is nearly all. *)
 let look_again t it =
-  t.version <- t.version + 1;
+  is_another t;
   Hashtbl.reset t.known_needed_by;
   let forget = Hashtbl.remove t.known_needs in
   List.iter (fun name -> List.iter forget (Hashtbl.find_all t.saying name)) (ways it @ it.within);
@@ -95,6 +107,7 @@ let remove t id =
   forget_place t id;
   List.iter (fun known -> Hashtbl.remove known id) [ t.known_needs; t.known_needed_by ];
   Hashtbl.remove t.said id;
+  Hashtbl.remove t.digests id;
   Hashtbl.remove t.modules id
 
 (* What a name means for a module: the nearest folder that has it. A folder itself stands for all that is in it, and so does a library that
@@ -113,6 +126,17 @@ let meant t from name =
       | None -> Hashtbl.find_all t.of_folder name)
   in
   look (List.rev from.within)
+
+(* [Pages.Shop.Index.t] in what is compiled: each folder says with an alias who is in it, and is read on the way *)
+let of_path t path =
+  let rec go name inside =
+    let one id =
+      if not (about t id).is_folder then [ id ]
+      else id :: (match inside with next :: inside -> go (name ^ "__" ^ next) inside | [] -> List.filter (( <> ) id) (Hashtbl.find_all t.of_folder name))
+    in
+    List.concat_map one (Hashtbl.find_all t.by_unit name)
+  in
+  match String.split_on_char '.' path with name :: inside -> go name inside | [] -> []
 
 let names_of t id = Option.value (Hashtbl.find_opt t.said id) ~default:[]
 
@@ -134,10 +158,21 @@ let needed_by =
   let inside = if it.is_folder then List.filter (fun other -> not (about t other).is_folder) (Hashtbl.find_all t.in_folder (it.objects, capital it.name)) else [] in
   List.filter (( <> ) id) (inside @ List.concat_map say (ways it)) |> List.sort_uniq compare
 
+let closure next id =
+  let seen = Hashtbl.create 64 in
+  let rec go id = List.iter (fun other -> if not (Hashtbl.mem seen other) then (Hashtbl.replace seen other (); go other)) (next id) in
+  go id;
+  Hashtbl.remove seen id;
+  Hashtbl.fold (fun id () all -> id :: all) seen [] |> List.sort compare
+
+let all_needs = once (fun t -> t.known_all_needs) (fun t -> closure (needs t))
+let all_users = once (fun t -> t.known_all_users) (fun t -> closure (needed_by t))
+let names_digest = once (fun t -> t.digests) (fun t id -> Digest.string (String.concat " " (names_of t id)))
+
 let names t id said =
   if Hashtbl.find_opt t.said id <> Some (List.sort_uniq compare said) then begin
     let before = needs t id in
-    t.version <- t.version + 1;
+    is_another t;
     names_ t id said;
     Hashtbl.remove t.known_needs id;
     List.iter (Hashtbl.remove t.known_needed_by) (before @ needs t id)
@@ -178,6 +213,14 @@ let%test "a folder of pages stands for all in it, and so does a library for who 
   names t server [ "Pages" ];
   needs t routes = [ one; two ] && needs t server = [ one; two; routes ] && needed_by t one = [ routes; server ] && needed_by t routes = [ server ]
 
+let%test "what stands in an interface" =
+  let t, shared, page = app () in
+  let card = shared "card" and index = page "Shop__Index" "shop/index.mlx" and other = page "Shop__New" "shop/new.mlx" in
+  let folder name within = put t { objects = "p"; name; within; is_folder = true; source = name; interface = None } in
+  let pages = folder "pages" [ "Pages" ] and shop = folder "pages__Shop" [ "Pages"; "Pages__Shop" ] in
+  of_path t "Card.t" = [ card ] && of_path t "Card.Set.t" = [ card ] && of_path t "Pages.Shop.Index.t" = [ pages; shop; index ] && of_path t "Pages__Shop__Index.t" = [ index ] && of_path t "Burrow.t" = []
+  && List.sort compare (of_path t "Pages.Shop") = List.sort compare [ pages; shop; index; other ]
+
 let%test "what is moved keeps who needs it" =
   let t, shared, _ = app () in
   let card = shared "card" and list = shared "list" in
@@ -194,7 +237,7 @@ let%test "who is in a folder needs the module of it, which a new page changes" =
   names t index [ "P" ];
   needed_by t shop = List.sort compare [ index; deep; routes ] && needs t desk = [] && needs t index = List.sort compare [ deep; shop ] && needed_by t deep = [ index; routes ]
 
-let%prop "what is remembered is what looking it up again finds [budget 900ms: looks everything up twice after each change]" [@count 30] = fun (seeds : int list) ->
+let%prop "what is remembered is what looking it up again finds [budget 2s: looks everything up twice after each change]" [@count 30] = fun (seeds : int list) ->
   let t = create () in
   let folders = [| []; [ "Pages" ]; [ "Pages"; "Pages__Shop" ]; [ "Pages"; "Pages__Shop"; "Pages__Shop__Parts" ]; [ "Pages"; "Pages__Desk" ] |] and names_there = [| "Card"; "Index"; "Shop"; "Parts"; "Pages" |] in
   let pick all n = all.(abs n mod Array.length all) in
@@ -204,7 +247,7 @@ let%prop "what is remembered is what looking it up again finds [budget 900ms: lo
     if within <> [] && n mod 7 = 0 then { objects = "p"; name = List.nth within (List.length within - 1); within; is_folder = true; source = "f"; interface = None }
     else { objects = (if within = [] then "o" else "p"); name = around ^ pick names_there (n / 5); within; is_folder = false; source = string_of_int (n mod 90); interface = None }
   in
-  let look () = List.map (fun id -> (needs t id, needed_by t id)) (all t) in
+  let look () = List.map (fun id -> (needs t id, needed_by t id, (all_needs t id, all_users t id))) (all t) in
   List.for_all
     (fun n ->
       let n = abs n in
@@ -212,8 +255,7 @@ let%prop "what is remembered is what looking it up again finds [budget 900ms: lo
        | _ :: _ as there when n mod 4 = 0 -> remove t (List.nth there (n / 4 mod List.length there))
        | _ -> let id = put t (about (n / 4)) in names t id [ pick names_there (n / 11); pick names_there (n / 13); "List" ]);
       let remembered = look () in
-      Hashtbl.reset t.known_needs;
-      Hashtbl.reset t.known_needed_by;
+      List.iter Hashtbl.reset [ t.known_needs; t.known_needed_by; t.known_all_needs; t.known_all_users ];
       let again = look () in
       remembered = again)
     seeds
