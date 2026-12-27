@@ -9,6 +9,28 @@ val save : t -> string list -> [ `Begun | `Unknown ]
 (** These files, by their paths in the project, have changed, are new or are gone. [`Unknown]: one of them is nothing that it can make something of, so
     dune has to answer, for this save and for those after it, until {!agrees}. *)
 
+val program : t -> Program.t
+(** What the app consists of, as dune has said when this began. *)
+
+val server : t -> string list
+(** What a server loads after the packages, in this order. It is there when an answer has nothing wrong. *)
+
+val settled : t -> working_on:string list -> string list
+(** Those among them that none of these modules, by their [.cmo] files, has an effect on: they can be loaded once for many servers. The server's own are not among them, for those
+    start it. *)
+
+(** Tests that are to run, and what they load after the packages. *)
+type tests = {
+  files : string list;
+  only : string list;  (** the sources whose tests are meant. The others are there because these need them *)
+  libraries : (string * string) list;  (** those that have some of them: the name, and the folder in the project *)
+}
+
+val tests : t -> [ `All | `Concerned_by of string list ] -> tests option
+(** The tests of all modules that use one of these, by their [.cmo] files as {!answer} has them, and of these themselves. [None]: there are none.
+    With [`Concerned_by] only what they need is loaded, so a module that has to be there without being named is missing: a test that fails has to be asked
+    again with everything there. *)
+
 val waiting : t -> Unix.file_descr list
 
 (** What a save, or several that came one after another, comes to. *)

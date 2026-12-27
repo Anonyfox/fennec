@@ -142,14 +142,14 @@ let%fixture said =
  (action (chdir /x/_b/default (progn (chdir . (run .ppx/1e/ppx.exe --cookie "library-name=\"pages\"" -o web/apps/shop/index.mlx.pp.ml --impl web/apps/shop/index.mlx.ml))
    (diff? web/apps/shop/index.mlx web/apps/shop/index.mlx.ppx-corrected)))))|}
 
-type linked = { archives : string list; modules : string list; stubs : string list }
+type linked = { program : string; archives : string list; modules : string list; stubs : string list }
 
 (* A native program says .cmxa where one in bytecode has .cma, and the two lie side by side. *)
 let linked rules ~context ~target =
   let of_ rule =
     let archive word = match Filename.extension word with ".cma" -> Some word | ".cmxa" -> Some (Filename.remove_extension word ^ ".cma") | _ -> None in
     let is_module word = List.mem (Filename.extension word) [ ".cmo"; ".cmx" ] in
-    { archives = List.filter_map archive rule.run; modules = List.filter is_module rule.run; stubs = List.sort_uniq compare (List.map Filename.dirname rule.libraries) }
+    { program = List.hd rule.run; archives = List.filter_map archive rule.run; modules = List.filter is_module rule.run; stubs = List.sort_uniq compare (List.map Filename.dirname rule.libraries) }
   in
   Option.map of_ (List.find_opt (fun rule -> rule.context = context && List.mem target rule.targets) rules)
 
@@ -183,4 +183,4 @@ let%test "what a program is linked from" =
        (action (chdir _build/d/default (run /opam/bin/ocamlc.opt -o server.bc /opam/lib/zlib/zlib.cma -I lib/a lib/a/a.cma app.cmxa .server.eobjs/byte/dune__exe__Server.cmo))))|}
   in
   linked (rules ~root:"_build/d" said) ~context:"default" ~target:"server.bc"
-  = Some { archives = [ "/opam/lib/zlib/zlib.cma"; "lib/a/a.cma"; "app.cma" ]; modules = [ ".server.eobjs/byte/dune__exe__Server.cmo" ]; stubs = [ "/opam/lib/zlib/../stublibs"; "lib/a" ] }
+  = Some { program = "/opam/bin/ocamlc.opt"; archives = [ "/opam/lib/zlib/zlib.cma"; "lib/a/a.cma"; "app.cma" ]; modules = [ ".server.eobjs/byte/dune__exe__Server.cmo" ]; stubs = [ "/opam/lib/zlib/../stublibs"; "lib/a" ] }

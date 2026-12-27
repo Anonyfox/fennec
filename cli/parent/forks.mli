@@ -19,6 +19,10 @@ val start : ocamlc:string -> folder:string -> stubs:string list -> settings:(str
 (** Compiles the parent, once for a compiler, into [folder], starts it, and has it load these archives. What is forked before that is done comes after it.
     [stubs] are the folders of their libraries in C, [settings] its environment beside this process's own. *)
 
+val compile : ocamlc:string -> folder:string -> ?of_:string -> into:string -> (string * string) list -> string list -> (string, string) result
+(** The files with these names and texts, in this order, with these options, made into a file of that name somewhere in [folder]; its path, or what the
+    compiler says. It is made once, for this compiler and whatever [of_] says else. *)
+
 type state = Loading | Ready | Broken of string  (** it cannot load what it was given, or is gone *)
 
 val state : t -> state
@@ -27,8 +31,13 @@ val waiting : t -> Unix.file_descr list
 val step : t -> unit
 (** To be called when {!waiting} has something to read, and now and then: it also ends what does not listen to {!stop}. *)
 
+val further : t -> folder:string -> settings:(string * string) list -> string list -> t
+(** A parent like this one that has loaded these files as well, there, and with these settings, for forks that need them all the same. What they write when they are loaded, each fork
+    of it says again. It is {!Broken} when one of them raises, or starts a domain; the same files loaded by a {!fork} then say what is wrong. It has to be closed
+    like any other. *)
+
 val listen : t -> Unix.file_descr list -> unit
-(** At the places of these sockets, and no others, for the servers that are forked from then on: they are not opened anew by each, so whoever comes between two of
+(** At the places of these sockets, and no others, for the servers that are forked from then on, and those of parents that are made from then on: they are not opened anew by each, so whoever comes between two of
     them waits. These here may be closed afterwards. *)
 
 type fork

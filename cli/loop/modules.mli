@@ -46,3 +46,6 @@ val needed_by : t -> id -> id list
 (** Those that name it. *)
 
 val all : t -> id list
+
+val version : t -> int
+(** Another number whenever a module came or went, or names others than before. *)

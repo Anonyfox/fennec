@@ -16,6 +16,10 @@ let release_frame = "release"
 let env_dev_parent = "FENNEC_DEV_PARENT" (* the supervisor's pid; the server self-exits if it changes *)
 let env_dev_ui = "FENNEC_DEV_UI" (* "1" → the server reports its URLs for the CLI's banner *)
 let env_dev_livereload = "FENNEC_DEV_LIVERELOAD" (* "0" → serve the dev root but suppress livereload (e2e) *)
+let env_web_root = "FENNEC_WEB_ROOT" (* the folder of what is served as a file: a server that was not started as a program cannot tell from where it lies *)
+
+let%test "env_web_root name" = env_web_root = "FENNEC_WEB_ROOT"
+
 let env_esbuild_worker = "FENNEC_ESBUILD_WORKER" (* path of the warm esbuild worker socket *)
 let env_console = "FENNEC_CONSOLE" (* "1" → serve boots the runtime + the eval engine, NO HTTP (a pure console) *)
 let env_console_sock = "FENNEC_CONSOLE_SOCK" (* path of the console eval unix socket the engine listens on (dev only) *)

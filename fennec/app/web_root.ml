@@ -1,7 +1,7 @@
 let is_dev = Paw.Setting.is_dev ()
 let embedded : (string -> string option) ref = ref (fun _ -> None)
 let embed lookup = embedded := lookup
-let folder () = Fennec_host.Built.web_root ~name:"webroot" Sys.executable_name
+let folder () = match Sys.getenv_opt Fennec_host.Dev_proto.env_web_root with Some folder when folder <> "" -> folder | _ -> Fennec_host.Built.web_root ~name:"webroot" Sys.executable_name
 
 let read ~is_dev path =
   Option.bind (Paw.Static.key path) @@ fun key ->

@@ -567,6 +567,7 @@ let wrong t =
   @ List.map (fun (id, said) -> { file = (Modules.about t.modules id).source; said }) (Work.wrong t.work)
 
 let made t = let made = List.filter (Modules.is_there t.modules) t.made in t.made <- []; List.rev_map (Modules.about t.modules) made
+let modules t = t.modules
 let compiled t (about : Modules.about) = there t (about.objects / (about.name ^ ".cmo"))
 
 (* ---- dune has the last word ---- *)

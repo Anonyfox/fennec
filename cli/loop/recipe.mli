@@ -47,6 +47,7 @@ val prepared : string -> string
 
 (** What a program is put together from, in this order, as dune would link it. *)
 type linked = {
+  program : string;  (** that links *)
   archives : string list;  (** [.cma] files: paths in the context, or whole ones *)
   modules : string list;
   stubs : string list;  (** the folders of the libraries in C that they need *)

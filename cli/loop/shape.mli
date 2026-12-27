@@ -6,6 +6,9 @@ type library = { objects : string; server_only : bool }
 
 val libraries : library list
 
+val server : string
+(** The folder of the server's own modules. Those are no library: they are the program. *)
+
 val place : string -> Modules.about option
 (** The module of a file, whether it is there or not. [None]: it is none of the app's, or a part of it that [fennec] leaves to dune, as its tests of the
     running program are. *)

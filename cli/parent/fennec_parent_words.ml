@@ -12,9 +12,11 @@ type request =
   | Load of string list  (** archives that every fork has from then on *)
   | Listen of (Unix.sockaddr * bool) list  (** at these places and no others, for the servers to come; [true]: IPv6 only *)
   | Fork of fork
+  | Further of { address : string; folder : string; settings : (string * string) list; files : string list }
+      (** another parent, which has these files too. It calls at this address, and is asked and answers there *)
 
 type word =
-  | Loaded of string option  (** or why not *)
+  | Loaded of string option  (** or why not. Then it has ended *)
   | Began of { number : int; pid : int }
   | Ended of { number : int; status : Unix.process_status }
 

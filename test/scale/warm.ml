@@ -59,9 +59,56 @@ let at_random ~dir ~warm ~build ~areas ~apps ~seed steps =
   List.iter (fun file -> put dir file (Hashtbl.find_opt model.first file)) (Steps.changed model);
   if !different > 0 then exit 1
 
+(* ---- tests and the server, as copies of a process that has the framework loaded ---- *)
+
+open Fennec_forks
+
+type runs = { parent : Forks.t; runner : Test_run.runner; serving : Serving.t; port : int; dir : string }
+
+let ms_since from = (Unix.gettimeofday () -. from) *. 1000.
+let rec until runs what = match what () with Some found -> found | None -> ignore (try Unix.select (Serving.waiting runs.serving) [] [] 0.05 with Unix.Unix_error (EINTR, _, _) -> ([], [], [])); Serving.step runs.serving; until runs what
+let good = function Ok it -> it | Error why -> failwith why
+
+let start_runs ~dir ~own warm =
+  let program = Fennec_loop.Warm.program warm in
+  let folder = own ^ "/programs" in
+  let begun = Unix.gettimeofday () in
+  let parent = good (Forks.start ~ocamlc:program.ocamlc ~folder ~stubs:program.stubs ~settings:[] program.packages) in
+  let runner = Option.get (good (Test_run.runner ~ocamlc:program.ocamlc ~folder ~packages:program.packages)) in
+  let runs = { parent; runner; serving = Serving.create parent; port = 4870; dir } in
+  until runs (fun () -> match Forks.state parent with Loading -> None | Ready -> Some () | Broken why -> failwith why);
+  Printf.printf "%d packages loaded after %.0f ms\n%!" (List.length program.packages) (ms_since begun);
+  runs
+
+let test runs warm which =
+  match Fennec_loop.Warm.tests warm which with
+  | None -> None
+  | Some tests ->
+    let begun = Unix.gettimeofday () in
+    let built = runs.dir ^ "/_build/default" in
+    let libraries = List.map (fun (name, folder) -> (name, Filename.concat built folder)) tests.libraries in
+    let run = Test_run.start runs.parent runs.runner ~folder:built ~files:((Fennec_loop.Warm.program warm).for_tests @ tests.files) ~only:tests.only ~libraries in
+    let result = until runs (fun () -> Test_run.result run) in
+    Some (List.length tests.files, result, ms_since begun)
+
+let serve runs warm =
+  let settings =
+    [ ("FENNEC_ENV", "development"); ("FENNEC_DEV_UI", "1"); ("FENNEC_PORT", string_of_int runs.port); ("FENNEC_WEB_ROOT", runs.dir ^ "/_build/browser/webroot"); ("FENNEC_SECRET", String.make 40 'x'); ("MONGO_URL", ":memory:");
+      ("FENNEC_DEV_LIVERELOAD", "0") ]
+  in
+  Serving.start runs.serving { folder = runs.dir; settings; files = Fennec_loop.Warm.server warm; settled = Fennec_loop.Warm.settled warm };
+  let heard = Buffer.create 100 in
+  until runs (fun () ->
+      if Serving.is_starting runs.serving then None
+      else begin
+        Buffer.add_string heard (Serving.said runs.serving);
+        let has_ended = match Serving.running runs.serving with Some { status = Some _; _ } -> true | _ -> false in
+        if Fennec_dev.Dune_watch.find_sub (Buffer.contents heard) "[fennec:urls]" <> None then Some () else if has_ended then failwith (Buffer.contents heard) else None
+      end)
+
 let () =
-  let areas = ref 4 and apps = ref 2 and rounds = ref 3 and only = ref "" and steps = ref 0 and seed = ref 1 in
-  Arg.parse [ ("--areas", Arg.Set_int areas, "N"); ("--apps", Arg.Set_int apps, "N"); ("--rounds", Arg.Set_int rounds, "N"); ("--only", Arg.Set_string only, "WORDS"); ("--steps", Arg.Set_int steps, "N"); ("--seed", Arg.Set_int seed, "N") ] (fun word -> raise (Arg.Bad word)) "How fast the compiler answers.";
+  let areas = ref 4 and apps = ref 2 and rounds = ref 3 and only = ref "" and steps = ref 0 and seed = ref 1 and run = ref false in
+  Arg.parse [ ("--areas", Arg.Set_int areas, "N"); ("--apps", Arg.Set_int apps, "N"); ("--rounds", Arg.Set_int rounds, "N"); ("--only", Arg.Set_string only, "WORDS"); ("--steps", Arg.Set_int steps, "N"); ("--seed", Arg.Set_int seed, "N"); ("--run", Arg.Set run, "the tests that a save concerns, and the server") ] (fun word -> raise (Arg.Bad word)) "How fast the compiler answers.";
   let dir = Unix.realpath (Filename.get_temp_dir_name ()) ^ Printf.sprintf "/fennec-scale/%dx%d" !areas !apps in
   let files = Grown.files ~areas:!areas ~apps:!apps in
   Loop.write dir files;
@@ -81,6 +128,19 @@ let () =
   in
   let warm = Fennec_loop.Warm.create places ~ask in
   Printf.printf "ready after %.0f ms\n%!" ((Unix.gettimeofday () -. begun) *. 1000.);
+  let runs = if !run then Some (start_runs ~dir ~own:places.own warm) else None in
+  let told_tests = function
+    | None -> print_string "\n   no tests"
+    | Some (files, (r : Test_run.result), ms) -> Printf.printf "\n   tests: %d passed, %d failed, %d files, %.0f ms" r.passed r.failed files ms; if r.failed > 0 then print_string ("\n" ^ r.said)
+  in
+  let time what = let begun = Unix.gettimeofday () in what (); ms_since begun in
+  Option.iter
+    (fun runs ->
+      told_tests (test runs warm `All);
+      let first = time (fun () -> serve runs warm) in
+      let page = time (fun () -> let status, text = Loop.get ~port:runs.port "/" in Printf.printf "\n   / answers %d, %d bytes" status (String.length text)) in
+      Printf.printf "\n   the server is up after %.0f ms (%d files), a page after %.0f, and again after %.0f\n%!" first (List.length (Fennec_loop.Warm.server warm)) page (time (fun () -> serve runs warm)))
+    runs;
   let number = ref (int_of_float (Unix.time ()) mod 100_000 * 100) in
   let save file text =
     let path = Filename.concat dir file in
@@ -112,7 +172,15 @@ let () =
          | None -> print_string "it does not know the file");
         (* and what dune makes of the same *)
         incr number;
-        (match save kind.file (kind.change !number before) with
+        let now = save kind.file (kind.change !number before) in
+        (match (runs, now) with
+         | Some runs, Some { wrong = []; server; _ } ->
+           told_tests (test runs warm (`Concerned_by server));
+           Serving.changed runs.serving server;
+           let first = time (fun () -> serve runs warm) in
+           Printf.printf "\n   the server is up after %.0f ms, with the next change there after %.0f" first (median (List.init 3 (fun _ -> Serving.changed runs.serving server; time (fun () -> serve runs warm))))
+         | _ -> ());
+        (match now with
          | Some { wrong = []; _ } ->
            ignore (build ());
            let compared = Fennec_loop.Warm.agrees warm in
@@ -121,4 +189,5 @@ let () =
         ignore (save kind.file before);
         Printf.printf "\n%!"
       end)
-    (Saves.all ~apps:!apps ~area:(!areas / 2))
+    (Saves.all ~apps:!apps ~area:(!areas / 2));
+  Option.iter (fun runs -> Serving.close runs.serving; Forks.close runs.parent) runs

@@ -18,4 +18,4 @@
  (modules measure same warm)
  (enabled_if
   (= %{context_name} default))
- (libraries scale fennec_dev fennec_loop unix))
+ (libraries scale fennec_dev fennec_loop fennec_forks unix))

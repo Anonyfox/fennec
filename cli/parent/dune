@@ -1,11 +1,11 @@
 ; Servers and test runs of [fennec dev] as copies of a process that has everything but the app loaded already.
 ;
-; fennec_parent.ml and its words are not only compiled here, they are carried along as texts: where an app is, its own compiler makes the
-; program of them, whatever version that is.
+; fennec_parent.ml, its words and fennec_tests.ml are carried along as texts: where an app is, its own compiler makes programs of them, whatever
+; version that is.
 
 (rule
  (targets carried.ml)
- (deps fennec_parent_words.ml fennec_parent.ml)
+ (deps fennec_parent_words.ml fennec_parent.ml fennec_tests.ml)
  (action
   (with-stdout-to
    carried.ml
@@ -14,11 +14,13 @@
     (cat fennec_parent_words.ml)
     (echo "|carried}\nlet parent = {carried|")
     (cat fennec_parent.ml)
+    (echo "|carried}\nlet tests = {carried|")
+    (cat fennec_tests.ml)
     (echo "|carried}\n")))))
 
 (library
  (name fennec_forks)
- (modules :standard \ fennec_parent)
+ (modules :standard \ fennec_parent fennec_tests)
  (libraries unix)
  (inline_tests
   (backend hunt.ppx))

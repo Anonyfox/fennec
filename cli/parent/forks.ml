@@ -14,8 +14,8 @@ type fork = {
 type state = Loading | Ready | Broken of string
 
 type t = {
-  process : int;
-  parent : Unix.file_descr;
+  process : int option; (* it is no child of ours when another parent has made it *)
+  mutable parent : Unix.file_descr option; (* one that is made has not called yet *)
   calls : Unix.file_descr; (* here the forks call *)
   address : string;
   mutable unknown : Unix.file_descr list; (* of these nobody knows yet which one it is *)
@@ -23,6 +23,7 @@ type t = {
   mutable state : state;
   mutable last : int;
   mutable is_closed : bool;
+  mutable asked : request list; (* before it has called, the last one first *)
 }
 
 let ( / ) = Filename.concat
@@ -44,23 +45,24 @@ let run program words =
   Unix.close ear;
   (finished pid, said)
 
-(* By the texts and the compiler, so it is there already the next time. Two that make it at once make the same. *)
-let program ~ocamlc ~folder =
+(* What the texts come to is there already the next time: its folder is called by all that it is made of. Two that make it at once make the same. *)
+let compile ~ocamlc ~folder ?(of_ = "") ~into texts options =
   let version = snd (run ocamlc [ "-version" ]) in
-  let own = folder / Digest.to_hex (Digest.string (String.concat "\000" [ Carried.words; Carried.parent; ocamlc; version ])) in
-  let made = own / "fennec_parent.bc" in
+  let own = folder / Digest.to_hex (Digest.string (String.concat "\000" (of_ :: ocamlc :: version :: List.map snd texts @ options))) in
+  let made = own / into in
   if Sys.file_exists made then Ok made
   else begin
     let making = Printf.sprintf "%s.%d" own (Unix.getpid ()) in
     make_folder making;
-    let write name text = Out_channel.with_open_bin (making / name) (fun out -> Out_channel.output_string out text); making / name in
-    let words = write "fennec_parent_words.ml" Carried.words in
-    let parent = write "fennec_parent.ml" Carried.parent in
-    let libraries = [ "-I"; "+unix"; "-I"; "+threads"; "-I"; "+dynlink"; "unix.cma"; "threads.cma"; "dynlink.cma" ] in
-    match run ocamlc ([ "-w"; "-a"; "-linkall"; "-I"; making ] @ libraries @ [ words; parent; "-o"; making / "fennec_parent.bc" ]) with
+    let write (name, text) = Out_channel.with_open_bin (making / name) (fun out -> Out_channel.output_string out text); making / name in
+    match run ocamlc ([ "-w"; "-a"; "-I"; making ] @ options @ List.map write texts @ [ "-o"; making / into ]) with
     | WEXITED 0, _ -> (try Unix.rename making own with Unix.Unix_error _ when Sys.file_exists made -> ()); Ok made
     | _, said -> Error said
   end
+
+let program =
+  let libraries = [ "-I"; "+unix"; "-I"; "+threads"; "-I"; "+dynlink"; "unix.cma"; "threads.cma"; "dynlink.cma" ] in
+  compile ~into:"fennec_parent.bc" [ ("fennec_parent_words.ml", Carried.words); ("fennec_parent.ml", Carried.parent) ] ("-linkall" :: libraries)
 
 let ocamlrun ocamlc = let beside = Filename.dirname ocamlc / "ocamlrun" in if Sys.file_exists beside then beside else "ocamlrun"
 let count = ref 0
@@ -75,17 +77,24 @@ let broken t why =
   Hashtbl.reset t.forks
 
 let is_gone = "the process that has the framework loaded has ended"
-let ask t (request : request) = match t.state with Broken _ -> () | Loading | Ready -> (try say t.parent request with Unix.Unix_error _ -> broken t is_gone)
+let tell_it t request parent = try say parent (request : request) with Unix.Unix_error _ -> broken t is_gone
+let ask t request = match (t.state, t.parent) with Broken _, _ -> () | (Loading | Ready), Some parent -> tell_it t request parent | (Loading | Ready), None -> t.asked <- request :: t.asked
+
+let place_to_call () =
+  let address = address () in
+  remove address;
+  let calls = Unix.socket ~cloexec:true PF_UNIX SOCK_STREAM 0 in
+  Unix.bind calls (ADDR_UNIX address);
+  Unix.listen calls 16;
+  Unix.set_nonblock calls;
+  (calls, address)
+
+let made ?process ?parent (calls, address) = { process; parent; calls; address; unknown = []; forks = Hashtbl.create 8; state = Loading; last = 0; is_closed = false; asked = [] }
 
 let start ~ocamlc ~folder ~stubs ~settings archives =
   Result.map
     (fun program ->
-      let address = address () in
-      remove address;
-      let calls = Unix.socket ~cloexec:true PF_UNIX SOCK_STREAM 0 in
-      Unix.bind calls (ADDR_UNIX address);
-      Unix.listen calls 16;
-      Unix.set_nonblock calls;
+      let calls, address = place_to_call () in
       let ours, theirs = Unix.socketpair ~cloexec:true PF_UNIX SOCK_STREAM 0 in
       let paths = "CAML_LD_LIBRARY_PATH" in
       let stubs = String.concat ":" (stubs @ Option.to_list (Sys.getenv_opt paths)) in
@@ -95,10 +104,16 @@ let start ~ocamlc ~folder ~stubs ~settings archives =
       let runs = ocamlrun ocamlc in
       let process = Unix.create_process_env runs [| runs; program |] (Array.of_list env) theirs Unix.stderr Unix.stderr in
       Unix.close theirs;
-      let t = { process; parent = ours; calls; address; unknown = []; forks = Hashtbl.create 8; state = Loading; last = 0; is_closed = false } in
+      let t = made ~process ~parent:ours (calls, address) in
       ask t (Load archives);
       t)
     (program ~ocamlc ~folder)
+
+let further t ~folder ~settings files =
+  let calls, address = place_to_call () in
+  let made = made (calls, address) in
+  (match t.state with Broken why -> broken made why | Loading | Ready -> ask t (Further { address; folder; settings; files }));
+  made
 
 let listen t sockets =
   let place socket =
@@ -130,20 +145,28 @@ let stop fork =
 let has_something line = match Unix.select [ line ] [] [] 0. with [], _, _ -> false | _ -> true | exception Unix.Unix_error (EINTR, _, _) -> false
 let piece = Bytes.create 65536
 
-let hear_word t =
-  match (hear t.parent : word) with
+let hear_word t parent =
+  match (hear parent : word) with
   | exception (End_of_file | Unix.Unix_error _) -> broken t is_gone
   | Loaded None -> t.state <- Ready
   | Loaded (Some why) -> broken t why
   | Began { number; pid } -> Option.iter (fun fork -> fork.pid <- Some pid; if fork.is_unwanted then stop fork) (Hashtbl.find_opt t.forks number)
   | Ended { number; status } -> Option.iter (fun fork -> fork.ended <- Some status) (Hashtbl.find_opt t.forks number)
 
-(* its name is the first line *)
+(* The first that calls a parent which was made is that one. Of all others the name is the first line. *)
 let who t line =
-  let rec name text = match Unix.read line piece 0 1 with 0 -> None | _ -> (match Bytes.get piece 0 with '\n' -> int_of_string_opt text | c -> name (text ^ String.make 1 c)) in
-  match Option.bind (name "") (Hashtbl.find_opt t.forks) with
-  | Some fork -> Unix.set_nonblock line; fork.line <- Some line
-  | None | (exception Unix.Unix_error _) -> Unix.close line
+  if t.parent = None then begin
+    t.parent <- Some line;
+    let asked = List.rev t.asked in
+    t.asked <- [];
+    List.iter (ask t) asked
+  end
+  else begin
+    let rec name text = match Unix.read line piece 0 1 with 0 -> None | _ -> (match Bytes.get piece 0 with '\n' -> int_of_string_opt text | c -> name (text ^ String.make 1 c)) in
+    match Option.bind (name "") (Hashtbl.find_opt t.forks) with
+    | Some fork -> Unix.set_nonblock line; fork.line <- Some line
+    | None | (exception Unix.Unix_error _) -> Unix.close line
+  end
 
 let rec take_calls t =
   match Unix.accept ~cloexec:true t.calls with
@@ -163,13 +186,14 @@ let rec read fork =
 
 let waiting t =
   if t.is_closed then []
-  else (match t.state with Broken _ -> [] | Loading | Ready -> [ t.parent ]) @ (t.calls :: t.unknown) @ Hashtbl.fold (fun _ fork all -> Option.to_list fork.line @ all) t.forks []
+  else (match t.state with Broken _ -> [] | Loading | Ready -> Option.to_list t.parent) @ (t.calls :: t.unknown) @ Hashtbl.fold (fun _ fork all -> Option.to_list fork.line @ all) t.forks []
 
 let step t =
   if not t.is_closed then begin
-    let rec words () = match t.state with Broken _ -> () | Loading | Ready -> if has_something t.parent then (hear_word t; words ()) in
-    words ();
+    let rec words () = match (t.state, t.parent) with (Loading | Ready), Some parent when has_something parent -> hear_word t parent; words () | _ -> () in
     take_calls t;
+    if t.parent = None then (match List.rev t.unknown with first :: others -> t.unknown <- List.rev others; who t first | [] -> ());
+    words ();
     let speak, silent = List.partition has_something t.unknown in
     t.unknown <- silent;
     List.iter (who t) speak;
@@ -195,10 +219,9 @@ let close t =
     done;
     t.is_closed <- true;
     broken t is_gone;
-    List.iter Unix.close (t.parent :: t.calls :: t.unknown);
+    List.iter Unix.close (Option.to_list t.parent @ (t.calls :: t.unknown));
     remove t.address;
-    tell t.process Sys.sigkill;
-    ignore (finished t.process)
+    Option.iter (fun process -> tell process Sys.sigkill; ignore (finished process)) t.process
   end
 
 (* ---- *)
@@ -267,6 +290,22 @@ let%test_unit "it is stopped, also when it does not listen, and who comes meanwh
   until_ t (fun () -> status b <> None);
   Unix.close port;
   Hunt_unit.check "asked to" (status b = Some (WSIGNALED Sys.sigterm))
+
+let%test_unit "a parent with a part of the app, and what it says of that [budget 5s: compiles some programs]" =
+  let app =
+    [ ("package", ""); ("settled", "let () = print_endline \"settled\"\nlet times = ref 0"); ("changing", "let () = incr Settled.times; Printf.printf \"%d\\n%!\" !Settled.times"); ("wrong", "let () = failwith \"no\""); ("domain", "let () = Domain.join (Domain.spawn ignore)") ]
+  in
+  with_app app @@ fun t folder files ->
+  let file n = List.nth files n in
+  let with_ files test = let further = further t ~folder ~settings:[] files in Fun.protect ~finally:(fun () -> close further) (fun () -> test further) in
+  let run parent files = all_of parent (fork parent ~folder ~settings:[] files) in
+  with_ [ file 0 ] (fun parent ->
+      List.iter (fun which -> Hunt_unit.check which (run parent [ file 1 ] = ("settled\n1\n", WEXITED 0))) [ "asked before it is there"; "and again" ];
+      Hunt_unit.check "it does not load what it has" (does_not_fit (snd (run parent [ file 0 ]))));
+  let is_broken parent = until_ parent (fun () -> state parent <> Loading); match state parent with Broken _ -> true | _ -> false in
+  Hunt_unit.check "one that raises" (with_ [ file 0; file 2 ] is_broken);
+  Hunt_unit.check "one with a domain" (with_ [ file 3 ] (fun parent -> snd (run parent [ file 0 ]) <> WEXITED 0 && is_broken parent));
+  Hunt_unit.check "the first one is as it was" (run t [ file 0; file 1 ] = ("settled\n1\n", WEXITED 0))
 
 let%test "archives that do not load [budget 3s: compiles a program]" =
   let folder = Filename.temp_dir "fennec-forks" "" in

@@ -46,6 +46,8 @@ val made : t -> Modules.about list
 val compiled : t -> Modules.about -> string
 (** Where its [.cmo] is. *)
 
+val modules : t -> Modules.t
+
 val agrees : t -> missed:string list -> (string * bool) list
 (** To be asked once dune has built the files as they are, [missed] among them, which {!save} was not told of, without an error. What dune has made since the last time is compared with
     what was made here: each such module's file with whether both are the same, byte for byte. From then on dune's counts, for all of them. *)

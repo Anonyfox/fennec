@@ -12,6 +12,7 @@ type t = {
   said : (id, string list) Hashtbl.t;
   saying : (string, id) Hashtbl.t;
   mutable next : id;
+  mutable version : int;
   (* what was looked up already. A module that comes or goes can change what any name means *)
   known_needs : (id, id list) Hashtbl.t;
   known_needed_by : (id, id list) Hashtbl.t;
@@ -19,7 +20,7 @@ type t = {
 
 let create () =
   let table () = Hashtbl.create 256 in
-  { modules = table (); by_name = table (); by_file = table (); open_to_all = table (); in_folder = table (); said = table (); saying = table (); next = 0; known_needs = table (); known_needed_by = table () }
+  { modules = table (); by_name = table (); by_file = table (); open_to_all = table (); in_folder = table (); said = table (); saying = table (); next = 0; version = 0; known_needs = table (); known_needed_by = table () }
 
 let capital = String.capitalize_ascii
 let about t id = Hashtbl.find t.modules id
@@ -35,7 +36,8 @@ let rec without id table key =
   | Some first when first = id -> Hashtbl.remove table key
   | Some other -> Hashtbl.remove table key; without id table key; Hashtbl.add table key other
 
-let look_again t = Hashtbl.reset t.known_needs; Hashtbl.reset t.known_needed_by
+let version t = t.version
+let look_again t = t.version <- t.version + 1; Hashtbl.reset t.known_needs; Hashtbl.reset t.known_needed_by
 
 let names_ t id said =
   List.iter (without id t.saying) (Option.value (Hashtbl.find_opt t.said id) ~default:[]);
@@ -111,6 +113,7 @@ let needed_by =
 let names t id said =
   if Hashtbl.find_opt t.said id <> Some (List.sort_uniq compare said) then begin
     let before = needs t id in
+    t.version <- t.version + 1;
     names_ t id said;
     Hashtbl.remove t.known_needs id;
     List.iter (Hashtbl.remove t.known_needed_by) (before @ needs t id)

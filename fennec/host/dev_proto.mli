@@ -35,6 +35,9 @@ val env_dev_ui : string
 val env_dev_livereload : string
 
 (** [FENNEC_ESBUILD_WORKER] — path of the warm esbuild worker socket. *)
+val env_web_root : string
+(** Where what is served as a file lies, said to a server that is no program of its own. *)
+
 val env_esbuild_worker : string
 
 (** [FENNEC_CONSOLE] — ["1"] turns the server into a pure console: boot the runtime + the eval engine,
