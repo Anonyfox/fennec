@@ -27,7 +27,6 @@ let%test "a folder with a letter wrong is told, and one of the author's own is n
 let made = [ "shared"; "paths"; "frames"; "styles"; "assets"; "routes"; "console" ]
 
 let of_path = function
-  | [ "web"; "apps"; ("routes.ml" | "routes.mli") ] -> Ok Made
   | [ file ] when List.mem (Filename.remove_extension file) made -> Ok Made
   | [ "server.ml" ] -> Ok Server
   | ("workflows" | "services") :: _ -> Ok On_the_server
@@ -51,7 +50,7 @@ let%test "a file is what its folder says" =
   let of_path path = of_path (String.split_on_char '/' path) in
   List.for_all
     (fun (path, place) -> of_path path = Ok place)
-    [ ("server.ml", Server); ("paths.ml", Made); ("web/apps/routes.ml", Made); ("workflows/billing/ordering.ml", On_the_server); ("migrations/in_cents.ml", Migration); ("seed/demo.ml", Seed); ("lib/money.ml", Shared);
+    [ ("server.ml", Server); ("paths.ml", Made); ("routes.ml", Made); ("workflows/billing/ordering.ml", On_the_server); ("migrations/in_cents.ml", Migration); ("seed/demo.ml", Seed); ("lib/money.ml", Shared);
       ("collections/order.ml", Shared); ("web/components/cards/card.mlx", Component); ("web/methods/move_card.ml", Method); ("web/publications/cards_of_board.ml", Publication);
       ("web/emails/welcome_mail.mlx", Email); ("web/apps/shop/products/id_.mlx", Page { app = "shop"; file = "products/id_.mlx" }) ]
   && List.for_all (fun path -> Result.is_error (of_path path)) [ "helpers.ml"; "models/order.ml"; "web/store/store.ml"; "web/apps/index.mlx" ]

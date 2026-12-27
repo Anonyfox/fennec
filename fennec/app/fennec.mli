@@ -65,6 +65,7 @@ end
 
 module Document = Fennec_web.Document
 module Web_app = Web_app
+module Of_files = Of_files
 
 module Who = Who
 

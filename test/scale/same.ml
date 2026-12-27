@@ -99,7 +99,7 @@ let () =
   let set dir file text = let path = Filename.concat dir (at ~below file) in match text with Some text -> Fennec_dev.Scaffold.write_file path text | None -> if Sys.file_exists path then Sys.remove path in
   (* into the model and into the looped folder; dune's own copy gets the same once it has come to rest *)
   let save file text =
-    (match text with Some text -> Hashtbl.replace current file text | None -> Hashtbl.remove current file);
+    Steps.keep model file text;
     set looped file text
   in
   (* a test that fails is told with the save that broke it, and not again with every other *)

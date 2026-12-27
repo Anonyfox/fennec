@@ -1,7 +1,7 @@
 (** What the rules of {!Fennec_dev.App_dune} make, each into the folder it is run in. A mistake in the files of the app is a [Failure] in words. *)
 
 val names : Fennec_layout.Facts.side -> Fennec_layout.Model.t -> (string * string) list
-(** [fennec.facts], [shared.ml], [paths.ml], and for the server [frames.ml] and [routes.made], each with what it says. *)
+(** [fennec.facts], [shared.ml], [paths.ml], and for the server [frames.ml] and [routes.ml], each with what it says. *)
 
 val write_names : Fennec_layout.Facts.side -> unit
 (** The same of the app in this folder, into it. With it is told what [texts/] lacks. *)

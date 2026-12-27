@@ -1,9 +1,9 @@
-type model = { areas : int; apps : int; first : (string, string) Hashtbl.t; current : (string, string) Hashtbl.t; random : Random.State.t; mutable number : int }
+type model = { areas : int; apps : int; first : (string, string) Hashtbl.t; current : (string, string) Hashtbl.t; random : Random.State.t; mutable number : int; mutable had : (string * string) list (* texts of before *) }
 
 let start ~areas ~apps ~seed =
   let first = Hashtbl.of_seq (List.to_seq (Grown.files ~areas ~apps)) in
   let random = Random.State.make [| seed |] in
-  { areas; apps; first; current = Hashtbl.copy first; random; number = Random.State.int random 1000 * 1000 }
+  { areas; apps; first; current = Hashtbl.copy first; random; number = Random.State.int random 1000 * 1000; had = [] }
 
 let changed { first; current; _ } =
   let of_first = Hashtbl.fold (fun file text all -> if Hashtbl.find_opt current file <> Some text then file :: all else all) first [] in
@@ -62,10 +62,13 @@ let next model =
     let name = card i in
     let old = Printf.sprintf "web/components/%s/%s" (Grown.folder i) name in
     match Hashtbl.find_opt current old with Some text -> [ ("moved", old, None); ("to here", "web/components/moved/" ^ name, Some text) ] | None -> [ save model ])
-  | n, _ when n < 80 -> [ between model ]
+  | n, _ when n < 72 -> [ between model ]
+  | n, _ when n < 82 && model.had <> [] -> let file, text = any model.had in [ ("as it was once", file, Some text) ]
   | _ -> [ save model ]
 
-let keep model file text = match text with Some text -> Hashtbl.replace model.current file text | None -> Hashtbl.remove model.current file
+let keep model file text =
+  Option.iter (fun text -> model.had <- (file, text) :: List.filteri (fun i _ -> i < 30) model.had) (Hashtbl.find_opt model.current file);
+  match text with Some text -> Hashtbl.replace model.current file text | None -> Hashtbl.remove model.current file
 
 (* File "web/components/a.mlx", line 3, characters 1-2: an error is told with it, and so is a warning *)
 let wrong_files printed =

@@ -64,7 +64,7 @@ let text =
       constant "side.flags" ~for_the_server:"()" ~for_the_browser:"(-w -a)";
       "";
       "; what is made of the names of all files, and of the first lines of layouts and pages";
-      "(rule (targets fennec.facts shared.ml paths.ml frames.ml routes.made routes.interface) " ^ server;
+      "(rule (targets fennec.facts shared.ml paths.ml frames.ml routes.ml routes.mli) " ^ server;
       " (deps server.ml (source_tree texts) (source_tree collections) (source_tree lib) (source_tree workflows) (source_tree services) (source_tree migrations) (source_tree seed) (source_tree web) \
        (glob_files public/*))";
       " (action (run %{bin:fennec} app-files server)))";
@@ -95,9 +95,7 @@ let text =
       " (inline_tests (backend hunt.ppx) " ^ server ^ ") (instrumentation (backend hunt.ppx)) " ^ ppx ^ " (preprocessor_deps fennec.side) " ^ flags "" ^ ")";
       "; what has an address. Each app has names of its own";
       "(subdir web/apps (include_subdirs qualified)";
-      " (rule (target routes.ml) " ^ server ^ " (action (copy ../../routes.made routes.ml)))";
-      " (rule (target routes.mli) " ^ server ^ " (action (copy ../../routes.interface routes.mli)))";
-      " (library (name pages) (libraries app side)";
+      " (library (name pages) (library_flags (:include ../../link.flags)) (libraries app side)";
       "  (inline_tests (backend hunt.ppx) " ^ server ^ ") (instrumentation (backend hunt.ppx)) " ^ ppx ^ " (preprocessor_deps ../../fennec.side ../../fennec.facts) " ^ flags "../../" ^ "))";
       "";
       "; what an empty database begins with while the app is developed and tested. Nothing else can name it, and a release is without it";
@@ -121,8 +119,7 @@ let text =
       " (action (run %{bin:fennec} build -o %{read:web.path} --embed assets.ml)))";
       "(rule (target assets.ml) (enabled_if (or (= %{context_name} browser) (<> %{profile} release)))";
       " (action (write-file assets.ml \"let lookup (_ : string) : string option = None\\n\")))";
-      "; what server.ml calls Routes";
-      "(rule (target routes.ml) (action (write-file routes.ml \"include Pages.Routes\\nlet () = Fennec.Web_root.embed Assets.lookup\\n\")))";
+      "(rule (target routes.ml) " ^ browser ^ " (action (write-file routes.ml \"\")))";
       "(executable (name server) (modes byte exe) (modules server routes assets) " ^ server ^ " (libraries fennec_released app pages fennec_seeded) " ^ ppx;
       " (preprocessor_deps fennec.side))";
       "(rule (target console.ml) (action (write-file console.ml \"let () = Fennec.console_run ()\\n\")))";

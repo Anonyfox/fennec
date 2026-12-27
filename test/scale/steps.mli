@@ -7,6 +7,7 @@ type model = {
   current : (string, string) Hashtbl.t;
   random : Random.State.t;
   mutable number : int;
+  mutable had : (string * string) list;  (** what some of them said before *)
 }
 
 val start : areas:int -> apps:int -> seed:int -> model

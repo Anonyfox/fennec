@@ -179,7 +179,7 @@ let file_of_app str =
         let _ = told (says_who ~what:"an address for machines" str) in
         let unproved = Unproved.(warnings ~before:(Facts.before facts ~page) str (takers ~within:at Address_file.methods str)) in
         let str = in_place ~at str in
-        open_names (Address_file.lower ~at (App.uncover facts str)) @ unproved
+        open_names (Address_file.lower ~at (App.uncover facts str) @ App.here ~app ~file `Answers) @ unproved
       else
         let chrome = { Chrome.template = "Frames." ^ app; styles = "Styles.css"; script = "/_apps/" ^ Model.name app file ^ "/main.js" } in
         let segments = List.map Fur_tools.Routes.segment (String.split_on_char '/' (Filename.remove_extension file)) in
@@ -225,7 +225,8 @@ let file_of_app str =
               guard @ lower_file ~browser kind str
             | _ -> lower_file ~browser kind (in_place ~at str)
         in
-        App.open_fur (App.open_names (App.uncover facts (lang @ str))) @ unproved)
+        let says = if file = Model.error then `Explains else if outermost then `Frames else if kind = Component then `Shows else `Serves in
+        App.open_fur (App.open_names (App.uncover facts (lang @ str @ if browser then [] else App.here ~app ~file says))) @ unproved)
 
 let of_app str =
   let made = file_of_app str in

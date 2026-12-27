@@ -25,7 +25,7 @@ let place source =
   if (not (List.mem (Filename.extension file) [ ".ml"; ".mlx"; ".mli" ])) || not (is_name name) then None
   else
     match (parts, Place.of_path parts) with
-    | [ ("server.ml" | "server.mli" | "routes.ml" | "assets.ml") ], _ -> inside server [ "Dune__exe" ] name source
+    | [ ("server.ml" | "server.mli" | "routes.ml" | "routes.mli" | "assets.ml") ], _ -> inside server [ "Dune__exe" ] name source
     | [ "console.ml" ], _ | _, Error _ -> None
     | "web" :: "apps" :: below, Ok _ ->
       let folders = List.filteri (fun i _ -> i < List.length below - 1) below in
@@ -67,11 +67,11 @@ let makers =
   let styles text file = if Filename.extension file <> ".mlx" then "" else Option.fold ~none:"" ~some:(fun text -> String.concat "\000" (List.map snd (Fur_tools.Styles.in_source text))) text in
   let names_of side picture = Fennec_plumbing.Made.names side (Picture.model picture) in
   let sheet picture = [ ("styles.ml", Fennec_plumbing.Made.styles ~wrong_in ~within:(Picture.home picture) (Picture.tree picture)) ] in
-  [ { mode = "server"; on = "default"; goes_to = (function "routes.made" -> "web/apps/routes.ml" | "routes.interface" -> "web/apps/routes.mli" | file -> file); reads = names; make = names_of On_the_server };
+  [ { mode = "server"; on = "default"; goes_to = Fun.id; reads = names; make = names_of On_the_server };
     { mode = "browser"; on = "browser"; goes_to = Fun.id; reads = names; make = names_of In_the_browser };
     { mode = "styles"; on = "default"; goes_to = Fun.id; reads = styles; make = sheet } ]
 
-let made = [ facts; "shared.ml"; "paths.ml"; "frames.ml"; "web/apps/routes.ml"; "web/apps/routes.mli"; "styles.ml" ]
+let made = [ facts; "shared.ml"; "paths.ml"; "frames.ml"; "routes.ml"; "routes.mli"; "styles.ml" ]
 
 let concerns ~before ~now =
   let concerns = Facts.concerns ~before ~now in
@@ -81,7 +81,7 @@ let%test "each file is a module of one library, called as dune calls it" =
   let is file objects name within = match place file with Some about -> about.objects = objects && about.name = name && about.within = within && about.source = file | None -> false in
   is "web/components/cards/card.mlx" shared "card" []
   && is "web/apps/shop/p/pack_/index.mlx" pages "pages__Shop__P__Pack___Index" [ "Pages"; "Pages__Shop"; "Pages__Shop__P"; "Pages__Shop__P__Pack_" ]
-  && is "web/apps/routes.ml" pages "pages__Routes" [ "Pages" ] && is "seed/demo.ml" seeds "seeds__Demo" [ "Seeds" ] && is "server.ml" server "dune__exe__Server" [ "Dune__exe" ] && is "shared.ml" shared "shared" []
+  && is "routes.ml" server "dune__exe__Routes" [ "Dune__exe" ] && is "seed/demo.ml" seeds "seeds__Demo" [ "Seeds" ] && is "server.ml" server "dune__exe__Server" [ "Dune__exe" ] && is "shared.ml" shared "shared" []
   && List.for_all (fun file -> place file = None) [ "console.ml"; "test/http/login.ml"; "web/theme.css"; "web/components/a-b.ml"; "vendor/x/y.ml"; "web/apps/shop/style.css" ]
 
 let%test "the module of a folder is what dune writes" =

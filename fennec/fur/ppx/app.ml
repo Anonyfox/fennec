@@ -32,6 +32,17 @@ let refuse_a_name_in_reach ~loc str =
   if List.mem name in_reach then
     Location.raise_errorf ~loc "fennec: `%s` is Fennec's in an `access`, a `load` or a `call`, so this file could not be reached there. Say whose it is, as in order_%s" name (String.uncapitalize_ascii name)
 
+let here ~app ~file says =
+  let what =
+    match says with
+    | `Shows -> [%expr Fennec.Of_files.Shows (guard, make)]
+    | `Serves -> [%expr Fennec.Of_files.Serves (guard, serve)]
+    | `Answers -> [%expr Fennec.Of_files.Answers (guard, serve)]
+    | `Frames -> [%expr Fennec.Of_files.Frames (guard, make, lang)]
+    | `Explains -> [%expr Fennec.Of_files.Explains make]
+  in
+  [ [%stri let () = Fennec.Of_files.here [%e estring ~loc (app ^ "/" ^ Filename.remove_extension file)] [%e what]] ]
+
 let settings =
   List.filter_map (fun item ->
       match item.pstr_desc with

@@ -35,7 +35,7 @@ type t = {
   not_made : (string, string) Hashtbl.t; (* what is wrong, by the mode of the maker *)
   touched : (string, unit) Hashtbl.t; (* compiled files that are, or were, others than dune had when it was asked last *)
   imports : (Modules.id, Imports.t) Hashtbl.t; (* those of the interfaces that are there, as far as somebody asked *)
-  others_now : (string, Modules.id) Hashtbl.t; (* interfaces that are others than dune had when it was asked last, by the names in those lists *)
+  others_now : (string, Modules.id) Hashtbl.t; (* interfaces that have become others since this began, by the names in those lists. What was kept of a module can go back to the ones from before, also long after dune has built *)
   behind : (Modules.id, unit) Hashtbl.t; (* those that go back to one of these and do not say so yet: whoever is about to be read is renewed first *)
   abouts : (Modules.id, Readers.about) Hashtbl.t; (* of the interfaces that are there, as far as somebody asked *)
   asked : (Modules.id, unit Lazy.t) Hashtbl.t; (* those that the compiler is being asked about *)
@@ -527,7 +527,8 @@ let renew t ~of_ ~into file =
   | exception Sys_error _ -> None
   | text ->
     let before = of_ text in
-    let now = Imports.renewed before ~now:(fun name -> Option.bind (Hashtbl.find_opt t.others_now name) (Hashtbl.find_opt t.imports)) in
+    let of_now id = if Modules.is_there t.modules id then imports_of t id else None in
+    let now = Imports.renewed before ~now:(fun name -> Option.bind (Hashtbl.find_opt t.others_now name) of_now) in
     if now <> before then correct file ~was:text ~now:(into text now);
     Some (now, now <> before)
 
@@ -829,7 +830,6 @@ let agrees t ~missed =
   in
   let compared = List.concat_map of_library t.libraries in
   Hashtbl.reset t.imports;
-  Hashtbl.reset t.others_now;
   (* What was thought of a module is so if it was right. All that was made here goes back to what they were when this began. *)
   if List.exists (fun (_, is_same) -> not is_same) compared then (Hashtbl.reset t.faces; Hashtbl.reset t.abouts; Hashtbl.reset t.kept; Queue.clear t.kept_since);
   (* most are links to what dune has made, and that is what it was *)

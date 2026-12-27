@@ -24,7 +24,7 @@ let%test "a file is named from the root, wherever the rule runs that found somet
 
 let names (side : Facts.side) model =
   [ (Facts.file, Facts.to_string (Facts.of_model model)); ("shared.ml", Glue.shared side model); ("paths.ml", Glue.paths model) ]
-  @ if side = On_the_server then [ ("frames.ml", Glue.frames model); ("routes.made", Glue.routes model); ("routes.interface", Glue.routes_interface model) ] else []
+  @ if side = On_the_server then [ ("frames.ml", Glue.frames model); ("routes.ml", Glue.routes model); ("routes.mli", Glue.routes_interface model) ] else []
 
 let write_all = List.iter (fun (file, text) -> write file text)
 

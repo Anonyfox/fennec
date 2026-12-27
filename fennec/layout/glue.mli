@@ -9,7 +9,7 @@ val paths : Model.t -> string
 (** [frames.ml], on the server: the document around the pages of each app, [Frames.shop]. *)
 val frames : Model.t -> string
 
-(** [routes.ml], on the server: each app with its pages, [Routes.shop]. *)
+(** [routes.ml], on the server: each app with where its pages are, [Routes.shop]. What [server.ml] calls so. *)
 val routes : Model.t -> string
 
 (** Its interface: a value for each app. *)

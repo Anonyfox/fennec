@@ -31,5 +31,8 @@ val settings : structure -> structure
 val lang : structure -> structure_item
 (** What it says of its language with [let lang = "de"], as a question that the server asks: [let lang () = …]. *)
 
+val here : app:string -> file:string -> [ `Shows | `Serves | `Answers | `Frames | `Explains ] -> structure
+(** The line at its end with which a file of an app says what it is, {!Fennec.Of_files.here}, for the program that is loaded with it. *)
+
 (** An interface, which is empty where its module is. *)
 val interface : signature -> signature
