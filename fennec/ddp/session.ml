@@ -45,8 +45,8 @@ type running = { handle : handle; ground : ground option; is_due : bool Atomic.t
 
 type t = {
   emit : Msg.t -> unit;
-  pubs : (string, publication) Hashtbl.t;
-  methods : (string, method_fn) Hashtbl.t;
+  publication : string -> publication option;
+  method_ : string -> method_fn option;
   subs : (string, running) Hashtbl.t; (* by the id that the client has given it *)
   session_id : string;
   remote_ip : string option; (* the peer's IP, when the transport knows it — constant per connection *)
@@ -60,8 +60,8 @@ type t = {
   mutable subscribes_again : bool; (* the client does so when it is told to *)
 }
 
-let create ?user_id ?login_session ?remote_ip ?(fence = fun k -> k ()) ?(unknown = fun _ _ -> ()) ?(wake = ignore) ~session_id ~emit ~pubs ~methods () =
-  { emit; pubs; methods; subs = Hashtbl.create 16; session_id; remote_ip; user_id; login_session; fence; unknown; wake; subscribes_again = false }
+let create ?user_id ?login_session ?remote_ip ?(fence = fun k -> k ()) ?(unknown = fun _ _ -> ()) ?(wake = ignore) ?(publication = Fun.const None) ?(method_ = Fun.const None) ~session_id ~emit () =
+  { emit; publication; method_; subs = Hashtbl.create 16; session_id; remote_ip; user_id; login_session; fence; unknown; wake; subscribes_again = false }
 
 let stop running = running.handle.stop (); Option.iter (fun ground -> ground.leave ()) running.ground
 
@@ -165,7 +165,7 @@ let dispatch (t : t) (m : Msg.t) : unit =
   | Msg.Ping { id } -> t.emit (Msg.Pong { id })
   | Msg.Pong _ -> ()
   | Msg.Sub { id; name; params; have } -> (
-      match Hashtbl.find_opt t.pubs name with
+      match t.publication name with
       | None ->
           t.unknown `Sub name;
           t.emit (Msg.Nosub { id; error = Some (err "404" ("no publication " ^ name)) })
@@ -209,7 +209,7 @@ let dispatch (t : t) (m : Msg.t) : unit =
       end_ t id;
       t.emit (Msg.Nosub { id; error = None })
   | Msg.Method { id; method_; params; random_seed } -> (
-      match Hashtbl.find_opt t.methods method_ with
+      match t.method_ method_ with
       | None ->
           t.unknown `Method method_;
           t.emit (Msg.Result { id; error = Some (err "404" ("no method " ^ method_)); result = None });
@@ -247,7 +247,7 @@ let dispatch (t : t) (m : Msg.t) : unit =
 (* ── session state machine ── *)
 let%test "session: connect emits connected; ping emits pong" =
   let out = ref [] in
-  let s = create ~session_id:"S" ~emit:(fun m -> out := m :: !out) ~pubs:(Hashtbl.create 1) ~methods:(Hashtbl.create 1) () in
+  let s = create ~session_id:"S" ~emit:(fun m -> out := m :: !out) () in
   dispatch s (Message.Connect { session = None; version = "1"; support = [] });
   dispatch s (Message.Ping { id = Some "p" });
   (* connect now also pushes the connection identity (v2 fennecUser) — anonymous here *)
@@ -262,7 +262,7 @@ let%test "session: sub runs the publication sub-tagged and emits ready" =
       sink.added ~collection:"items" ~id:"1" ~fields:[ ("n", Bson.int 1) ];
       sink.ready ();
       { stop = (fun () -> ()) });
-  let s = create ~session_id:"S" ~emit:(fun m -> out := m :: !out) ~pubs ~methods:(Hashtbl.create 1) () in
+  let s = create ~session_id:"S" ~emit:(fun m -> out := m :: !out) ~publication:(Hashtbl.find_opt pubs) () in
   dispatch s (Message.Sub { id = "sub1"; name = "feed"; params = []; have = None });
   List.exists (function Message.Added a -> a.sub = Some "sub1" && a.collection = "items" | _ -> false) !out
   && List.exists (function Message.Ready { subs = [ "sub1" ] } -> true | _ -> false) !out
@@ -271,7 +271,7 @@ let%test "session: method emits result + updated; unknown pub emits nosub" =
   let out = ref [] in
   let methods = Hashtbl.create 1 in
   Hashtbl.replace methods "sum" (fun _ctx args -> match args with [ Bson.Int a; Bson.Int b ] -> Bson.Int (a + b) | _ -> Bson.Null);
-  let s = create ~session_id:"S" ~emit:(fun m -> out := m :: !out) ~pubs:(Hashtbl.create 1) ~methods () in
+  let s = create ~session_id:"S" ~emit:(fun m -> out := m :: !out) ~method_:(Hashtbl.find_opt methods) () in
   dispatch s (Message.Method { method_ = "sum"; params = [ Bson.int 2; Bson.int 3 ]; id = "m1"; random_seed = None });
   dispatch s (Message.Sub { id = "s2"; name = "nope"; params = []; have = None });
   List.exists (function Message.Result { id = "m1"; result = Some (Bson.Int 5); _ } -> true | _ -> false) !out
@@ -282,7 +282,7 @@ let%test "session: a method's Method_error is reported, not collapsed to 500" =
   let out = ref [] in
   let methods = Hashtbl.create 1 in
   Hashtbl.replace methods "boom" (fun _ctx _ -> raise (Method_error { code = "403"; reason = "Not authorized" }));
-  let s = create ~session_id:"S" ~emit:(fun m -> out := m :: !out) ~pubs:(Hashtbl.create 1) ~methods () in
+  let s = create ~session_id:"S" ~emit:(fun m -> out := m :: !out) ~method_:(Hashtbl.find_opt methods) () in
   dispatch s (Message.Method { method_ = "boom"; params = []; id = "m"; random_seed = None });
   List.exists
     (function
@@ -299,8 +299,8 @@ let%test "session: publication receives the current user_id, including anonymous
       sink.ready ();
       { stop = (fun () -> ()) });
   let s =
-    create ~user_id:"cookie-user" ~session_id:"S" ~emit:(fun m -> out := m :: !out) ~pubs
-      ~methods:(Hashtbl.create 1) ()
+    create ~user_id:"cookie-user" ~session_id:"S" ~emit:(fun m -> out := m :: !out) ~publication:(Hashtbl.find_opt pubs)
+      ()
   in
   dispatch s (Message.Sub { id = "sub1"; name = "who"; params = []; have = None });
   List.exists
@@ -310,7 +310,7 @@ let%test "session: publication receives the current user_id, including anonymous
     !out
   &&
   let out = ref [] in
-  let s = create ~session_id:"S2" ~emit:(fun m -> out := m :: !out) ~pubs ~methods:(Hashtbl.create 1) () in
+  let s = create ~session_id:"S2" ~emit:(fun m -> out := m :: !out) ~publication:(Hashtbl.find_opt pubs) () in
   dispatch s (Message.Sub { id = "sub2"; name = "who"; params = []; have = None });
   List.exists
     (function
@@ -322,7 +322,7 @@ let%test "session: a throwing publication emits Nosub, not a hang" =
   let out = ref [] in
   let pubs = Hashtbl.create 1 in
   Hashtbl.replace pubs "boom" (fun _ctx (_ : sink) -> failwith "publication boom");
-  let s = create ~session_id:"S" ~emit:(fun m -> out := m :: !out) ~pubs ~methods:(Hashtbl.create 1) () in
+  let s = create ~session_id:"S" ~emit:(fun m -> out := m :: !out) ~publication:(Hashtbl.find_opt pubs) () in
   dispatch s (Message.Sub { id = "sub1"; name = "boom"; params = []; have = None });
   List.exists (function Message.Nosub { id = "sub1"; error = Some _ } -> true | _ -> false) !out
 
@@ -332,7 +332,7 @@ let%test "session: set_user_id rebinds the connection's user for subsequent meth
   Hashtbl.replace methods "login" (fun (ctx : method_ctx) _ -> ctx.set_user_id (Some "alice"); Bson.Bool true);
   Hashtbl.replace methods "whoami" (fun (ctx : method_ctx) _ ->
       match ctx.user_id with Some u -> Bson.str u | None -> Bson.Null);
-  let s = create ~session_id:"S" ~emit:(fun m -> out := m :: !out) ~pubs:(Hashtbl.create 1) ~methods () in
+  let s = create ~session_id:"S" ~emit:(fun m -> out := m :: !out) ~method_:(Hashtbl.find_opt methods) () in
   dispatch s (Message.Method { method_ = "whoami"; params = []; id = "m1"; random_seed = None });
   dispatch s (Message.Method { method_ = "login"; params = []; id = "m2"; random_seed = None });
   dispatch s (Message.Method { method_ = "whoami"; params = []; id = "m3"; random_seed = None });
@@ -347,7 +347,7 @@ let%test "session: initial user_id is visible to the first method" =
       match ctx.user_id with Some u -> Bson.str u | None -> Bson.Null);
   let s =
     create ~user_id:"cookie-user" ~session_id:"S" ~emit:(fun m -> out := m :: !out)
-      ~pubs:(Hashtbl.create 1) ~methods ()
+      ~method_:(Hashtbl.find_opt methods) ()
   in
   dispatch s (Message.Method { method_ = "whoami"; params = []; id = "m1"; random_seed = None });
   user_id s = Some "cookie-user"
@@ -365,7 +365,7 @@ let%fixture resting ?(support = [ "1"; Msg.understands_again ]) () =
   in
   let pubs = Hashtbl.create 1 in
   Hashtbl.replace pubs "herd" publication;
-  let s = create ~session_id:"S" ~wake:(fun () -> incr woken) ~emit:(fun m -> out := m :: !out) ~pubs ~methods:(Hashtbl.create 1) () in
+  let s = create ~session_id:"S" ~wake:(fun () -> incr woken) ~emit:(fun m -> out := m :: !out) ~publication:(Hashtbl.find_opt pubs) () in
   dispatch s (Connect { session = None; version = "1"; support });
   let sub params = dispatch s (Sub { id = "a"; name = "herd"; params; have = None }) in
   let told () = let all = List.rev !out in out := []; all in

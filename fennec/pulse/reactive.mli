@@ -286,6 +286,11 @@ module type REACTIVE = sig
   (** The names of the registered methods. *)
   val method_names : unit -> string list
 
+  (** Whether there is one with this name. *)
+  val is_publication : string -> bool
+
+  val is_method : string -> bool
+
   (** [run_publication name ~user_id ~params ~on] observes the cursors of a publication for one subscription. [on]
       hears of each document that is there, before this returns, and from then on of each change, as {!beat}s. This is what
       a DDP session does, with the [user_id] of its Accounts session. However many subscribe to the same query, the database

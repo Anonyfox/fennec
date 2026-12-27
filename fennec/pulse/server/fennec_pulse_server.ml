@@ -143,18 +143,6 @@ module Make (R : Fennec_pulse.Reactive.REACTIVE) = struct
     | Some (Bson.String seed) when seed <> "" -> with_seed seed run
     | _ -> run ()
 
-  (* the publication/method registries for a session — the names are fixed at registration time *)
-  (* a per-session snapshot of the publication/method names (wrapped into session sinks). Rebuilt per
-     connection — cheap (O(pubs+methods), all reads of the global tables) and CORRECT even if
-     publications are registered after the first session connects; memoizing it would capture a stale
-     snapshot and silently miss later registrations. The session's own mutable state is just its subs. *)
-  let registries ~log =
-    register_native_accounts ();
-    let pubs = Hashtbl.create 16 and methods = Hashtbl.create 16 in
-    List.iter (fun n -> Hashtbl.replace pubs n (publication_of ~log n)) (R.publications ());
-    List.iter (fun n -> Hashtbl.replace methods n (method_of ~log n)) (R.method_names ());
-    (pubs, methods)
-
   (* A connection ends with the login session that it stands on: somebody was signed out, has a new password, or their account is closed.
      The browser comes back as whoever it is by then. *)
   let may_stay session () =
@@ -165,14 +153,16 @@ module Make (R : Fennec_pulse.Reactive.REACTIVE) = struct
     && Session.look_again session
 
   let new_session ?user_id ?login_session ?remote_ip ?(log = on_stderr) ?wake ~session_id ~emit () =
-    let pubs, methods = registries ~log in
+    register_native_accounts ();
     let unknown kind name =
       let meth = match kind with `Sub -> "SUB" | `Method -> "CALL" in
       log (Paw.Access.make ~meth ~path:name ~status:404 ~dur_us:0 ~bytes:0 ())
     in
     (* the write fence: a method's [updated] is emitted only after R.fence reports every committed
        delta delivered — the client may then safely reveal server truth over its simulation *)
-    Session.create ?user_id ?login_session ?remote_ip ~fence:R.fence ~unknown ?wake ~session_id ~emit ~pubs ~methods ()
+    Session.create ?user_id ?login_session ?remote_ip ~fence:R.fence ~unknown ?wake ~session_id ~emit
+      ~publication:(fun name -> if R.is_publication name then Some (publication_of ~log name) else None)
+      ~method_:(fun name -> if R.is_method name then Some (method_of ~log name) else None) ()
 
   let gen_session_id = function Some s -> s | None -> R.ObjectID.make ()
 

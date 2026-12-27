@@ -64,8 +64,8 @@ let viewer () = match _bound_caller () with Some caller -> caller | None -> ssr_
    starts with both. *)
 let twice : string list Atomic.t = Atomic.make []
 
-let once what names name =
-  if List.mem name names then
+let once what ~is_there name =
+  if is_there name then
     let why = Printf.sprintf "there are two %s with the name %S, and only one of them can answer. Give one another name." what name in
     Atomic.set twice (Atomic.get twice @ [ why ])
 
@@ -84,7 +84,7 @@ let shows_the_same a b =
 
 let publish publication ~access ?(visible = fun _ _ -> []) ?show query =
   let name = Publication.name publication in
-  once "publications" (R.publications ()) name;
+  once "publications" ~is_there:R.is_publication name;
   let read params =
     match Publication.decode publication params with
     | Some values -> values
@@ -318,7 +318,7 @@ let () =
     {
       Rpc.reg =
         (fun m h ->
-          once "methods" (R.method_names ()) (Method.name m);
+          once "methods" ~is_there:R.is_method (Method.name m);
           R.handle m (fun (inv : R.invocation) a ->
               with_invocation inv (fun () ->
                   !guard ~changes:true (Method.name m);
@@ -368,8 +368,8 @@ let%test_unit "whom the limit of a method counts: who has signed in, or else who
    — profile / roles / emails / status changes, not merely the auth transition. It is the fennec
    equivalent of Meteor's "null publication" that the accounts package auto-creates: transparent,
    zero userland wiring. Registering it here (module init of the app facade) means any server that
-   links {!serve_ddp} installs it for free; the DDP session's [registries ()] rebuild reads
-   [R.publications ()] per connection, so it is present on every socket.
+   links {!serve_ddp} installs it for free; the DDP session looks for each name
+   when it is asked for, so it is present on every socket.
 
    Scope is [pub.user_id] — the cookie-seeded session user the websocket paw threads in. [None]
    (anonymous) yields a never-matching cursor (empty). [Some uid] yields a one-document cursor over

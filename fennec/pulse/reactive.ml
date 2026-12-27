@@ -161,6 +161,8 @@ module type REACTIVE = sig
 
   val publications : unit -> string list
   val method_names : unit -> string list
+  val is_publication : string -> bool
+  val is_method : string -> bool
 
   val run_publication :
     ?stands_on:((changed:(unit -> unit) -> ground) -> unit) -> string -> user_id:string option -> params:doc list -> on:(beat -> unit) -> live_handle
@@ -524,6 +526,8 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
   let publish name f = with_lock _reg_lock (fun () -> Hashtbl.replace _pubs name f)
   let publications () = with_lock _reg_lock (fun () -> Hashtbl.fold (fun k _ acc -> k :: acc) _pubs [])
   let method_names () = with_lock _reg_lock (fun () -> Hashtbl.fold (fun k _ acc -> k :: acc) _methods [])
+  let is_publication name = with_lock _reg_lock (fun () -> Hashtbl.mem _pubs name)
+  let is_method name = with_lock _reg_lock (fun () -> Hashtbl.mem _methods name)
 
   (* the collections that subscriptions observe, by uid, and how many do: a fence has to know whom to ask *)
   let _live_lock = Mutex.create ()

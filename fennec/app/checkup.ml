@@ -1,4 +1,4 @@
-type endpoint = { name : string; host : string; pages : string list }
+type endpoint = { name : string; host : string; pages : string list Lazy.t }
 
 let endpoints : endpoint list ref = ref []
 
@@ -11,8 +11,9 @@ let host_of hosts =
 let%test "a host that is answered" =
   host_of [ "*" ] = "localhost" && host_of [ "*.dens.example" ] = "check.dens.example" && host_of [ "*.dens.example"; "dens.example" ] = "dens.example"
 
+(* An app may have hundreds, and only a check asks for them. *)
 let expect ~name ~hosts patterns =
-  let pages = List.sort_uniq compare (List.filter (fun at -> not (String.contains at ':' || String.contains at '*')) patterns) in
+  let pages = lazy (List.sort_uniq String.compare (List.filter (fun at -> not (String.contains at ':' || String.contains at '*')) patterns)) in
   endpoints := { name; host = host_of hosts; pages } :: List.filter (fun one -> one.name <> name) !endpoints
 
 let free_port () =
@@ -38,8 +39,8 @@ let ask ~net =
         | { status; _ } when status < 500 -> None
         | { status; _ } -> wrong (Printf.sprintf "answers %d" status)
         | exception Failure why -> wrong ("does not answer: " ^ why))
-      one.pages
+      (Lazy.force one.pages)
   in
   let several = List.rev !endpoints in
   let wrong = List.concat_map of_endpoint several in
-  (List.fold_left (fun sum one -> sum + List.length one.pages) 0 several - List.length wrong, wrong)
+  (List.fold_left (fun sum one -> sum + List.length (Lazy.force one.pages)) 0 several - List.length wrong, wrong)

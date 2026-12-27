@@ -9,7 +9,7 @@
       let session =
         Session.create ~session_id:"S1"
           ~emit:(fun m -> ch.send (Message.encode m))
-          ~pubs ~methods ()
+          ~publication:(Hashtbl.find_opt publications) ~method_:(Hashtbl.find_opt methods) ()
       in
       Session.dispatch session (Message.Connect { session = None; version = "1"; support = [] });
       Session.close session
@@ -76,9 +76,8 @@ val resync_wrap : have:(string * (string * string) list) list -> sink -> sink
 (** A live session. *)
 type t
 
-(** [create ?user_id ?login_session ?remote_ip ?fence ~session_id ~emit ~pubs ~methods ()] builds a session: [emit]
-    sends a message to the peer; [pubs]/[methods] are the registries the session dispatches
-    [sub]/[method] against. [user_id] seeds the connection's authenticated user from an HTTP/browser
+(** [create ?user_id ?login_session ?remote_ip ?fence ?publication ?method_ ~session_id ~emit ()] builds a session: [emit]
+    sends a message to the peer; [publication] and [method_] find what a [sub] or a [method] is about by its name, when it comes: without them there is none. [user_id] seeds the connection's authenticated user from an HTTP/browser
     handshake cookie before any method runs, and [login_session] says with which session. [remote_ip] is the client's peer IP, carried into every
     [method_ctx] for the auth methods' rate limiting. [fence k] must run [k] only once the data
     deltas of already-committed writes have been DELIVERED to this session — the write fence that
@@ -92,10 +91,10 @@ val create :
   ?fence:((unit -> unit) -> unit) ->
   ?unknown:([ `Sub | `Method ] -> string -> unit) ->
   ?wake:(unit -> unit) ->
+  ?publication:(string -> publication option) ->
+  ?method_:(string -> method_fn option) ->
   session_id:string ->
   emit:(Message.t -> unit) ->
-  pubs:(string, publication) Hashtbl.t ->
-  methods:(string, method_fn) Hashtbl.t ->
   unit ->
   t
 
