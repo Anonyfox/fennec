@@ -125,9 +125,12 @@ let open_gates which =
 let is_running number = List.exists (fun (_, other) -> other = number) !leaving && Hashtbl.fold (fun _ other found -> found || other = number) forks false
 let gate after = if List.exists is_running after then (let gate, opens = Unix.pipe ~cloexec:true () in gates := (after, opens) :: !gates; Some gate) else None
 
+let lists : (int * Fennec_linker.file list) list ref = ref []
+let list number files = lists := (number, List.map Fennec_linker.file files) :: List.filteri (fun i _ -> i < most_lists - 1) !lists
+
 let fork (asked : fork) =
   let parent_is = Unix.getpid () in
-  let fitting () = let pieces = List.concat_map Fennec_linker.pieces asked.files in Fennec_linker.check pieces; pieces in
+  let fitting () = let pieces = List.concat_map Fennec_linker.pieces (List.assoc asked.list !lists) in Fennec_linker.check pieces; pieces in
   let pieces = match fitting () with pieces -> Ok pieces | exception Fennec_linker.Does_not_fit why -> Error why in
   let gate = gate asked.after and left, leaves = Unix.pipe ~cloexec:true () in
   match copy () with
@@ -187,6 +190,7 @@ let answer = function
   | Forget files -> List.iter Fennec_linker.forget files
   | Listen places -> listen places
   | Answer text -> answers := text
+  | Files { list = number; files } -> list number files
   | Fork asked -> fork asked
   | Again { program; env } -> again program env
 

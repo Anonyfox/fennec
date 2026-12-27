@@ -24,6 +24,7 @@ type t = {
   mutable last : int;
   mutable is_closed : bool;
   mutable places : (Unix.sockaddr * bool) list;
+  mutable lists : (int * string list) list; (* of files, that it knows by their numbers *)
 }
 
 let ( / ) = Filename.concat
@@ -105,7 +106,7 @@ let start ~ocamlc ~folder ~stubs ~settings archives =
     let ours, theirs = Unix.socketpair ~cloexec:true PF_UNIX SOCK_STREAM 0 in
     let process = Unix.create_process_env program.(0) program env theirs Unix.stderr Unix.stderr in
     Unix.close theirs;
-    let t = { process; parent = ours; calls; address; unknown = []; forks = Hashtbl.create 8; state = Loading; last = 0; is_closed = false; places = [] } in
+    let t = { process; parent = ours; calls; address; unknown = []; forks = Hashtbl.create 8; state = Loading; last = 0; is_closed = false; places = []; lists = [] } in
     ask t (Load archives);
     Ok t
 
@@ -114,6 +115,7 @@ let again t ~ocamlc ~folder ~stubs ~settings archives =
     (fun (program, env) ->
       (match t.state with Broken _ -> () | Loading | Ready -> t.state <- Loading);
       ask t (Again { program; env });
+      t.lists <- [];
       ask t (Load archives))
     (to_run ~ocamlc ~folder ~stubs ~settings t.address)
 
@@ -131,11 +133,21 @@ let listen t ~keep sockets =
 
 let tell_visitors t text = ask t (Answer text)
 
+let list_of t files =
+  match List.find_opt (fun (_, known) -> List.equal String.equal known files) t.lists with
+  | Some (list, _) -> list
+  | None ->
+    t.last <- t.last + 1;
+    t.lists <- (t.last, files) :: List.filteri (fun i _ -> i < Fennec_parent_words.most_lists - 1) t.lists;
+    ask t (Files { list = t.last; files });
+    t.last
+
 let fork t ?(after = []) ~folder ~settings files =
+  let list = list_of t files in
   t.last <- t.last + 1;
   let fork = { number = t.last; pid = None; line = None; heard = Buffer.create 256; ended = None; is_over = false; is_unwanted = false; until = None } in
   Hashtbl.replace t.forks fork.number fork;
-  (match t.state with Broken why -> broken t why | Loading | Ready -> ask t (Fork { number = fork.number; folder; settings; files; after = List.map (fun other -> other.number) after }));
+  (match t.state with Broken why -> broken t why | Loading | Ready -> ask t (Fork { number = fork.number; folder; settings; list; after = List.map (fun other -> other.number) after }));
   fork
 
 (* how long a fork may take to end by itself: a server lets those go who are waiting for an answer *)
@@ -257,7 +269,9 @@ let%test_unit "one after another, each with the module as it is then [budget 5s:
   Hunt_unit.check_eq ~show:(Printf.sprintf "%S") "what the app raises" ~expected:"hello me all 1\nFatal error: exception Failure(\"no\")\n" ~got:said;
   Hunt_unit.check "it failed, and not because it did not fit" (status = WEXITED 2);
   let said, status = run [ folder / "missing.cmo" ] in
-  Hunt_unit.check "what cannot be loaded" (Hunt_unit.contains said "missing.cmo" && does_not_fit status)
+  Hunt_unit.check "what cannot be loaded" (Hunt_unit.contains said "missing.cmo" && does_not_fit status);
+  List.iter (fun number -> ignore (run [ folder / string_of_int number ])) (List.init Fennec_parent_words.most_lists Fun.id);
+  Hunt_unit.check "a list that it has forgotten is said again" (run [ first ] = ("hello me all 1\n", WEXITED 0))
 
 let%test_unit "it is stopped, also when it does not listen, and who comes meanwhile waits for the next, also when the parent begins again [budget 6s: compiles some programs]" =
   let serve =

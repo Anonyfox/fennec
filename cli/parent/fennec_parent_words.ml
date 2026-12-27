@@ -5,7 +5,7 @@ type fork = {
   number : int;  (** what the fork is called from then on *)
   folder : string;  (** where it runs *)
   settings : (string * string) list;  (** its environment, beside the parent's own *)
-  files : string list;  (** what it runs, in this order. The last one may stay as long as it wants: a server does *)
+  list : int;  (** what it runs: {!Files}. The last one may stay as long as it wants: a server does *)
   after : int list;  (** the last one is run when these forks have ended *)
 }
 
@@ -15,9 +15,13 @@ type request =
   | Listen of (Unix.sockaddr * bool) list  (** at these places and no others, for the servers to come; [true]: IPv6 only *)
   | Answer of string option
       (** to whoever comes to one of these places, as long as there is no server: this, once he has said what he wants. Without it he waits for the next server *)
+  | Files of { list : int; files : string list }
+      (** what this list is from then on, in the order in which they are run. It is nearly always the same, and in a large app longer than all else that is said. The last [most_lists] are known *)
   | Fork of fork
   | Again of { program : string array; env : string array }
       (** start as this program, without what is loaded. The process stays, with the places, the forks that run and this line, so nobody who comes notices *)
+
+let most_lists = 8
 
 type word =
   | Loaded of string option  (** or why not. Then it has ended *)

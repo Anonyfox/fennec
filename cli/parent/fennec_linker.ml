@@ -104,16 +104,22 @@ let link path =
 
 (* ---- for all copies to come ---- *)
 
-let linked : (string, piece list) Hashtbl.t = Hashtbl.create 1024
+(* a file, and what is linked of it as it is now *)
+type file = { path : string; mutable linked : piece list option }
 
-let pieces path =
-  match Hashtbl.find_opt linked path with
-  | Some pieces -> pieces
-  | None -> let pieces = link path in Hashtbl.replace linked path pieces; pieces
+let files : (string, file) Hashtbl.t = Hashtbl.create 1024
+
+let file path =
+  match Hashtbl.find_opt files path with
+  | Some file -> file
+  | None -> let file = { path; linked = None } in Hashtbl.replace files path file; file
+
+let pieces file = match file.linked with Some pieces -> pieces | None -> let pieces = link file.path in file.linked <- Some pieces; pieces
 
 let forget path =
-  Option.iter (List.iter (fun piece -> Meta.release_bytecode piece.code)) (Hashtbl.find_opt linked path);
-  Hashtbl.remove linked path
+  let file = file path in
+  Option.iter (List.iter (fun piece -> Meta.release_bytecode piece.code)) file.linked;
+  file.linked <- None
 
 (* What was found to fit: a server and some tests, as they are and as they were. Hardly any save changes one of the edges, and to look at all of those of a large app
    takes ten milliseconds. *)
