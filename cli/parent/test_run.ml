@@ -7,7 +7,7 @@ let runner ~ocamlc ~folder ~packages =
   | None -> Ok None
   | Some hunt ->
     let of_ = Digest.to_hex (Digest.file hunt) in
-    Result.map Option.some (Forks.compile ~ocamlc ~folder ~of_ ~into:"fennec_tests.cmo" [ ("fennec_tests.ml", Carried.tests) ] [ "-I"; Filename.dirname hunt; "-c" ])
+    Result.map Option.some (Fennec_carried.make ~compiler:ocamlc ~folder ~of_ ~into:"fennec_tests.cmo" [ ("fennec_tests.ml", Carried.tests) ] [ "-I"; Filename.dirname hunt; "-c" ])
 
 (* Nobody else's tests are measured at the same time, so hunt need not ask; and one that hangs is told soon. *)
 let settings = ("HUNT_TIMING_LOCK", "off") :: (if Sys.getenv_opt "HUNT_LIMIT_S" = None then [ ("HUNT_LIMIT_S", "10") ] else [])

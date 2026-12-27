@@ -34,11 +34,10 @@ let said fork = let text = Buffer.contents fork.heard in Buffer.clear fork.heard
 let status fork = if fork.is_over then fork.ended else None
 let does_not_fit status = status = Unix.WEXITED Fennec_parent_words.does_not_fit
 
-let rec make_folder path = if not (Sys.file_exists path) then (make_folder (Filename.dirname path); try Unix.mkdir path 0o755 with Unix.Unix_error (EEXIST, _, _) -> ())
 let rec finished pid = match Unix.waitpid [] pid with _, status -> status | exception Unix.Unix_error (EINTR, _, _) -> finished pid
 
 (* what a program says, all of it *)
-let run program words =
+let%fixture run program words =
   let ear, mouth = Unix.pipe ~cloexec:true () in
   let pid = Unix.create_process program (Array.of_list (program :: words)) Unix.stdin mouth mouth in
   Unix.close mouth;
@@ -46,24 +45,9 @@ let run program words =
   Unix.close ear;
   (finished pid, said)
 
-(* What the texts come to is there already the next time: its folder is called by all that it is made of. Two that make it at once make the same. *)
-let compile ~ocamlc ~folder ?(of_ = "") ~into texts options =
-  let version = snd (run ocamlc [ "-version" ]) in
-  let own = folder / Digest.to_hex (Digest.string (String.concat "\000" (of_ :: ocamlc :: version :: List.map snd texts @ options))) in
-  let made = own / into in
-  if Sys.file_exists made then Ok made
-  else begin
-    let making = Printf.sprintf "%s.%d" own (Unix.getpid ()) in
-    make_folder making;
-    let write (name, text) = Out_channel.with_open_bin (making / name) (fun out -> Out_channel.output_string out text); making / name in
-    match run ocamlc ([ "-w"; "-a"; "-I"; making ] @ options @ List.map write texts @ [ "-o"; making / into ]) with
-    | WEXITED 0, _ -> (try Unix.rename making own with Unix.Unix_error _ when Sys.file_exists made -> ()); Ok made
-    | _, said -> Error said
-  end
-
-let program =
+let program ~ocamlc =
   let libraries = [ "-I"; "+unix"; "-I"; "+threads"; "-I"; "+compiler-libs"; "unix.cma"; "threads.cma"; "ocamlcommon.cma"; "ocamlbytecomp.cma" ] in
-  compile ~into:"fennec_parent.bc" [ ("fennec_parent_words.ml", Carried.words); ("fennec_linker.ml", Carried.linker); ("fennec_parent.ml", Carried.parent) ] ("-linkall" :: libraries)
+  Fennec_carried.make ~compiler:ocamlc ~into:"fennec_parent.bc" [ ("fennec_parent_words.ml", Carried.words); ("fennec_linker.ml", Carried.linker); ("fennec_parent.ml", Carried.parent) ] ("-linkall" :: libraries)
 
 let ocamlrun ocamlc = let beside = Filename.dirname ocamlc / "ocamlrun" in if Sys.file_exists beside then beside else "ocamlrun"
 let count = ref 0

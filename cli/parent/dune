@@ -23,7 +23,7 @@
 (library
  (name fennec_forks)
  (modules :standard \ fennec_linker fennec_parent fennec_tests)
- (libraries unix)
+ (libraries unix fennec_carried)
  (inline_tests
   (backend hunt.ppx))
  (preprocess

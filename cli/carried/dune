@@ -1,0 +1,11 @@
+; Programs that are carried as texts and made where an app is, by the compiler of that project.
+
+(library
+ (name fennec_carried)
+ (libraries unix)
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

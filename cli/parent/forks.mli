@@ -23,10 +23,6 @@ val again : t -> ocamlc:string -> folder:string -> stubs:string list -> settings
 (** From the beginning, with other archives, but at the same places and with the forks that run: whoever comes meanwhile is answered by these, and waits when there is none.
     Not for one that is {!Broken}. *)
 
-val compile : ocamlc:string -> folder:string -> ?of_:string -> into:string -> (string * string) list -> string list -> (string, string) result
-(** The files with these names and texts, in this order, with these options, made into a file of that name somewhere in [folder]; its path, or what the
-    compiler says. It is made once, for this compiler and whatever [of_] says else. *)
-
 type state = Loading | Ready | Broken of string  (** it cannot load what it was given, or is gone *)
 
 val state : t -> state
