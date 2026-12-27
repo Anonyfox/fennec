@@ -1,4 +1,4 @@
-type app = { folder : string; settings : (string * string) list; files : string list; settled : working_on:string list -> string list }
+type app = { folder : string; settings : (string * string) list; its_own : (string * string) list; files : string list; settled : working_on:string list -> string list }
 
 (* a parent with what is settled of the app *)
 type stage = { parent : Forks.t; has : (string, unit) Hashtbl.t; settings : (string * string) list }
@@ -40,7 +40,7 @@ let has_ended server = Forks.status server.fork <> None
 
 let fork t of_ (app : app) files =
   t.wanted <- None;
-  t.server <- Some { number = t.next; fork = Forks.fork of_ ~folder:app.folder ~settings:app.settings files; of_ };
+  t.server <- Some { number = t.next; fork = Forks.fork of_ ~folder:app.folder ~settings:(app.settings @ app.its_own) files; of_ };
   t.next <- t.next + 1
 
 (* one after the other: a database on disk is for one server at a time *)
@@ -101,7 +101,7 @@ let%test_unit "what nobody works on is loaded once, and there is never more than
   let root = Result.get_ok (Forks.start ~ocamlc ~folder:(Filename.concat folder "parent") ~stubs:[] ~settings:[] []) in
   let t = create root in
   Fun.protect ~finally:(fun () -> close t; Forks.close root) @@ fun () ->
-  let app = { folder; settings = []; files = [ settled; file; server ]; settled = (fun ~working_on -> List.filter (fun file -> file <> server && not (List.mem file working_on)) [ settled; file ]) } in
+  let app = { folder; settings = []; its_own = []; files = [ settled; file; server ]; settled = (fun ~working_on -> List.filter (fun file -> file <> server && not (List.mem file working_on)) [ settled; file ]) } in
   let rec until what = if not (what ()) then (ignore (Unix.select (waiting t) [] [] 0.1); step t; until what) in
   let is_alive pid = match Unix.kill pid 0 with () -> true | exception Unix.Unix_error _ -> false in
   (* its text, who has loaded what is settled, and the process *)

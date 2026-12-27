@@ -97,10 +97,13 @@ let dev_control ~sw ~net (lr : Livereload.t) : unit =
       Eio.Fiber.fork_daemon ~sw (fun () ->
           Eio.Net.run_server socket
             (fun flow _addr ->
-              let r = Eio.Buf_read.of_flow flow ~max_size:64 in
+              let r = Eio.Buf_read.of_flow flow ~max_size:4096 in
               match try Some (String.trim (Eio.Buf_read.line r)) with _ -> None with
               | Some "css" -> Livereload.broadcast lr "css"
               | Some f when f = Dev_proto.release_frame -> Livereload.release lr
+              | Some f when Dev_proto.starts_with f Dev_proto.patch_frame ->
+                let file = String.sub f (String.length Dev_proto.patch_frame) (String.length f - String.length Dev_proto.patch_frame) in
+                Livereload.broadcast lr (match In_channel.with_open_bin file In_channel.input_all with patch -> Dev_proto.patch_frame ^ patch | exception Sys_error _ -> "reload")
               | Some _ -> Livereload.broadcast lr "reload"
               | None -> ())
             ~on_error:(fun _ -> ())))

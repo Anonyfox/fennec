@@ -1,98 +1,104 @@
 (* What livereload does in a page: a script that keeps a websocket open. The command watches what is built, and the server passes on what it says.
 
-   - A server that is new says another id than the one before, and the page is loaded again.
-   - "css" gets the stylesheets again, and anything else the page.
+   - A page knows the state of the app that it shows: the server that has rendered it wrote its name into this script. A server that greets with another one makes
+     it load again. That a connection breaks means nothing: `fennec dev` starts the server after each change, and a laptop sleeps.
+   - "css" gets the stylesheets again.
+   - "patch {from, to, …}" is what a page that shows [from] has to do to show [to]. Its script runs the modules that have changed once more, and what was the old one's
+     becomes the new one's, so whoever holds it has the new parts. Then the page is drawn anew. Whatever does not fit, or fails, loads it again.
+   - Anything else loads it again.
 
    The script is put into the answer and into no file, and in production there is none. *)
 
 let endpoint = "/_fennec/livereload"
 
-(* A tiny, dependency-free client. Keeps a websocket open; on connect the server sends a
-   "boot:<id>" frame (its per-process id). The client adopts the FIRST id it sees and reloads
-   only when it later sees a DIFFERENT one — i.e. the server was actually replaced by a new
-   process (a real backend restart). A mere reconnect to the SAME server (a transient network
-   blip, a paused laptop, a flaky socket, a livereload ws that hiccupped) is NOT a restart, so
-   it does NOT reload. This is the fix for reload storms: the reload trigger is a change of
-   server identity, not the disconnect. "css" hot-swaps stylesheets with no reload; "reload"
-   forces one.
-
-   Reconnect strategy: a socket that DROPS (the server is being replaced) reconnects at once — `fennec
-   dev` holds the listening port across the restart, so that connection simply waits in the backlog
-   and is greeted by the new server the moment it is up: the reload costs no retry timer at all.
-   When that first attempt fails (a server run without the supervisor, a crash), a flat, fast retry
-   follows — no backoff (it only adds latency for localhost). While the tab is hidden we stop
-   retrying, and reconnect IMMEDIATELY on focus/visibility-change — the dev's tab-switch back from
-   the editor is exactly when they want the page fresh. *)
-let client_script =
+(* A dropped socket is opened again at once: `fennec dev` holds the port meanwhile, so the connection waits for the next server. When that fails, a short and even wait follows, spread
+   a little so that ten tabs do not come at the same moment. A hidden tab waits until it is looked at; its socket may be dead without a word then, so it is always a new one. *)
+let client_script ~state =
   Printf.sprintf
     {js|(function(){
-  var EP = "%s";
-  var url = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + EP;
-  var RETRY_MS = 250;
-  var sock = null;        // the current socket (may be STALE on a throttled background tab)
-  var live = false;       // is a socket currently open?
-  var pending = null;     // a scheduled reconnect timer, if any
-  var bootId = null;      // the server's process id, adopted on first sight
-  function swapCss(){
-    var links = document.querySelectorAll('link[rel="stylesheet"]');
-    links.forEach(function(l){
-      var u = l.href.replace(/([?&])_fennec=\d+/, "$1") .replace(/[?&]$/, "");
-      l.href = u + (u.indexOf("?") >= 0 ? "&" : "?") + "_fennec=" + Date.now();
+  var url = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + %S;
+  var state = %S, retry = 250, socket = null, live = false, pending = null;
+  function sheets(){
+    document.querySelectorAll('link[rel="stylesheet"]').forEach(function(link){
+      var url = new URL(link.href);
+      url.searchParams.set("_fennec", Date.now());
+      link.href = url.href;
     });
   }
-  function schedule(){
-    if (pending !== null || live || document.hidden) return; // hidden: resume on visibility
-    // jitter the retry so that when the backend restarts, N open tabs don't reconnect AND reload
-    // in lockstep (a thundering herd against a just-booted server); spread them over RETRY_MS.
-    pending = setTimeout(connect, RETRY_MS + Math.floor(Math.random() * RETRY_MS));
+  function run(texts){
+    var modules = jsoo_runtime.caml_get_global_data();
+    texts.forEach(function(text){
+      var name = /^\/\/# shape: ([^:]+):/.exec(text)[1], old = modules[name];
+      (0, eval)(text);
+      var made = modules[name];
+      if (old && old !== made) {
+        old.length = 0;
+        for (var i = 0; i < made.length; i++) old[i] = made[i];
+        modules[name] = old;
+      }
+    });
   }
-  function reconnectNow(){
-    // Regaining focus/visibility is exactly when the dev wants the page fresh — and exactly
-    // when `live` can lie: a backgrounded tab gets its socket throttled, so the server can
-    // restart WITHOUT the close event arriving, leaving `live` stuck true. So never trust it
-    // here — always tear the socket down and reconnect, re-reading the boot id (an unchanged
-    // server just replies with the same id and nothing reloads; a new one triggers the reload).
+  function patch(news){
+    if (news.from !== state) return news.to === state || location.reload();
+    var script = document.querySelector('script[src^="/_apps/"][src$="/main.js"]');
+    /* what only the server draws, it has to draw */
+    if (!script || !window.__fur_hydrated) return location.reload();
+    var texts = news.scripts[script.getAttribute("src").split("/")[2]];
+    if (texts === null) return location.reload();
+    try {
+      if (news.styles !== null) document.querySelectorAll("style").forEach(function(style){
+        if (style.textContent.indexOf("[data-fur=") >= 0) style.textContent = news.styles;
+      });
+      if (news.sheets) sheets();
+      if (texts) {
+        var x = scrollX, y = scrollY;
+        /* the data that the page came with is from before */
+        window.__FUR_DATA__ = undefined;
+        run(texts);
+        scrollTo(x, y);
+      }
+      state = news.to;
+      dispatchEvent(new CustomEvent("fennec:patched"));
+    } catch (why) { console.warn("[fennec] the page is loaded again:", why); location.reload(); }
+  }
+  function schedule(){
+    if (pending !== null || live || document.hidden) return;
+    pending = setTimeout(connect, retry + Math.floor(Math.random() * retry));
+  }
+  function anew(){
     if (pending !== null) { clearTimeout(pending); pending = null; }
-    if (sock) { try { sock.onclose = null; sock.onmessage = null; sock.close(); } catch(_){} sock = null; }
+    if (socket) { socket.onclose = socket.onmessage = null; try { socket.close(); } catch(_){} socket = null; }
     live = false;
     connect();
   }
   function connect(){
     pending = null;
-    try { sock = new WebSocket(url); } catch(e) { sock = null; return schedule(); }
-    sock.onopen = function(){ live = true; };
-    sock.onmessage = function(e){
-      var d = e.data;
-      if (typeof d !== "string") return;   // frames are always text; never throw on a Blob
-      if (d.slice(0,5) === "boot:") {
-        var id = d.slice(5);
-        if (bootId === null) bootId = id;            // first connection: adopt, do not reload
-        else if (id !== bootId) location.reload();   // server is a NEW process: reload once
-        return;
-      }
-      if (d === "css") swapCss();
+    try { socket = new WebSocket(url); } catch(_) { socket = null; return schedule(); }
+    socket.onopen = function(){ live = true; };
+    socket.onmessage = function(event){
+      var said = event.data;
+      if (typeof said !== "string") return;
+      if (said.slice(0, 5) === "boot:") { if (said.slice(5) !== state) location.reload(); }
+      else if (said.slice(0, 6) === "patch ") patch(JSON.parse(said.slice(6)));
+      else if (said === "css") sheets();
       else location.reload();
     };
-    sock.onclose = function(){
-      var dropped = live; live = false; sock = null;
-      // a live socket that dropped: the server is being replaced — reconnect now (the held port queues it)
+    socket.onclose = function(){
+      var dropped = live; live = false; socket = null;
       if (dropped && !document.hidden && pending === null) pending = setTimeout(connect, 0);
       else schedule();
     };
-    sock.onerror = function(){ try { sock.close(); } catch(_){} };
+    socket.onerror = function(){ try { socket.close(); } catch(_){} };
   }
-  addEventListener("visibilitychange", function(){ if (!document.hidden) reconnectNow(); });
-  addEventListener("focus", reconnectNow);
-  // open the socket only AFTER the page has finished loading: a websocket opened mid-navigation
-  // is aborted by the browser ("interrupted while the page was loading"), which spams the console
-  // on every reload. Once loaded there's no navigation to interrupt it. (Reconnects are fine — by
-  // then the page is already loaded.)
+  addEventListener("visibilitychange", function(){ if (!document.hidden) anew(); });
+  addEventListener("focus", anew);
+  /* one that is opened while the page still loads is broken off, and the console says so each time */
   if (document.readyState === "complete") connect();
-  else addEventListener("load", function(){ connect(); }, { once: true });
+  else addEventListener("load", connect, { once: true });
 })();|js}
-    endpoint
+    endpoint state
 
-let script_tag = Printf.sprintf "<script>%s</script>" client_script
+let script_tag ~state = Printf.sprintf "<script>%s</script>" (client_script ~state)
 
 (* Last index of [needle] in [hay], case-insensitive, Stdlib only. Allocation-free: compares
    char-by-char rather than [String.sub]'ing a fresh substring at every position (which, on a
@@ -124,29 +130,30 @@ let%test "rfind_ci: finds LAST occurrence" =
 (* Insert the livereload script before the last </body> (or append if absent). In-memory only —
    the response body the server already produced, lightly transformed; spliced into the ORIGINAL
    body so its casing is preserved. *)
-let inject_html (body : string) : string =
+let inject_html ~state (body : string) : string =
+  let script_tag = script_tag ~state in
   match rfind_ci body "</body>" with
   | Some i -> String.sub body 0 i ^ script_tag ^ String.sub body i (String.length body - i)
   | None -> body ^ script_tag
 
 (* inject_html *)
 let%test "inject: before </body>" =
-  let r = inject_html "<html><body>hi</body></html>" in
+  let r = inject_html ~state:"1" "<html><body>hi</body></html>" in
   Hunt_unit.contains r "<script>" && Hunt_unit.contains r "</body>"
 
 let%test "inject: no </body> appends" =
-  let r = inject_html "<html><body>hi" in
+  let r = inject_html ~state:"1" "<html><body>hi" in
   let len = String.length r in
   len > String.length "<html><body>hi" && String.sub r (len - String.length "</script>") (String.length "</script>") = "</script>"
 
 let%test "inject: preserves original content" =
-  let r = inject_html "<html><body>content</body></html>" in
+  let r = inject_html ~state:"1" "<html><body>content</body></html>" in
   Hunt_unit.contains r "content"
 
 let%test "inject: endpoint in output" =
-  let r = inject_html "<html><body></body></html>" in
+  let r = inject_html ~state:"1" "<html><body></body></html>" in
   Hunt_unit.contains r endpoint
 
 let%test "inject: empty body" =
-  let r = inject_html "" in
+  let r = inject_html ~state:"1" "" in
   Hunt_unit.contains r "<script>"

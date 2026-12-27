@@ -97,7 +97,7 @@ let serve runs warm =
     [ ("FENNEC_ENV", "development"); ("FENNEC_DEV_UI", "1"); ("FENNEC_PORT", string_of_int runs.port); ("FENNEC_WEB_ROOT", runs.dir ^ "/_build/browser/webroot"); ("FENNEC_SECRET", String.make 40 'x'); ("MONGO_URL", ":memory:");
       ("FENNEC_DEV_LIVERELOAD", "0") ]
   in
-  Serving.start runs.serving { folder = runs.dir; settings; files = Fennec_loop.Warm.server warm; settled = Fennec_loop.Warm.settled warm };
+  Serving.start runs.serving { folder = runs.dir; settings; its_own = []; files = Fennec_loop.Warm.server warm; settled = Fennec_loop.Warm.settled warm };
   let heard = Buffer.create 100 in
   until runs (fun () ->
       if Serving.is_starting runs.serving then None

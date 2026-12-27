@@ -22,6 +22,12 @@ val env_livereload : string
     onto a bundle that is still being written. *)
 val env_hold_reload : string
 
+val env_dev_state : string
+(** [FENNEC_DEV_STATE]: what {!Livereload} calls the state of the app that this server shows. *)
+
+val patch_frame : string
+(** The control-socket line that begins with this names a file with a {!Livereload_page} patch. *)
+
 (** The control-socket line that releases a held livereload greeting (see {!env_hold_reload}). *)
 val release_frame : string
 

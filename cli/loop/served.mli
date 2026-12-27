@@ -26,6 +26,7 @@ val renamed : t -> unit
 val waiting : t -> Unix.file_descr list
 
 type answer = {
+  sources : string list;  (** the modules that say something else to a browser, by their files in the project *)
   scripts : (string * string list option) list;
       (** those that are others now, by the names of their apps. With the texts of all modules that a page which has the old one is to run, in this order, to have the new one; [None]: it has to be loaded again *)
   sheets : string list;  (** the same of stylesheets *)

@@ -27,7 +27,7 @@ type job =
   | Make_entry of { page : string; turn : int }
   | Link of { page : string; turn : int } | Sheet of { page : string; turn : int }
 
-type answer = { scripts : (string * string list option) list; sheets : string list; files : string list; wrong : Side.wrong list; ms : float }
+type answer = { sources : string list; scripts : (string * string list option) list; sheets : string list; files : string list; wrong : Side.wrong list; ms : float }
 
 type t = {
   places : Side.places;
@@ -47,6 +47,7 @@ type t = {
   not_made : (string, Side.wrong) Hashtbl.t;
   made : (string, unit) Hashtbl.t; (* files of the web root that are not dune's *)
   seen : (string, float * int) Hashtbl.t;
+  mutable sources : string list;
   mutable scripts : (string * string list option) list;
   mutable sheets : string list;
   mutable files : string list;
@@ -147,7 +148,7 @@ let create (places : Side.places) ~ask ~browser =
   let table () = Hashtbl.create 16 in
   let t =
     { places; own; root = own / "webroot"; browser; libraries = List.map library (libraries_there places); pages = List.map page (scripts_there places); pool = Pool.create ~most:(max 2 (Domain.recommended_domain_count ()));
-      todo = table (); compiled_from = table (); restyle = table (); relink = table (); is_renamed = false; running = Hashtbl.create 16; changed = table (); not_made = table (); made = table (); seen = table (); scripts = []; sheets = []; files = []; since = None; turn = 0 }
+      todo = table (); compiled_from = table (); restyle = table (); relink = table (); is_renamed = false; running = Hashtbl.create 16; changed = table (); not_made = table (); made = table (); seen = table (); sources = []; scripts = []; sheets = []; files = []; since = None; turn = 0 }
   in
   Side.make_folder t.root;
   take_all t;
@@ -356,15 +357,18 @@ let heard_of_made_entry t name (ending : Pool.ending) =
     | _ -> ()
   end
 
+let about t name =
+  let modules = Side.modules t.browser in
+  let find library = Modules.find modules ~objects:(at t.places library.objects) ~name:(String.uncapitalize_ascii name) in
+  Option.map (Modules.about modules) (List.find_map find t.libraries)
+
+let source_of t name = match about t name with Some about when not about.is_folder -> Some (at t.places about.source) | _ -> None
+
 (* The script that a page has now, and its modules that have to run again: the changed ones, and those that use them, in the order of the page.
    Those are run in the page that is open. Only what draws can be run twice: a collection would be there two times. *)
 let again t page (script : Units.page) =
   let concerned = Hashtbl.create 16 in
-  let is_drawn name =
-    let find library = Modules.find (Side.modules t.browser) ~objects:(at t.places library.objects) ~name:(String.uncapitalize_ascii name) in
-    let draws id = let about = Modules.about (Side.modules t.browser) id in about.is_folder || Filename.extension about.source = ".mlx" in
-    Option.fold ~none:false ~some:draws (List.find_map find t.libraries)
-  in
+  let is_drawn name = match about t name with Some about -> about.is_folder || Filename.extension about.source = ".mlx" | None -> false in
   let is_entry name = String.starts_with ~prefix:"Dune__exe__" name in
   let one name =
     let its = units_of t name in
@@ -379,9 +383,9 @@ let on_page t page =
   let own = t.root / script_file page.name in
   let changed = List.filter_map (fun name -> if Hashtbl.mem page.has name then units_of t name else None) (List.of_seq (Hashtbl.to_seq_keys t.changed)) in
   if changed <> [] then begin
-    let script = Units.page (read own) in
+    let script = Units.page (read own) and is_first = not (List.mem_assoc page.name t.scripts) in
     if List.for_all (Units.put script) changed then begin
-      t.scripts <- (page.name, again t page script) :: List.remove_assoc page.name t.scripts;
+      t.scripts <- (page.name, if is_first then again t page script else None) :: List.remove_assoc page.name t.scripts;
       put t (script_file page.name) (Units.script script)
     end
     else Hashtbl.replace t.relink page.name ()
@@ -477,13 +481,15 @@ let rec step t =
   | Some since when Hashtbl.length t.running = 0 && Hashtbl.length t.todo = 0 && Hashtbl.length t.restyle = 0 ->
     if Hashtbl.length t.changed > 0 then begin
       List.iter (on_page t) t.pages;
+      t.sources <- List.filter_map (source_of t) (List.of_seq (Hashtbl.to_seq_keys t.changed)) @ t.sources;
       Hashtbl.reset t.changed;
       start_links t;
       step t
     end
     else begin
-      let answer = { scripts = t.scripts; sheets = t.sheets; files = t.files; wrong = List.of_seq (Hashtbl.to_seq_values t.not_made); ms = (Unix.gettimeofday () -. since) *. 1000. } in
+      let answer = { sources = List.sort_uniq compare t.sources; scripts = t.scripts; sheets = t.sheets; files = t.files; wrong = List.of_seq (Hashtbl.to_seq_values t.not_made); ms = (Unix.gettimeofday () -. since) *. 1000. } in
       t.since <- None;
+      t.sources <- [];
       t.scripts <- [];
       t.sheets <- [];
       t.files <- [];

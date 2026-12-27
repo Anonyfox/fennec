@@ -66,7 +66,7 @@ let settled (t : t) ~working_on =
   let modules = Side.modules t.server and concerned = table_of (concerned t working_on) in
   files t (fun id -> not (is_of_server modules id || Hashtbl.mem concerned id))
 
-let tests (t : t) which =
+let tests ?(whole = false) (t : t) which =
   let modules = Side.modules t.server in
   let is_test id = Program.has_tests modules id && not (is_of_server modules id) in
   let looked_at = match which with `All -> Modules.all modules | `Concerned_by files -> concerned t files in
@@ -78,6 +78,7 @@ let tests (t : t) which =
     let is_loaded = match which with
       (* the server itself would start *)
       | `All -> fun id -> not (is_of_server modules id)
+      | `Concerned_by _ when whole -> fun id -> not (is_of_server modules id)
       | `Concerned_by _ -> Hashtbl.mem (table_of (Program.with_needs modules ids)) in
     Some { files = files t is_loaded; only = (match which with `All -> [] | `Concerned_by _ -> List.map (fun (about : Modules.about) -> about.source) abouts); libraries }
   end

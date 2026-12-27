@@ -26,10 +26,10 @@ type tests = {
   libraries : (string * string) list;  (** those that have some of them: the name, and the folder in the project *)
 }
 
-val tests : t -> [ `All | `Concerned_by of string list ] -> tests option
+val tests : ?whole:bool -> t -> [ `All | `Concerned_by of string list ] -> tests option
 (** The tests of all modules that use one of these, by their [.cmo] files as {!answer} has them, and of these themselves. [None]: there are none.
     With [`Concerned_by] only what they need is loaded, so a module that has to be there without being named is missing: a test that fails has to be asked
-    again with everything there. *)
+    again with everything there: [whole]. *)
 
 val served : t -> Served.t
 (** What browsers get. It is told of each module that is compiled, and answers apart: a server need not wait for it. *)

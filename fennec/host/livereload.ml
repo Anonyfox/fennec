@@ -5,6 +5,7 @@
    control socket and the framework relays the frame here via [broadcast]:
 
      - "css"    -> stylesheet hot-swap (no reload)
+     - "patch …" -> the page takes over the modules that have changed (see Livereload_page)
      - anything -> full reload
 
    Backend reloads need no frame at all: when the CLI restarts the server the
@@ -42,7 +43,8 @@ let boot_id = lazy (
   Printf.sprintf "%d-%d-%d" (Unix.getpid ()) (int_of_float (Unix.gettimeofday () *. 1000.)) nonce)
 
 (* asked when it is needed: [fennec dev] loads this once, and forks it for each server *)
-let greeting () = "boot:" ^ Lazy.force boot_id
+let state () = match Sys.getenv_opt Dev_proto.env_dev_state with Some state when state <> "" -> state | _ -> Lazy.force boot_id
+let greeting () = "boot:" ^ state ()
 
 (* register a browser's livereload socket; returns an unregister thunk. We greet the client
    with our boot id so it only reloads on a genuine restart, not on every reconnect. *)
@@ -123,7 +125,7 @@ let paw (t : t) : Paw.t =
                  (fun (k, _) -> String.lowercase_ascii k <> "cache-control")
                  r.Http.headers
           in
-          { r with Http.body = Livereload_page.inject_html r.Http.body; headers }
+          { r with Http.body = Livereload_page.inject_html ~state:(state ()) r.Http.body; headers }
         else r)
 
 let%test "a branded error page (Status_pages, registered after) still gets the livereload script" =
@@ -131,4 +133,4 @@ let%test "a branded error page (Status_pages, registered after) still gets the l
   let c = Status_pages.make ~content_type:"text/html; charset=utf-8" ~render:(fun _ -> Some "<html><body>Sign in</body></html>") () c in
   let c = Conn.respond c { Http.status = 401; headers = []; body = "" } in
   let r = Conn.apply_before_send c (Option.get (Conn.resp c)) in
-  Hunt_unit.contains r.Http.body "Sign in" && Hunt_unit.contains r.Http.body Livereload_page.script_tag
+  Hunt_unit.contains r.Http.body "Sign in" && Hunt_unit.contains r.Http.body (Livereload_page.script_tag ~state:(state ()))

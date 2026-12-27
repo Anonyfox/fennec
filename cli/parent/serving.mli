@@ -16,7 +16,8 @@ val changed : t -> string list -> unit
 (** What a server is made of. *)
 type app = {
   folder : string;
-  settings : (string * string) list;
+  settings : (string * string) list;  (** when others come, everything is loaded again, for a module may have read them *)
+  its_own : (string * string) list;  (** those of this server alone, that nothing reads before it starts *)
   files : string list;  (** all that it loads, in their order *)
   settled : working_on:string list -> string list;  (** those of [files] that these have no effect on *)
 }

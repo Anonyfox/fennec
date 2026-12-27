@@ -1,0 +1,12 @@
+; An app that is being worked on: after a save its modules are compiled, the tests that it concerns run, the open pages change and the server is another one. Each of these
+; is a part of its own (../loop, ../parent); here is in what order they follow, and what of it a browser is told.
+
+(library
+ (name fennec_live)
+ (libraries unix fennec.host fennec_loop fennec_forks)
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))
