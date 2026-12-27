@@ -53,6 +53,8 @@ type t = {
   mutable files : string list;
   mutable since : float option;
   mutable turn : int;
+  mutable rests : float; (* since when *)
+  mutable next_scripts : (string * (int * Beforehand.t)) list; (* by the library: what makes its next module, and as which turn *)
 }
 
 let ( / ) = Filename.concat
@@ -153,10 +155,12 @@ let create (places : Side.places) ~picture ~ask ~browser =
   let page name = { name; link = command (at places (run / (name ^ ".bc.js"))); compile_entry = command (at places (compiled_entry name)); make_entry = command (at places (made_entry name)); has = Hashtbl.create 1; begins_with = ""; entry = None } in
   let table () = Hashtbl.create 16 in
   let t =
-    { places; own; root = own / "webroot"; picture; browser; libraries = List.map library (libraries_there places); pages = List.map page (scripts_there places); pool = Pool.create ~most:(max 2 (Domain.recommended_domain_count ()));
-      todo = table (); compiled_from = table (); restyle = table (); relink = table (); is_renamed = false; running = Hashtbl.create 16; changed = table (); not_made = table (); made = table (); seen = table (); sources = []; scripts = []; sheets = []; files = []; since = None; turn = 0 }
+    { places; own; root = own / "webroot"; picture; browser; libraries = List.map library (libraries_there places); pages = List.map page (scripts_there places); pool = Pool.create ~most:(max 2 (Domain.recommended_domain_count ())) ();
+      todo = table (); compiled_from = table (); restyle = table (); relink = table (); is_renamed = false; running = Hashtbl.create 16; changed = table (); not_made = table (); made = table (); seen = table (); sources = []; scripts = []; sheets = []; files = []; since = None; turn = 0; rests = 0.; next_scripts = [] }
   in
   Side.make_folder t.root;
+  (* one that was killed has left what it was at *)
+  Array.iter (fun name -> Side.remove (own / "new" / name)) (names_in (own / "new"));
   ignore (take_all t ~is_same:(fun _ _ _ -> true));
   write_shapes t;
   t
@@ -276,12 +280,46 @@ let is_running t job = Hashtbl.mem t.running job
 let turn_of = function Script { turn; _ } | Compile_entry { turn; _ } | Make_entry { turn; _ } | Link { turn; _ } | Sheet { turn; _ } -> turn
 let new_file t job = t.own / "new" / (string_of_int (turn_of job) ^ ".js")
 
-let begin_job t job ~folder words =
+let begin_job t job ~folder ?begun words =
   Side.make_folder (t.own / "new");
   Hashtbl.replace t.running job ();
-  Pool.start t.pool job ~folder words
+  Pool.start t.pool job ~folder ?begun words
 
 let next t = t.turn <- t.turn + 1; t.turn
+
+(* ---- a module of a component's library, beforehand ---- *)
+
+let copy_of turn t = t.own / "new" / (string_of_int turn ^ ".cmo")
+let gate_of turn t = t.own / "new" / (string_of_int turn ^ ".gate.js")
+let clear t = function Script { turn; _ } -> List.iter Side.remove [ copy_of turn t; gate_of turn t ] | Compile_entry _ | Make_entry _ | Link _ | Sheet _ -> ()
+
+let drop_next t library =
+  Option.iter (fun (_, waits) -> Beforehand.close waits) (List.assoc_opt library.objects t.next_scripts);
+  t.next_scripts <- List.remove_assoc library.objects t.next_scripts
+
+(* with a source map the text would say where the module was *)
+let can_be_prepared library = List.mem "--no-source-map" library.command.run
+
+let prepare t library =
+  Side.make_folder (t.own / "new");
+  let turn = next t in
+  let gate = gate_of turn t and cmo = copy_of turn t in
+  let words = script_command t library.command ~cmo ~into:(new_file t (Script { name = ""; turn })) in
+  let rec reads = function "--load-shape" :: file :: rest -> file :: reads rest | _ :: rest -> reads rest | [] -> [] in
+  let words_with_gate = List.concat_map (fun word -> if word = cmo then [ gate; cmo ] else [ word ]) words in
+  Option.iter
+    (fun waits -> t.next_scripts <- (library.objects, (turn, waits)) :: t.next_scripts)
+    (Beforehand.start ~folder:t.own ~gate ~reads:(List.hd words :: reads words) words_with_gate)
+
+(* The turn it was begun for, and it, when it is one for this. *)
+let prepared t library ~cmo =
+  match List.assoc_opt library.objects t.next_scripts with
+  | Some (turn, waits) when Beforehand.is_good waits ->
+    t.next_scripts <- List.remove_assoc library.objects t.next_scripts;
+    Side.link cmo (copy_of turn t);
+    Some (turn, Beforehand.go waits)
+  | Some _ -> drop_next t library; None
+  | None -> None
 
 let same_place a b =
   match (a, b) with
@@ -292,7 +330,7 @@ let same_place a b =
 (* what runs for the same is about something older *)
 let instead t job =
   Pool.stop t.pool (same_place job);
-  List.iter (fun other -> if same_place job other then Hashtbl.remove t.running other) (List.of_seq (Hashtbl.to_seq_keys t.running))
+  List.iter (fun other -> if same_place job other then (Hashtbl.remove t.running other; clear t other; Side.remove (new_file t other))) (List.of_seq (Hashtbl.to_seq_keys t.running))
 
 let wrong_with t key ~file (ending : Pool.ending) = Hashtbl.replace t.not_made key { Side.file; said = ending.said }
 
@@ -420,6 +458,7 @@ let heard_of_sheet t name (ending : Pool.ending) =
   end
 
 let heard t (job, ending) =
+  clear t job;
   if is_running t job then begin
     Hashtbl.remove t.running job;
     match job with Script { name; _ } -> heard_of_script t job name ending | Link { page; _ } -> heard_of_link t job page ending | Sheet { page; _ } -> heard_of_sheet t page ending
@@ -432,9 +471,10 @@ let start_scripts t =
     if Pool.has_room t.pool then begin
       Hashtbl.remove t.todo name;
       Hashtbl.replace t.compiled_from name (library, cmo);
-      let job = Script { name; turn = next t } in
+      let turn, begun = match prepared t library ~cmo with Some (turn, begun) -> (turn, Some begun) | None -> (next t, None) in
+      let job = Script { name; turn } in
       instead t job;
-      begin_job t job ~folder:t.own (script_command t library.command ~cmo ~into:(new_file t job))
+      begin_job t job ~folder:t.own ?begun (script_command t library.command ~cmo ~into:(new_file t job))
     end
   in
   List.iter one (List.of_seq (Hashtbl.to_seq t.todo))
@@ -466,7 +506,13 @@ let start_links t =
 let renamed t = begin_ t; t.is_renamed <- true
 
 let waiting t = Pool.waiting t.pool
+let close t = List.iter (drop_next t) t.libraries; Pool.close t.pool
 let is_working t = t.since <> None
+
+(* When nobody waits for the server either: whoever saves one component saves another one *)
+let prepare_next t =
+  if t.since = None && Unix.gettimeofday () -. t.rests > 0.3 then
+    List.iter (fun library -> if can_be_prepared library && not (List.mem_assoc library.objects t.next_scripts) then prepare t library) t.libraries
 
 let rec step t =
   List.iter (heard t) (Pool.ended t.pool);
@@ -489,9 +535,10 @@ let rec step t =
       t.scripts <- [];
       t.sheets <- [];
       t.files <- [];
+      t.rests <- Unix.gettimeofday ();
       Some answer
     end
-  | _ -> None
+  | _ -> prepare_next t; None
 
 (* ---- dune has the last word ---- *)
 

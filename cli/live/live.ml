@@ -127,7 +127,7 @@ let in_c (program : Program.t) =
   List.concat_map below program.stubs
 
 let is_broken parent = match Forks.state parent with Broken _ -> true | Loading | Ready -> false
-let close t = Forks.close t.parent
+let close t = Forks.close t.parent; Warm.close t.warm
 
 let start_parent (places : Side.places) ~instead_of (program : Program.t) =
   let ( let* ) = Result.bind in
@@ -152,7 +152,7 @@ let create (places : Side.places) ?known ~ask ~settings ~tell ?instead_of () =
   in
   let program = Warm.program warm in
   let* runner, parent, serving = match early with Some started -> started | None -> start_parent places ~instead_of program in
-  Option.iter stop_tests instead_of;
+  Option.iter (fun old -> stop_tests old; Warm.close old.warm) instead_of;
   let t =
     { places; warm; parent; runner; serving; tell; settings; saved = []; since = now (); is_wrong = false; is_stale = false; answers = []; styles = None; next = Shown; shown = Option.fold ~none:0 ~some:(fun old -> old.shown) instead_of; state = Option.fold ~none:0 ~some:(fun old -> old.state + 1) instead_of;
       is_up = false; heard = ""; number = Option.fold ~none:0 ~some:(fun old -> old.number) instead_of; has_ended = false; is_told_broken = false; untested = []; run = None; foundation = stamps (places.fennec :: program.ocamlc :: program.packages @ program.for_tests @ in_c program); archives = stamps (archives program); is_page_another = false; to_tell = []; is_awaited = false }
@@ -271,7 +271,9 @@ let step t =
     | Some answer ->
       t.is_wrong <- answer.wrong <> [];
       is_changed t answer.server;
-      Compiled answer :: (if t.is_wrong || Warm.is_behind t.warm then [] else test t)
+      (* the server takes longest, so nothing is done before it is asked for *)
+      let served = if t.is_stale then settle t else [] in
+      (Compiled answer :: served) @ (if t.is_wrong || Warm.is_behind t.warm then [] else test t)
   in
   Option.iter (fun answer -> t.answers <- answer :: t.answers) (Served.step (pages t));
   let served = settle t in

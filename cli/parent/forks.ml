@@ -131,11 +131,11 @@ let listen t ~keep sockets =
 
 let tell_visitors t text = ask t (Answer text)
 
-let fork t ~folder ~settings files =
+let fork t ?(after = []) ~folder ~settings files =
   t.last <- t.last + 1;
   let fork = { number = t.last; pid = None; line = None; heard = Buffer.create 256; ended = None; is_over = false; is_unwanted = false; until = None } in
   Hashtbl.replace t.forks fork.number fork;
-  (match t.state with Broken why -> broken t why | Loading | Ready -> ask t (Fork { number = fork.number; folder; settings; files }));
+  (match t.state with Broken why -> broken t why | Loading | Ready -> ask t (Fork { number = fork.number; folder; settings; files; after = List.map (fun other -> other.number) after }));
   fork
 
 (* how long a fork may take to end by itself: a server lets those go who are waiting for an answer *)

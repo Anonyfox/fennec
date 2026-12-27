@@ -26,6 +26,8 @@ val compiled : t -> string list -> unit
 val renamed : t -> unit
 (** A page or an app has come or gone, or says something else of itself, and all is compiled. *)
 
+val close : t -> unit
+
 val waiting : t -> Unix.file_descr list
 
 type answer = {

@@ -2,7 +2,7 @@
 
 (library
  (name fennec_loop)
- (libraries unix fennec.layout fennec_plumbing fur.tools)
+ (libraries unix fennec.layout fennec_plumbing fur.tools fur.copies)
  (inline_tests
   (backend hunt.ppx))
  (preprocess

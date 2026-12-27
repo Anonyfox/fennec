@@ -6,10 +6,14 @@
 
 open Cmo_format
 
-type piece = {
+type edges = {
   name : int;
   needs : int list;  (** the modules that have to have been run before it *)
   interfaces : (int * int) array;  (** what it was compiled against: a module, and which interface of it *)
+}
+
+type piece = {
+  edges : edges;
   code : Meta.bytecode;
   run : Meta.closure;
 }
@@ -74,7 +78,7 @@ let link_unit file (unit : compilation_unit) =
   let code, run = Meta.reify_bytecode code events None in
   let needs = List.sort_uniq compare (unit.cu_required_compunits @ Symtable.required_compunits unit.cu_reloc) in
   let needs = List.filter_map (fun (Compunit other) -> if other = name then None else Some (number other)) needs in
-  { name = number name; needs; interfaces = Array.of_list (interfaces unit.cu_imports); code; run }
+  { edges = { name = number name; needs; interfaces = Array.of_list (interfaces unit.cu_imports) }; code; run }
 
 let said = function
   | Symtable.Error why -> Format.asprintf "%a" Symtable.report_error why
@@ -111,25 +115,38 @@ let forget path =
   Option.iter (List.iter (fun piece -> Meta.release_bytecode piece.code)) (Hashtbl.find_opt linked path);
   Hashtbl.remove linked path
 
+(* What was found to fit: a server and some tests, as they are and as they were. Hardly any save changes one of the edges, and to look at all of those of a large app
+   takes ten milliseconds. *)
+let fitting = ref []
+
 (* run here, so every copy has it *)
 let load path =
-  let run piece = ignore (piece.run ()); have piece.name; Array.iter mean piece.interfaces in
+  fitting := [];
+  let run piece = ignore (piece.run ()); have piece.edges.name; Array.iter mean piece.edges.interfaces in
   let pieces = link path in
   try List.iter run pieces with why -> raise (Does_not_fit (Printf.sprintf "%s: %s" path (Printexc.to_string why)))
 
-(* ---- in a copy ---- *)
-
 (* A module that was compiled against another one than is there would read what is somewhere else in memory. *)
-let check pieces =
+let look_at all_edges =
   let all = Hashtbl.length numbers + 1 in
   let there = Bytes.cat !there (Bytes.make (max 0 (all - Bytes.length !there)) '\000') and meant = Array.append !meant (Array.make (max 0 (all - Array.length !meant)) 0) in
   let wrong name why = raise (Does_not_fit (!names.(name) ^ " " ^ why)) in
-  let look piece =
-    Array.iter (fun (name, interface) -> if meant.(name) = 0 then meant.(name) <- interface else if meant.(name) <> interface then wrong piece.name ("was compiled against another " ^ !names.(name))) piece.interfaces;
-    List.iter (fun name -> if Bytes.get there name = '\000' then wrong piece.name ("needs " ^ !names.(name) ^ ", which is not there")) piece.needs;
-    if Bytes.get there piece.name <> '\000' then wrong piece.name "is there already";
-    Bytes.set there piece.name '\001'
+  let look one =
+    Array.iter (fun (name, interface) -> if meant.(name) = 0 then meant.(name) <- interface else if meant.(name) <> interface then wrong one.name ("was compiled against another " ^ !names.(name))) one.interfaces;
+    List.iter (fun name -> if Bytes.get there name = '\000' then wrong one.name ("needs " ^ !names.(name) ^ ", which is not there")) one.needs;
+    if Bytes.get there one.name <> '\000' then wrong one.name "is there already";
+    Bytes.set there one.name '\001'
   in
-  List.iter look pieces
+  List.iter look all_edges
+
+let check pieces =
+  let edges = List.map (fun piece -> piece.edges) pieces in
+  let same a b = a == b || (a.name = b.name && a.needs = b.needs && a.interfaces = b.interfaces) in
+  let are_same others = List.compare_lengths others edges = 0 && List.for_all2 same others edges in
+  let others = List.filter (fun others -> not (are_same others)) !fitting in
+  if List.compare_lengths others !fitting = 0 then look_at edges;
+  fitting := edges :: List.filteri (fun i _ -> i < 3) others
+
+(* ---- in a copy ---- *)
 
 let run pieces = List.iter (fun piece -> ignore (piece.run ())) pieces

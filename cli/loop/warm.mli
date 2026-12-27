@@ -45,6 +45,9 @@ val needs : t -> string -> string list
 val served : t -> Served.t
 (** What browsers get. It is told of each module that is compiled, and answers apart: a server need not wait for it. *)
 
+val close : t -> unit
+(** Whoever has made one ends what it has started. *)
+
 val waiting : t -> Unix.file_descr list
 (** Of the compiler. {!Served.waiting} is beside it. *)
 

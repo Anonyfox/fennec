@@ -47,8 +47,8 @@ val tell_visitors : t -> string option -> unit
 
 type fork
 
-val fork : t -> folder:string -> settings:(string * string) list -> string list -> fork
-(** The modules of these files are run in their order. *)
+val fork : t -> ?after:fork list -> folder:string -> settings:(string * string) list -> string list -> fork
+(** The modules of these files are run in their order, the last one when those before it, [after], have ended. *)
 
 val pid : fork -> int option
 (** Once it has begun. *)

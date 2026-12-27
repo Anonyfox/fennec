@@ -8,7 +8,7 @@ let program_by (places : Side.places) rules = Program.derive (Recipe.rules ~root
 
 let create (places : Side.places) ?known ~ask () =
   let picture = Picture.create ~root:places.root ~home:places.home in
-  let pool = Pool.create ~most:cores in
+  let pool = Pool.create ~standing:(Standing.create ()) ~most:cores () in
   (* Dune is asked once for all, by the first who has to ask. It speaks of both sides, so the second one finds there what it needs. *)
   let rules = ref (Option.value known ~default:"") in
   let ask targets =
@@ -114,6 +114,7 @@ let users t file = related t file ~by:Program.concerned
 let needs t file = related t file ~by:Program.with_needs
 
 let waiting t = Pool.waiting t.pool
+let close t = Pool.close t.pool; Served.close t.served
 let is_working t = t.since <> None
 let is_behind t = t.is_behind
 

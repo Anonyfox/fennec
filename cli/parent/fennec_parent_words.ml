@@ -6,6 +6,7 @@ type fork = {
   folder : string;  (** where it runs *)
   settings : (string * string) list;  (** its environment, beside the parent's own *)
   files : string list;  (** what it runs, in this order. The last one may stay as long as it wants: a server does *)
+  after : int list;  (** the last one is run when these forks have ended *)
 }
 
 type request =

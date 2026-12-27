@@ -81,6 +81,7 @@ let () =
     Loop.read out
   in
   let warm = Fennec_loop.Warm.create places ~ask () in
+  at_exit (fun () -> Fennec_loop.Warm.close warm);
   Printf.printf "ready after %.0f ms\n%!" ((Unix.gettimeofday () -. begun) *. 1000.);
   let number = ref (int_of_float (Unix.time ()) mod 100_000 * 100) in
   let served = Fennec_loop.Warm.served warm in

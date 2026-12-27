@@ -91,7 +91,8 @@ let () =
   (* ---- one that somebody has typed ---- *)
   Loop.write dir files;
   let loop = Loop.start ~fennec:!fennec ~dir ~port:!port () in
-  Fun.protect ~finally:(fun () -> Loop.stop loop; Loop.write dir files) @@ fun () ->
+  (* [exit] would not wait for what is behind it *)
+  at_exit (fun () -> Loop.stop loop; Loop.write dir files);
   rounds "an edit, and what came of it" 120. ~is_right:(fun said -> has said "tests") (fun i ->
       let file, text = changed (i mod !areas) "component, text" in
       call (edit ~session:"A" file) (fun () -> save file text));

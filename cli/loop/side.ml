@@ -17,7 +17,7 @@ type t = {
   libraries : string list; (* those that this side has, by their folders of compiled modules *)
   modules : Modules.t;
   work : Work.t;
-  env : string array;
+  settings : (string * string) list; (* of whatever runs *)
   recipes : (kind, recipes) Hashtbl.t;
   steps : (int, step list) Hashtbl.t; (* what is left of a job that runs, by its turn *)
   keys : (int, string) Hashtbl.t; (* what a job's outcome is kept by *)
@@ -209,12 +209,27 @@ let one_folder t name folders =
   Array.iter (fun file -> if not (Hashtbl.mem taken file) then remove (place / file)) before;
   place
 
-(* the packages: those of the app itself come before them, see [near] *)
+(* where OCaml's own interfaces are *)
+let standard : (string, string) Hashtbl.t = Hashtbl.create 1
+
+let standard_of compiler =
+  match Hashtbl.find_opt standard compiler with
+  | Some folder -> folder
+  | None ->
+    let from = Unix.open_process_args_in compiler [| compiler; "-where" |] in
+    let folder = String.trim (In_channel.input_all from) in
+    if Unix.close_process_in from <> WEXITED 0 then failwith (compiler ^ " -where: it does not say");
+    Hashtbl.replace standard compiler folder;
+    folder
+
+let compiler_of (recipe : Recipe.t) = match recipe.compile with Word program :: _ -> program | _ -> "ocamlc"
+
+(* The packages, and OCaml's own with them: one folder less to look into. Those of the app itself come before them, see [near]. *)
 let folders t number (recipe : Recipe.t) =
   let others = List.filter (fun folder -> not (List.mem folder t.libraries)) recipe.visible in
   let whole folder = if Filename.is_relative folder then of_dune t folder else folder in
   let name what = Printf.sprintf ".libraries/%s%d" what number in
-  (if others = [] then [] else [ "-I"; one_folder t (name "visible") (List.map whole others) ])
+  [ "-nostdlib"; "-I"; one_folder t (name "visible") (List.map whole others @ [ standard_of (compiler_of recipe) ]) ]
   @ if recipe.hidden = [] then [] else [ "-H"; one_folder t (name "hidden") (List.map whole recipe.hidden) ]
 
 let key (about : Modules.about) file : kind = (about.objects, Filename.extension file, about.interface <> None)
@@ -244,13 +259,11 @@ let create places ~picture ~context ~is_there ~known ~ask ~pool =
   (* the routes name all pages, which nobody knows before they are compiled once *)
   let takes id = match Hashtbl.find_opt took id with Some seconds -> seconds | None -> 0.02 +. (0.0002 *. float (List.length (Modules.needs modules id))) in
   (* dune names the folder it builds in like this, so that nothing says where that was *)
-  let map = "BUILD_PATH_PREFIX_MAP" in
-  let others = List.filter (fun set -> not (String.starts_with ~prefix:(map ^ "=") set)) (Array.to_list (Unix.environment ())) in
-  let env = Array.of_list ((map ^ "=/workspace_root=" ^ own) :: others) in
+  let settings = [ ("BUILD_PATH_PREFIX_MAP", "/workspace_root=" ^ own) ] in
   let is_here (library : Shape.library) = is_there && ((not library.server_only) || context = "default") && Sys.file_exists (places.dune / context / at places.home library.objects) in
   let libraries = List.filter_map (fun (library : Shape.library) -> if is_here library then Some (at places.home library.objects) else None) Shape.libraries in
   let t =
-    { places; picture; context; pool; env; libraries; modules; work = Work.create ~looks ~takes modules; recipes = table (); steps = table (); keys = table (); kept = table (); kept_since = Queue.create (); prepared = table (); stale = table (); named = table (); interfaces = table (); making = table (); not_made = table (); signatures = table (); near = table (); apart = table (); unwritten = table (); took; began = table (); interfaces_begun = table (); touched = table ();
+    { places; picture; context; pool; settings; libraries; modules; work = Work.create ~looks ~takes modules; recipes = table (); steps = table (); keys = table (); kept = table (); kept_since = Queue.create (); prepared = table (); stale = table (); named = table (); interfaces = table (); making = table (); not_made = table (); signatures = table (); near = table (); apart = table (); unwritten = table (); took; began = table (); interfaces_begun = table (); touched = table ();
       made = []; seen = table (); is_renamed = false; accepted = table (); looks = Hashtbl.create 256 }
   in
   (* Of an earlier time: whatever is not there is taken from dune when it is needed. What is dune's still, and would be linked again below, stays. *)
@@ -298,7 +311,11 @@ let create places ~picture ~context ~is_there ~known ~ask ~pool =
     kinds;
   (* the ppx of the browser's side stands in the folder of the server's *)
   let ppx = places.own / "default" / ".ppx" in
-  if not (Sys.file_exists ppx) then (make_folder (Filename.dirname ppx); Unix.symlink (places.dune / "default" / ".ppx") ppx);
+  let dunes = places.dune / "default" / ".ppx" in
+  (* it may be there of another build folder *)
+  if (try Unix.readlink ppx <> dunes with Unix.Unix_error _ -> true) then (make_folder (Filename.dirname ppx); remove ppx; Unix.symlink dunes ppx);
+  let begin_ = function Some (Recipe.Word program :: _) -> Pool.begin_ pool ~folder:own program | _ -> () in
+  Hashtbl.iter (fun _ { recipe; _ } -> begin_ recipe.pre; begin_ recipe.ppx) t.recipes;
   mirror t;
   List.iter (fun file -> let path = at places.home file in if Sys.file_exists (of_dune t path) then link (of_dune t path) (there t path)) [ Fennec_layout.Facts.side_file; Shape.facts ];
   t
@@ -449,7 +466,7 @@ let prepare t (job : Work.job) (about : Modules.about) =
     Hashtbl.replace t.prepared (Recipe.prepared file) ();
     remove prepared;
     let fill words = fill about file folders words in
-    let compiler = match recipe.compile with Word program :: _ -> program | _ -> "ocamlc" in
+    let compiler = compiler_of recipe in
     match recipe.ppx with
     (* the interface of a program, which dune writes: it has nothing in it *)
     | None when not about.is_folder -> fetch t file; []
@@ -628,7 +645,7 @@ let go_on t (job : Work.job) about =
   match (Hashtbl.find_opt t.steps job.turn, job.what) with
   | Some ({ words; output } :: _), what ->
     if what = Compile then (write_for t job.id; if not (Hashtbl.mem t.began job.turn) then Hashtbl.replace t.began job.turn (Unix.gettimeofday ()));
-    Pool.start t.pool (t.context, job) ~folder:(t.places.own / t.context) ~env:t.env ?output words
+    Pool.start t.pool (t.context, job) ~folder:(t.places.own / t.context) ~settings:t.settings ?output words
   | _, Prepare -> finish_prepare t job about
   | _, Compile ->
     let made = if about.is_folder then in_place t about else made_apart t about in
