@@ -5,6 +5,9 @@
 type ctx
 
 (** [sent] is what somebody has submitted, if this is the answer to it. *)
+val told : Sift.error list -> Sift.error list
+(** In the language of whoever fills in the form. *)
+
 val ctx : ?sent:(string * string) list -> ?flash:string -> ?alert:string -> ?errors:Sift.error list -> unit -> ctx
 
 (** The flash banner: the notice ([p.flash]) and the alert ([p.flash.alert], [role="alert"]); empty

@@ -215,7 +215,19 @@ module Make (R : Fennec_pulse.Reactive.REACTIVE) = struct
       let remote_ip = Paw.Conn.remote_ip c in
       (* a failure goes where the endpoint logs its requests *)
       let log = Paw.Conn.access_sink c in
-      Paw.Websocket.make ?origins path (fun ch -> serve ?user_id ?login_session ?remote_ip ?log ch) c
+      let talk ch = serve ?user_id ?login_session ?remote_ip ?log ch in
+      (* what a method says to a page is in the language of that page, which it names when it connects *)
+      let talk =
+        match Fennec_translations.all () with
+        | [ _ ] -> talk
+        | _ ->
+          let lang = Fennec_translations.of_conn c in
+          fun ch ->
+            talk ch;
+            let hears = ch.Ws.on_text in
+            ch.Ws.on_text <- (fun raw -> Fennec_translations.during lang (fun () -> hears raw))
+      in
+      Paw.Websocket.make ?origins path talk c
 end
 
 (* The tests speak to the whole of it as a browser would: they hand [serve] a channel whose ends they hold, put frames in on one

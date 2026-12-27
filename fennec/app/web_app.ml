@@ -1,6 +1,8 @@
+module Translations = Fennec_translations
+
 type answer = { on : string; doc : string option; takes : int option; run : Paw.t }
 type page = Drawn of Who.t | Page of Who.t * (string -> Paw.t) | Address of Who.t * answer list
-type t = { name : string; mount : Fur.Mount.t option; layout : Who.t; login : string option; wrong : (status:int -> why:string -> Fur.Router.page) option; styles : string; live : bool; files : string list; pages : (string * page) list }
+type t = { name : string; mount : Fur.Mount.t option; layout : Who.t; lang : unit -> string option; login : string option; wrong : (status:int -> why:string -> Fur.Router.page) option; styles : string; live : bool; files : string list; pages : (string * page) list }
 
 let addresses app = List.filter_map (function at, Address _ -> Some at | _ -> None) app.pages
 
@@ -144,16 +146,22 @@ let add ?head ?(also = []) apps endpoint =
     (match on with "post" -> Paw.post ?body | "put" -> Paw.put ?body | "delete" -> Paw.delete ?body | "patch" -> Paw.patch ?body | _ -> Paw.get) ?doc pattern run
   in
   let login app = match app.login with None -> List.find_map (fun app -> app.login) apps | its_own -> its_own in
-  let inside app who serve = Who.inside ~layout:app.layout ~login:(login app) who (guarded serve) in
+  let inside app who serve =
+    let asked = Who.inside ~layout:app.layout ~login:(login app) who (guarded serve) in
+    let lang () = Fennec_fur_handler.Drawing.aside app.lang in
+    fun conn -> Translations.of_app conn lang; asked conn
+  in
   let page app endpoint = function
     | pattern, Page (who, serve) ->
       let serve = Who.further_in who (serve pattern) in
-      Paw.form ?body:(Who.body who) pattern (inside app who (fun conn -> match serve conn with conn -> conn | exception Fur.Missing when is_looked_at conn -> not_there conn)) endpoint
+      Paw.form ?body:(Who.body who) pattern (inside app who (fun conn ->
+        match if Translations.is_there conn then serve conn else raise Fur.Missing with conn -> conn | exception Fur.Missing when is_looked_at conn -> not_there conn)) endpoint
     | pattern, Address (who, answers) ->
       List.fold_left (fun endpoint answer -> address pattern { answer with run = inside app who (Who.further_in who answer.run) } endpoint) endpoint answers
     (* it stands here only to come before a pattern that would take its address, and leaves the answer to its app *)
     | pattern, Drawn who -> (
-      let endpoint = Paw.get pattern (inside app who (ask_of_drawn who)) endpoint in
+      let ask = ask_of_drawn who in
+      let endpoint = Paw.get pattern (inside app who (fun conn -> if Translations.is_there conn then ask conn else not_there conn)) endpoint in
       match Who.actions who with
       | None -> endpoint
       | Some actions -> Paw.post ?body:(Who.body who) pattern (inside app who (Who.further_in who (Who.before who (Fennec_web.Form.does ~on:`Its_page ~actions)))) endpoint)
@@ -177,7 +185,7 @@ let%fixture app ?(base = "") ?(static = true) ?(layout = Who.anybody) ?login nam
   let router = List.fold_left (fun router (pattern, serve) -> match serve with
     | Drawn _ -> Fur.Router.page pattern (fun () () -> Fur.text (name ^ " shows " ^ Fur.pathname ())) router
     | _ -> Fur.Router.elsewhere pattern router) router pages in
-  { name; layout; login; wrong = None; styles = ""; live = not static; files = []; pages = List.map (fun (pattern, serve) -> ((if pattern = "/" && base <> "" then base else base ^ pattern), serve)) pages;
+  { name; layout; lang = (fun () -> None); login; wrong = None; styles = ""; live = not static; files = []; pages = List.map (fun (pattern, serve) -> ((if pattern = "/" && base <> "" then base else base ^ pattern), serve)) pages;
     mount = Some { base; root = (fun () () -> Fur.outlet ()); router; document = (fun ctx -> Fur.raw ctx.body); app = name; static } }
 
 let%fixture on ?doc on run = { on; doc; takes = None; run }

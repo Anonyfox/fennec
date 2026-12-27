@@ -1,0 +1,7 @@
+; The language of a page: what stands beside its script.
+
+(library
+ (name fennec_texts_browser)
+ (public_name fennec.texts.browser)
+ (modes byte)
+ (libraries fennec.texts fur fur.platform.browser js_of_ocaml-compiler.runtime))

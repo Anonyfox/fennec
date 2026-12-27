@@ -15,6 +15,8 @@
   fur
   fur.server
   fennec.mail
+  fennec.texts
+  fennec.texts.server
   fennec.web
   fennec.pwa
   fennec.pulse.sift

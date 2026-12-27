@@ -1,0 +1,11 @@
+; What an app says, in the language of whoever reads it. Both sides have it, and it needs nothing: where the translations are is told to it.
+
+(library
+ (name fennec_texts)
+ (public_name fennec.texts)
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

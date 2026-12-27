@@ -1,0 +1,12 @@
+; Which language a request is answered in, and the translations of all of them.
+
+(library
+ (name fennec_translations)
+ (public_name fennec.texts.server)
+ (libraries fennec.texts fur paw eio)
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

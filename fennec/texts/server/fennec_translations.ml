@@ -1,0 +1,197 @@
+module Conn = Paw.Conn
+
+type texts = (string, string array) Hashtbl.t
+type file = { lang : string; form : int -> int; packed : string; texts : texts option Atomic.t }
+
+let written_in = ref "en"
+let files : file list ref = ref []
+
+let unpack packed : texts =
+  let entries = String.split_on_char '\000' packed in
+  let texts = Hashtbl.create (List.length entries) in
+  List.iter
+    (fun entry ->
+      match String.index_opt entry '\001' with
+      | Some i -> Hashtbl.replace texts (String.sub entry 0 i) (Array.of_list (String.split_on_char '\002' (String.sub entry (i + 1) (String.length entry - i - 1))))
+      | None -> ())
+    entries;
+  texts
+
+(* Made when somebody reads that language for the first time. Two who do so at once both make it, and one of them is kept *)
+let texts_of file =
+  match Atomic.get file.texts with
+  | Some texts -> texts
+  | None -> let texts = unpack file.packed in Atomic.set file.texts (Some texts); texts
+
+let all () = !written_in :: List.filter (( <> ) !written_in) (List.map (fun file -> file.lang) !files)
+let has_texts lang = List.exists (fun file -> file.lang = lang) !files
+let is_one lang = lang = !written_in || has_texts lang
+(* whether a visitor has a choice *)
+let several () = List.exists (fun file -> file.lang <> !written_in) !files
+
+(* what a browser asks for, the best first, among what there is. de-AT is happy with de, and pt with pt-BR *)
+let asked_for header =
+  let one part =
+    match List.map String.trim (String.split_on_char ';' part) with
+    | [] | "" :: _ -> None
+    | lang :: more ->
+      let weight = List.find_map (fun it -> if String.starts_with ~prefix:"q=" it then float_of_string_opt (String.sub it 2 (String.length it - 2)) else None) more in
+      Some (String.lowercase_ascii lang, Option.value weight ~default:1.)
+  in
+  let wanted = List.stable_sort (fun (_, a) (_, b) -> compare b a) (List.filter (fun (_, weight) -> weight > 0.) (List.filter_map one (String.split_on_char ',' header))) in
+  let first lang = List.hd (String.split_on_char '-' lang) in
+  let there = List.map (fun lang -> (String.lowercase_ascii lang, lang)) (all ()) in
+  let find (lang, _) =
+    match List.assoc_opt lang there with Some _ as found -> found | None -> List.find_map (fun (low, there) -> if first low = first lang then Some there else None) there
+  in
+  List.find_map find wanted
+
+let app_says : (unit -> string option) Paw.Assigns.key = Paw.Assigns.key "fennec.lang.app"
+let chosen : string Paw.Assigns.key = Paw.Assigns.key "fennec.lang"
+let of_app conn says = ignore (Conn.assign conn app_says says)
+let cookie = "lang"
+let in_the_address conn = if not (several ()) then None else Conn.path_param conn "lang"
+let is_there conn = match in_the_address conn with Some lang -> is_one lang | None -> true
+
+let differs_by_visitor conn =
+  let vary (answer : Paw.Http.response) = { answer with headers = Paw.Headers.add answer.headers "vary" "Accept-Language, Cookie" } in
+  ignore (Conn.before_send conn vary)
+
+let of_the_visitor conn =
+  if not (several ()) then !written_in
+  else begin
+    differs_by_visitor conn;
+    let first_there = List.find_map (fun said -> match said with Some lang when is_one lang -> Some lang | _ -> None) in
+    match first_there [ Conn.query conn "lang"; Conn.cookie conn cookie; Option.bind (Conn.req_header conn "accept-language") asked_for ] with Some lang -> lang | None -> !written_in
+  end
+
+let choose conn =
+  match in_the_address conn with
+  | Some lang when is_one lang -> lang
+  | _ -> ( match Option.bind (Conn.get conn app_says) (fun says -> says ()) with Some lang -> lang | None -> of_the_visitor conn)
+
+let of_conn conn =
+  match Conn.get conn chosen with
+  | Some lang -> lang
+  | None -> let lang = choose conn in ignore (Conn.assign conn chosen lang); lang
+
+let said : string option Eio.Fiber.key = Eio.Fiber.create_key ()
+let said_without_eio = ref None
+let of_fiber () = match Eio.Fiber.get said with found -> Some found | exception Stdlib.Effect.Unhandled _ -> None
+
+let during lang f =
+  match of_fiber () with
+  | Some _ -> Eio.Fiber.with_binding said (Some lang) f
+  | None ->
+    let before = !said_without_eio in
+    said_without_eio := Some lang;
+    Fun.protect f ~finally:(fun () -> said_without_eio := before)
+
+let lang () =
+  match match of_fiber () with Some found -> Option.join found | None -> !said_without_eio with
+  | Some lang -> lang
+  | None -> ( match Conn.current () with Some conn -> of_conn conn | None -> !written_in)
+
+let file_of_now () = let now = lang () in List.find_opt (fun file -> file.lang = now) !files
+
+(* where nothing is translated nobody asks who reads *)
+let find key = if !files = [] then None else Option.bind (file_of_now ()) (fun file -> Hashtbl.find_opt (texts_of file) key)
+let form n = match file_of_now () with Some file -> file.form (abs n) | None -> 0
+let tell () =
+  Fennec_texts.source := { lang; all = all (); find; form };
+  Fur.Time.say := if !files = [] then Fun.id else Fennec_texts.known
+let () = tell ()
+
+let embed ~written_in:source several =
+  written_in := source;
+  files := List.map (fun (lang, form, packed) -> { lang; form; packed; texts = Atomic.make None }) several;
+  tell ()
+
+(* the address of the same page in another language, if the language stands in it *)
+let in_language conn lang =
+  Option.bind (Conn.route conn) (fun pattern ->
+      let names = String.split_on_char '/' pattern and here = String.split_on_char '/' (Conn.raw_path conn) in
+      let rec swap = function ":lang" :: _, _ :: rest -> Some (lang :: rest) | _ :: names, name :: rest -> Option.map (List.cons name) (swap (names, rest)) | _ -> None in
+      Option.map (String.concat "/") (swap (names, here)))
+
+let alternates conn =
+  if not (several ()) then []
+  else
+    let start = Conn.scheme conn ^ "://" ^ Option.value (Conn.req_header conn "host") ~default:(Conn.host conn) in
+    List.filter_map (fun lang -> Option.map (fun path -> (lang, start ^ path)) (in_language conn lang)) (all ())
+
+let without_lang conn =
+  let rest = List.filter (fun part -> part <> "lang" && not (String.starts_with ~prefix:"lang=" part)) (String.split_on_char '&' (Conn.query_string conn)) in
+  match List.filter (( <> ) "") rest with [] -> "" | rest -> "?" ^ String.concat "&" rest
+
+let keep conn =
+  match Conn.query conn "lang" with
+  | Some lang when Conn.meth conn = GET && several () && is_one lang && Conn.req_header conn "upgrade" = None && not (Conn.answered conn) ->
+    let conn = Conn.set_cookie conn cookie lang ~max_age:(365 * 24 * 3600) in
+    Conn.halt (Conn.redirect ~status:303 conn (Option.value (in_language conn lang) ~default:(Conn.raw_path conn) ^ without_lang conn))
+  | _ -> conn
+
+let to_its_language pattern conn =
+  let lang = of_the_visitor conn in
+  let swap name = if name = ":lang" then lang else name in
+  let query = match Conn.query_string conn with "" -> "" | query -> "?" ^ query in
+  Conn.redirect conn (String.concat "/" (List.map swap (String.split_on_char '/' pattern)) ^ query)
+
+let%fixture pack texts = String.concat "\000" (List.map (fun (key, forms) -> key ^ "\001" ^ String.concat "\002" forms) texts)
+
+let%fixture translated f =
+  let before = (!written_in, !files) in
+  let one_or_many n = if n = 1 then 0 else 1 in
+  embed ~written_in:"en" [ ("de", one_or_many, pack [ ("Cart", [ "Korb" ]); ("{n} item", [ "ein Ding"; "{n} Dinge" ]) ]); ("pt-BR", one_or_many, pack [ ("Cart", [ "Carrinho" ]) ]) ];
+  Fun.protect f ~finally:(fun () -> written_in := fst before; files := snd before; tell ())
+
+let%fixture conn ?(headers = []) ?(query = "") ?route ?(params = []) path =
+  let conn = Conn.make (Paw.Http.make_request ~meth:GET ~path ~query_string:query ~host:"shop.example" ~headers:(("host", "shop.example") :: headers) ()) in
+  Option.iter (Conn.set_route conn) route;
+  Conn.set_path_params conn params
+
+let%fixture reads conn = Conn.with_current conn (fun () -> Fennec_texts.say "Cart")
+
+let%test "the address says the language, then the app, then what was kept, then the browser" =
+  translated @@ fun () ->
+  let browser = [ ("accept-language", "fr, pt;q=0.9, de;q=0.8") ] and kept = [ ("cookie", "lang=de") ] in
+  let of_german_app c = of_app c (fun () -> Some "de"); c in
+  reads (conn "/") = "Cart" && reads (conn ~headers:browser "/") = "Carrinho" && reads (conn ~headers:(kept @ browser) "/") = "Korb"
+  && reads (of_german_app (conn ~headers:browser "/")) = "Korb"
+  && reads (of_german_app (conn ~headers:kept ~params:[ ("lang", "en") ] "/en")) = "Cart"
+  && reads (conn ~headers:[ ("cookie", "lang=xx") ] "/") = "Cart"
+
+let%test "what a browser asks for: the best first, and a country is happy with the language" =
+  translated @@ fun () ->
+  List.map asked_for [ "de-AT,de;q=0.9,en;q=0.8"; "en;q=0.1, PT-br"; "fr"; "de;q=0, en"; ""; ";;,q=" ] = [ Some "de"; Some "pt-BR"; None; Some "en"; None; None ]
+
+let%test "a mail to somebody else is in their language, and a number has its form" =
+  translated @@ fun () ->
+  Conn.with_current (conn "/") (fun () -> during "de" (fun () -> [ Fennec_texts.say "Cart"; Fennec_texts.count "{n} item" "{n} items" 1; Fennec_texts.count "{n} item" "{n} items" 2 ]))
+  = [ "Korb"; "ein Ding"; "{n} Dinge" ]
+
+let%test_unit "a link to ?lang=de keeps it, and leads to the same page" =
+  translated @@ fun () ->
+  let answer conn = match Conn.resp (keep conn) with Some { status = 303; headers; _ } -> (Option.get (Paw.Headers.get headers "location"), Option.value (Paw.Headers.get headers "set-cookie") ~default:"") | _ -> ("", "") in
+  let to_, kept = answer (conn ~query:"page=2&lang=de" "/products") in
+  Hunt_unit.check "the rest of the query stays" (to_ = "/products?page=2");
+  Hunt_unit.check "for a year" (Hunt_unit.contains kept "lang=de" && Hunt_unit.contains kept "31536000");
+  Hunt_unit.check "where the address has it, there" (fst (answer (conn ~query:"lang=de" ~route:"/s/:lang/about" ~params:[ ("lang", "en") ] "/s/en/about")) = "/s/de/about");
+  Hunt_unit.check "one that there is not" (answer (conn ~query:"lang=xx" "/") = ("", ""))
+
+let%test "an address without a language leads to the one of the visitor, and one with another word is no page" =
+  translated @@ fun () ->
+  (match Conn.resp (to_its_language "/s/:lang" (conn ~query:"a=1" ~headers:[ ("accept-language", "de") ] "/s")) with
+  | Some answer -> Paw.Headers.get answer.headers "location" = Some "/s/de?a=1"
+  | None -> false)
+  && is_there (conn ~params:[ ("lang", "de") ] "/de") && not (is_there (conn ~params:[ ("lang", "xx") ] "/xx"))
+
+let%test "a page has an address in each language" =
+  translated @@ fun () ->
+  alternates (conn ~route:"/:lang/about" ~params:[ ("lang", "de") ] "/de/about")
+  = [ ("en", "http://shop.example/en/about"); ("de", "http://shop.example/de/about"); ("pt-BR", "http://shop.example/pt-BR/about") ]
+  && alternates (conn ~route:"/about" "/about") = []
+
+let%test "a page that differs by its visitor says so to whoever keeps it, and one that does not says nothing" =
+  let vary conn = ignore (reads conn); Paw.Headers.get (Conn.apply_before_send conn (Paw.Http.text "")).headers "vary" in
+  vary (conn "/") = None && translated @@ fun () -> vary (conn "/") = Some "Accept-Language, Cookie" && vary (conn ~params:[ ("lang", "de") ] "/de") = None

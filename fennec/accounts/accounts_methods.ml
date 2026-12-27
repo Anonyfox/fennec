@@ -73,7 +73,7 @@ struct
   type invocation = R.invocation
 
   let bad_request reason = raise (R.Error { code = "400"; reason })
-  let forbidden reason = raise (R.Error { code = "403"; reason })
+  let forbidden reason = raise (R.Error { code = "403"; reason = Fennec_texts.known reason })
 
   (* a brute-force throttle hit: DDP error code ["429"] (Meteor's 'too-many-requests'), with the
      retry window in the reason so a client can back off intelligently. Deliberately uniform whether
@@ -84,7 +84,7 @@ struct
          {
            code = "429";
            reason =
-             Printf.sprintf "Too many attempts. Please try again in %d second%s." retry
+             Fennec_texts.known @@ Printf.sprintf "Too many attempts. Please try again in %d second%s." retry
                (if retry = 1 then "" else "s");
          })
 

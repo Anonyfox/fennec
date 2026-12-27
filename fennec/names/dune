@@ -5,6 +5,6 @@
  (name fennec_names)
  (public_name fennec.names)
  (modes byte native)
- (libraries fennec.bson fennec.pulse.sift fennec.pulse.live.client fennec.fur.form)
+ (libraries fennec.bson fennec.pulse.sift fennec.pulse.live.client fennec.fur.form fennec.texts)
  (flags
   (:standard -no-alias-deps)))

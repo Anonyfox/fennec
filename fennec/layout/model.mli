@@ -40,6 +40,7 @@ type t = {
   theme : bool;  (** whether there is a [web/theme.css] *)
   icons : string list;  (** those that a browser asks for, of [public/] *)
   islands : string list;
+  langs : string list;  (** the languages of [texts/], without the one that the code is written in *)
 }
 
 (** What a page is by what it has: a [load], a [submit], a [type t]. *)

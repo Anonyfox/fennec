@@ -97,6 +97,17 @@ let as_a_layout ~loc ~outermost ~within str =
     [%stri let outlet () = Fur.outlet ~within:[%e Ast_builder.Default.estring ~loc within] ()] :: str
 
 (* a file of an app, which is what its folder says *)
+(* its model reads what is sent. Without one it would be a `codec` that nobody has written *)
+let has_its_model str =
+  if (has "submit" str || has "load" str) && not (has "codec" str) then
+    List.iter
+      (fun item ->
+        match item.pstr_desc with
+        | Pstr_type (_, types) when List.exists (fun d -> d.ptype_name.txt = "t") types && not (List.exists (fun d -> List.exists (fun a -> a.attr_name.txt = "deriving") d.ptype_attributes) types) ->
+          Location.raise_errorf ~loc:item.pstr_loc "fennec: the `t` of a page crosses the wire, and its model says how: type t = { … } [@@@@deriving model]"
+        | _ -> ())
+      str
+
 let agrees_with_the_facts ~loc (facts : Facts.t) ~page str =
   if List.assoc_opt page facts.asks <> Unproved.asked str then
     Location.raise_errorf ~loc "fennec: write `let access` at the beginning of a line, with nothing but its arguments in front of the `=`: it is read before the layout is compiled"
@@ -127,6 +138,7 @@ let file_of_app str =
     (match place with Made | Server | Seed | Page _ -> () | _ -> App.refuse_a_name_in_reach ~loc str);
     if place <> Migration then Start_file.refuse_elsewhere str;
     Misspelt.refuse_attributes str;
+    let str = Text_call.lower str in
     Misspelt.refuse ~known:(names_of place) str;
     (match place with
     | Made -> str
@@ -157,6 +169,7 @@ let file_of_app str =
       if markup && not (has "view" str || has "make" str) then
         told (Error (if is_layout then "a layout says what stands around its pages: let view = <main>{outlet ()}</main>" else "a page says what it shows: let view = <main>…</main>"));
       let says name = has name str in
+      has_its_model str;
       if markup && not is_layout then told (Facts.agree facts ~page ~loads:(says "load") ~submits:(says "submit") ~crosses:(List.exists defines_t str));
       (* a page that is live by itself is so also in an app that is not *)
       if browser && ((List.mem app facts.static && not (List.mem page facts.live)) || not markup) then []
@@ -173,6 +186,7 @@ let file_of_app str =
         let kind = if List.mem page facts.live then Page_of { live = true; at; chrome } else if List.mem page facts.plain then Page_of { live = false; at; chrome } else Component in
         if outermost then told (says_who ~what:"the layout of an app" str);
         if is_layout then agrees_with_the_facts ~loc facts ~page str;
+        let lang = if outermost && not browser then [ App.lang str ] else [] in
         let str = if is_layout then as_a_layout ~loc ~outermost ~within:(Fur_tools.Routes.pattern (List.filteri (fun i _ -> i < List.length segments - 1) segments)) str else has_no_outlet str in
         let takes_the_proof = kind = Component && file <> Model.error && List.exists (fun item -> Tree.defines "view" item && is_a_function item) str in
         if takes_the_proof && not (List.mem app facts.static) then
@@ -210,9 +224,14 @@ let file_of_app str =
               guard @ lower_file ~browser kind str
             | _ -> lower_file ~browser kind (in_place ~at str)
         in
-        App.open_fur (App.open_names (App.uncover facts str)) @ unproved)
+        App.open_fur (App.open_names (App.uncover facts (lang @ str))) @ unproved)
 
-let impl str = if !in_an_app then file_of_app str else open_names (lower_file ~browser:false Component str)
+let of_app str =
+  let made = file_of_app str in
+  Text_call.refuse_at_the_start made;
+  made
+
+let impl str = if !in_an_app then of_app str else open_names (lower_file ~browser:false Component (Text_call.lower str))
 
 let intf signature =
   if !in_an_app then App.interface signature else Fennec_pulse_sift_ppx_rules.App_names.open_intf signature
@@ -672,6 +691,7 @@ let%test "a function that is written in the old way, or that lacks something, is
     (fun (text, that) -> let told = one_line (of_app index ~browser:false text) in (is_refused told && Hunt_unit.contains told that) || (Printf.eprintf "%s\n%s\n" text told; false))
     [
       ("let load conn = render 1\nlet view n = Fur.text n", "`load` gets the connection by its name, ~conn");
+      ("type t = { n : int }\nlet view () f = Fur.text f\nlet submit () (t : t) = again []", "type t = { … } [@@deriving model]");
       (form ^ "let view () f = Fur.text f\nlet submit _conn (t : t) = again []", "`submit` gets the connection by its name");
       (form ^ "let view () f = Fur.text f\nlet submit (t : t) = again []", "let submit () (t : t) =");
       (form ^ "let view f = Fur.text f\nlet submit () (t : t) = again []", "let view () (f : Form.ctx) =");
@@ -706,7 +726,7 @@ let%test "a page called like something else covers it for nobody" =
 
 let%test "what the outermost layout says of its app is not a part of what is drawn" =
   let text = of_app "web/apps/shop/layout.mlx" ~browser:false {|let access = public let base = "/s" let static = true let lang = "de" let view = outlet ()|} in
-  Hunt_unit.contains text {|Head.lang "de"|} && not (List.exists (Hunt_unit.contains text) [ "base"; "static" ])
+  Hunt_unit.contains text {|let lang () : string option= Some "de"|} && not (List.exists (Hunt_unit.contains text) [ "base"; "static" ])
 
 let%test "a file that no folder explains is told, and so is one of no app" =
   let told = Hunt_unit.contains (of_app "web/store/cart.ml" ~browser:false "let n = 1") in

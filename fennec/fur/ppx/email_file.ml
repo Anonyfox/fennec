@@ -47,24 +47,31 @@ let as_options =
 (** [let subject order = …] writes an email template: a file of web/emails/ has a subject and [let view order = <p>…</p>], and
     [Order_shipped.send_to address order] sends the email. An order confirmation, a welcome mail, a newsletter. *)
 let mail ~loc:at str =
+  (* what is said in a language is said when it is sent, and not when the program starts *)
+  let later vb = (Tree.binds "subject" vb || Tree.binds "view" vb) && params vb.pvb_expr = [] && Text_call.is_in vb.pvb_expr in
+  let is_later name = match binding name str with Some vb -> later vb | None -> false in
+  let subject_later = is_later "subject" and view_later = is_later "view" in
+  let str = Tree.map_bindings (fun vb -> if later vb then let loc = Location.none in { vb with pvb_expr = [%expr fun () -> [%e vb.pvb_expr]] } else vb) str in
   let find name = match binding name str with Some vb -> vb.pvb_expr | None -> told at "a mail has a `subject` and a `view`: %s" example in
   let subject = find "subject" and view = find "view" in
-  let given = named (params view) in
+  let given = if view_later then [] else named (params view) in
+  let unit = let loc = Location.none in [ (Nolabel, [%expr ()]) ] in
   let loc = Location.none in
-  let subject = called [%expr subject] (subject_gets ~loc:subject.pexp_loc given (params subject)) in
-  let view = called [%expr view] (List.map (fun (label, name) -> (label, evar ~loc name)) given) in
+  let subject = called [%expr subject] (if subject_later then unit else subject_gets ~loc:subject.pexp_loc given (params subject)) in
+  let view = called [%expr view] (if view_later then unit else List.map (fun (label, name) -> (label, evar ~loc name)) given) in
   let takes body = List.fold_right (fun (label, name) body -> pexp_fun ~loc label None (pvar ~loc name) body) given body in
   let passes f = called f (List.map (fun (label, name) -> (label, evar ~loc name)) given) in
   let made =
     [%str
-      let mail_to ?cc ?bcc ?reply_to ?attachments to_ =
+      let mail_to ?cc ?bcc ?reply_to ?attachments ?lang to_ =
         [%e
           takes
             [%expr
-              Fennec.Mail.of_view ?cc ?bcc ?reply_to ?attachments ?lang:[%e some_of str "lang"] ?endpoint:[%e some_of str "endpoint"]
+              Fennec.Texts.for_somebody (match lang with None -> [%e some_of str "lang"] | said -> said) @@ fun () ->
+              Fennec.Mail.of_view ?cc ?bcc ?reply_to ?attachments ~lang:(Fennec_texts.lang ()) ?endpoint:[%e some_of str "endpoint"]
                 ~from:(Fennec.Mail.Address.of_string [%e some_of str "from"]) ~to_:[ to_ ] ~subject:[%e subject] (Layout.view (fun () -> [%e view]))]]
 
-      let send_to ?cc ?bcc ?reply_to ?attachments to_ = [%e takes [%expr Fennec.Mail.post [%e passes [%expr mail_to ?cc ?bcc ?reply_to ?attachments to_]]]]]
+      let send_to ?cc ?bcc ?reply_to ?attachments ?lang to_ = [%e takes [%expr Fennec.Mail.post [%e passes [%expr mail_to ?cc ?bcc ?reply_to ?attachments ?lang to_]]]]]
   in
   (* behind the last thing that it needs, so that the tests below can say it *)
   let needed item = List.exists (fun name -> Tree.defines name item) [ "subject"; "view"; "from"; "lang"; "endpoint" ] in
@@ -101,6 +108,8 @@ let%test_unit "a mail is sent with what its view wants, and its subject gets of 
   has "~subject:(subject ~name:a0)" "let subject ~name = name\nlet view ~name ~url = name ^ url";
   has "(fun () -> view ~name:a0 ~url:a1)" "let subject ~name = name\nlet view ~name ~url = name ^ url";
   has "~subject (Layout.view" "let subject = \"Welcome\"\nlet view ~name = name";
+  has "let subject () = Fennec_texts.say \"Welcome\"" "let subject = Fennec_texts.say \"Welcome\"\nlet view ~name = name";
+  has "~subject:(subject ())" "let subject = Fennec_texts.say \"Welcome\"\nlet view ~name = name";
   has "of_string Layout.from" "let subject = \"\"\nlet view = 1";
   has "of_string from" "let from = \"a@x.test\"\nlet subject = \"\"\nlet view = 1"
 

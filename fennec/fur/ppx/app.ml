@@ -38,11 +38,26 @@ let settings =
       | Pstr_value (Nonrecursive, [ { pvb_pat = { ppat_desc = Ppat_var { txt; _ }; _ }; pvb_expr = value; _ } ]) -> (
         match (txt, value.pexp_desc) with
         | "base", Pexp_constant _ | "static", Pexp_construct (_, None) -> None
-        | "lang", Pexp_constant _ ->
-          let set = pexp_ident ~loc { txt = Ldot (Lident "Head", "lang"); loc } in
-          Some (pstr_value ~loc Nonrecursive [ value_binding ~loc ~pat:(punit ~loc) ~expr:(pexp_apply ~loc set [ (Nolabel, value) ]) ])
+        | "lang", _ -> None
         | _ -> Some item)
       | _ -> Some item)
+
+let lang str =
+  let said = List.find_map (fun item -> match item.pstr_desc with Pstr_value (_, vbs) -> List.find_opt (Fur_ppx_rules.Tree.binds "lang") vbs | _ -> None) str in
+  let body =
+    match said with
+    | None -> [%expr None]
+    | Some { pvb_expr = { pexp_desc = Pexp_constant (Pconst_string _); _ } as lang; _ } -> [%expr Some [%e lang]]
+    | Some { pvb_expr = { pexp_desc = Pexp_function _; _ } as ask; _ } ->
+      [%expr
+        let open Fennec.In_reach in
+        [%e ask] ()]
+    | Some vb ->
+      Location.raise_errorf ~loc:vb.pvb_loc
+        "fennec: `lang` is the language of this app, let lang = \"de\", or asks what the visitor has chosen, let lang () = Option.bind (Accounts.me ()) Profile.lang. Where it says None, or nothing says it, it is \
+         the one of the browser"
+  in
+  [%stri let lang () : string option = [%e body]]
 
 let interface signature =
   match signature with

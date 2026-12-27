@@ -20,6 +20,19 @@ let%http "the shell is the signed-out join form, and unknown paths are real 404s
   check "an unknown path is a real 404" (fun () ->
       get "/no/such/den" ~expect:[ status 404; body_contains "Not found" ])
 
+let%http "whoever asks for German gets it, and everybody else what the code says" =
+ fun () ->
+  let german = [ ("accept-language", "de-CH,de;q=0.9,en;q=0.5") ] in
+  check "the page, and what its script will say" (fun () ->
+      get "/" ~headers:german
+        ~expect:
+          [ status 200; body_contains {|<html lang="de"|}; body_contains "Jeder Bau hat seinen Raum"; body_contains {|placeholder="Passwort"|}; body_contains {|src="/_apps/den/de.js"|};
+            header_contains "vary" "Accept-Language" ]);
+  check "that script is there" (fun () -> get "/_apps/den/de.js" ~expect:[ status 200; body_contains "schreibt" ]);
+  check "no other language has a script that nobody needs" (fun () ->
+      get "/" ~headers:[ ("accept-language", "fr") ] ~expect:[ status 200; body_contains {|<html lang="en"|}; body_contains "Every den gets a room"; body_not_contains "de.js" ]);
+  check "a page that is not there" (fun () -> get "/no/such/den" ~headers:german ~expect:[ status 404; body_contains "Unter <code>/no/such/den</code> ist keine Seite." ])
+
 let%http "it installs: a manifest, a service worker, icons, and the shell links them" =
  fun () ->
   check "the manifest names the app, its colours and both icons" (fun () ->
@@ -30,7 +43,7 @@ let%http "it installs: a manifest, a service worker, icons, and the shell links 
 
   check "the service worker precaches the app bundle and icons" (fun () ->
       get "/sw.js"
-        ~expect:[ status 200; body_contains "/_apps/den/main.js"; body_contains "/_apps/den/main.css"; body_contains "/icon-512.png" ]);
+        ~expect:[ status 200; body_contains "/_apps/den/main.js"; body_contains "/_apps/den/main.css"; body_contains "/_apps/den/de.js"; body_contains "/icon-512.png" ]);
 
   check "the shell links the manifest and registers the worker" (fun () ->
       get "/" ~expect:[ status 200; body_contains {|rel="manifest"|}; body_contains "serviceWorker.register" ]);

@@ -53,12 +53,11 @@ let make ~(room : string) ~(limit : int) ~(me : string) ~(more : unit -> unit) (
            <p class="body">{m.body}</p>
          </div>
        </li>)}
-    {if !ready && List.length !msgs = 0 then <li class="empty">"No howls yet — say hi."</li> else text ""}
-    {if List.length !msgs < !all then <button class="older" onClick=(more ())>"older messages"</button> else text ""}
+    {if !ready && List.length !msgs = 0 then <li class="empty">{t "No howls yet — say hi."}</li> else text ""}
+    {if List.length !msgs < !all then <button class="older" onClick=(more ())>{t "older messages"}</button> else text ""}
   </ol>
   {match !unseen with
    | 0 -> text ""
-   | 1 -> <button class="jump" onClick=(jump ())>"1 new message ↓"</button>
-   | n -> <button class="jump" onClick=(jump ())>{string_of_int n ^ " new messages ↓"}</button>}
+   | n -> <button class="jump" onClick=(jump ())>{t "{n} new message ↓" ~many:"{n} new messages ↓" ~n}</button>}
   </div>
 

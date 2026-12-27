@@ -12,7 +12,7 @@ type t =
   | Page of { app : string; file : string }
 
 let shared = [ "collections"; "lib"; "workflows"; "services"; "migrations"; "web/components"; "web/methods"; "web/publications"; "web/emails" ]
-let folders = [ "collections"; "lib"; "workflows"; "services"; "migrations"; "seed"; "web"; "test"; "vendor"; "public"; "private" ]
+let folders = [ "collections"; "lib"; "workflows"; "services"; "migrations"; "seed"; "web"; "test"; "vendor"; "public"; "private"; "texts" ]
 
 let meant known name = match String.spellcheck ~max_dist:(fun _ -> 1) (fun one -> List.iter one known) name with one :: _ when one <> name -> Some one | _ -> None
 

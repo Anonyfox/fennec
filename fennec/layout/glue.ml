@@ -29,7 +29,15 @@ let within app (page : Model.page) =
   "[" ^ String.concat "; " (List.map (fun (layout : Model.layout) -> Printf.sprintf "(%S, %s.make)" layout.part (Model.module_ app layout.within)) page.layouts) ^ "]"
 
 (* an app as both sides have it. What the server answers by itself is named too, so that no pattern behind it takes it. *)
-let mount ~document (app : Model.app) =
+(* the parameter of an address that says the language, as the folder [lang_/] makes it *)
+let lang = "lang"
+
+(* an app whose pages all say their language in the address, so that its beginning has none *)
+let begins_with_a_language (model : Model.t) (app : Model.app) =
+  let there segments = List.exists (fun (page : Model.page) -> page.segments = segments) app.pages in
+  model.langs <> [] && there [ Routes.Param lang ] && not (there [])
+
+let mount ~document (model : Model.t) (app : Model.app) =
   let whole = String.capitalize_ascii app.name in
   let page (page : Model.page) =
     let pattern = Routes.pattern page.segments in
@@ -43,10 +51,11 @@ let mount ~document (app : Model.app) =
     let within = if page.layouts = [] then "" else " ~within:" ^ within app page in
     if page.kind = Seen then Printf.sprintf "\n      |> Fur.Router.page%s%s%s %S %s.make" apart within asked pattern (Model.module_ app page.file) else Printf.sprintf "\n      |> Fur.Router.elsewhere %S" pattern
   in
-  Printf.sprintf "{ Fur.Mount.base = %S; root = %s.Layout.make; app = %S; static = %b; document = %s;\n    router = Fur.Router.make ~base:%S%s ()%s }" app.base whole app.name
+  Printf.sprintf "{ Fur.Mount.base = %S; root = %s.Layout.make; app = %S; static = %b; document = %s;\n    router = Fur.Router.make ~base:%S%s%s ()%s }" app.base whole app.name
     app.static document app.base
+    (if model.langs = [] then "" else Printf.sprintf " ~fixed:[%S]" lang)
     (if app.not_found then " ~not_found:" ^ whole ^ ".Not_found.make" else "")
-    (lines (List.map page app.pages))
+    ((if begins_with_a_language model app then "\n      |> Fur.Router.elsewhere \"/\"" else "") ^ lines (List.map page app.pages))
 
 let drawn (model : Model.t) = List.filter (fun (app : Model.app) -> app.drawn) model.apps
 
@@ -81,7 +90,7 @@ let routes (model : Model.t) =
     in
     let login = List.find_opt (fun page -> Routes.pattern page.Model.segments = "/login") (List.filter (fun page -> page.Model.kind <> Answered) app.pages) in
     let login = match login with Some page -> Some (absolute app page) | None -> if app.base = "/login" then Some app.base else None in
-    let mount = if app.drawn then Some (mount ~document:("Frames." ^ app.name) app) else None in
+    let mount = if app.drawn then Some (mount ~document:("Frames." ^ app.name) model app) else None in
     let has_around = List.exists (fun (page : Model.page) -> page.kind = Live || page.kind = Plain) app.pages in
     let before, mount =
       match mount with
@@ -90,23 +99,30 @@ let routes (model : Model.t) =
       | None -> ("", "None")
     in
     let served = List.map (fun name -> Printf.sprintf "%S" ("/_apps/" ^ name)) in
+    let script name = (name ^ "/main.js") :: List.map (fun lang -> Printf.sprintf "%s/%s.js" name lang) model.langs in
     let files =
       if not app.drawn then []
       else
-        (if app.static then [] else [ app.name ^ "/main.js" ])
+        (if app.static then [] else script app.name)
         @ (if styled model app then [ app.name ^ "/main.css" ] else [])
         @ (if app.script <> None then [ app.name ^ "/vendor.js" ] else [])
-        @ List.filter_map (fun (page : Model.page) -> if page.kind = Live then Some (Model.name app.name page.file ^ "/main.js") else None) app.pages
-        @ if model.islands <> [] then [ "fur_islands/main.js" ] else []
+        @ List.concat_map (fun (page : Model.page) -> if page.kind = Live then script (Model.name app.name page.file) else []) app.pages
+        @ if model.islands <> [] then script "fur_islands" else []
     in
     let live = app.drawn && (model.islands <> [] || (not app.static) || List.exists (fun (page : Model.page) -> page.kind = Live) app.pages) in
-    Printf.sprintf "let %s =%s\n  { Fennec.Web_app.name = %S; layout = %s; login = %s; wrong = %s; styles = Styles.css; live = %b; files = [%s]; pages = [%s ];\n    mount = %s }\n" app.name before app.name
+    Printf.sprintf "let %s =%s\n  { Fennec.Web_app.name = %S; layout = %s; lang = %s; login = %s; wrong = %s; styles = Styles.css; live = %b; files = [%s]; pages = [%s ];\n    mount = %s }\n" app.name before app.name
       (if app.drawn then String.capitalize_ascii app.name ^ ".Layout.guard" else "Fennec.Who.anybody")
+      (if app.drawn then String.capitalize_ascii app.name ^ ".Layout.lang" else "(fun () -> None)")
       (match login with Some path -> Printf.sprintf "Some %S" path | None -> "None")
       (if app.error then Printf.sprintf "Some %s.Error.make" (String.capitalize_ascii app.name) else "None")
       live
       (String.concat "; " (served files))
-      (String.concat ";" (List.map page app.pages))
+      (String.concat ";"
+         ((if begins_with_a_language model app then
+             [ Printf.sprintf "\n      (%S, Address (Fennec.Who.anybody, [ { on = \"get\"; doc = None; takes = None; run = Fennec.Translations.to_its_language %S } ]))"
+                 (if app.base = "" then "/" else app.base) (app.base ^ "/:" ^ lang) ]
+           else [])
+         @ List.map page app.pages))
       mount
   in
   made ^ lines (List.map app model.apps)
@@ -124,13 +140,29 @@ let program ~name ~libraries text =
      (executable\n (name %s)\n (modules %s)\n (modes js)\n (libraries %s)\n (flags (:standard -w -a)))\n"
     name name text name name (String.concat " " libraries)
 
+(* What a page has to say in each language stands beside its script. A release has read that script and leaves out what is not in it; while
+   somebody works on the app that would only be one more thing to wait for. *)
+let texts (model : Model.t) name =
+  if model.langs = [] then ""
+  else
+    let rule condition script =
+      Printf.sprintf "(rule\n (targets %s)\n (enabled_if (%s %%{profile} release))\n (deps (glob_files ../../texts/*.po)%s)\n (action (run %%{bin:fennec} app-files page-texts %s ../../texts%s)))\n"
+        (String.concat " " (List.map (fun lang -> Printf.sprintf "%s.%s.texts.js" name lang) model.langs))
+        condition
+        (if script then Printf.sprintf " %s.bc.js" name else "")
+        name
+        (if script then Printf.sprintf " %s.bc.js" name else "")
+    in
+    rule "=" true ^ rule "<>" false
+
 let bundles (model : Model.t) =
+  let program ~name ~libraries text = program ~name ~libraries text ^ texts model name in
   let live = [ "app"; "pages"; "fur.client"; "fennec.pulse.live.client.browser" ] in
   let app (app : Model.app) =
     let name = app.name in
     let script =
       if app.static then []
-      else [ program ~name ~libraries:live (Printf.sprintf "open Pages\nlet () = Fur_csr.start [ %s ]\n" (mount ~document:"(fun _ -> Fur.text \"\")" app)) ]
+      else [ program ~name ~libraries:live (Printf.sprintf "open Pages\nlet () = Fur_csr.start [ %s ]\n" (mount ~document:"(fun _ -> Fur.text \"\")" model app)) ]
     and style =
       if not (styled model app) then []
       else
@@ -172,7 +204,7 @@ let%test "the server's routes: what is seen is in the router, what answers by it
   List.for_all (Hunt_unit.contains routes)
     [ "let shop ="; "Fur.Router.make ~base:\"/s\" ~not_found:Shop.Not_found.make ()"; "|> Fur.Router.page \"/products/:id\" Shop.Products.Id_.make";
       "(\"/s\", Drawn (Shop.Index.guard))"; "(\"/s/order\", Page (Shop.Order.guard, fun at -> Shop.Order.serve (around ~within:[] at)))"; "(\"/s/join\", Page (Shop.Join.guard, ";
-      "let around = Fennec.Fur.Handler.around mount in"; "mount = Some mount }"; "(\"/s/feed.xml\", Address (Shop.Feed_xml.guard, Shop.Feed_xml.serve))"; "|> Fur.Router.elsewhere \"/order\""; "document = Frames.shop"; "layout = Shop.Layout.guard; login = None;";
+      "let around = Fennec.Fur.Handler.around mount in"; "mount = Some mount }"; "(\"/s/feed.xml\", Address (Shop.Feed_xml.guard, Shop.Feed_xml.serve))"; "|> Fur.Router.elsewhere \"/order\""; "document = Frames.shop"; "layout = Shop.Layout.guard; lang = Shop.Layout.lang; login = None;";
       "live = true; files = [\"/_apps/shop/main.js\"; \"/_apps/shop__order/main.js\"]"; "Fennec.Web_app.there_are [\"shop\"]" ]
   && not (Hunt_unit.contains routes "Fur.Router.page \"/order\"")
 
@@ -194,6 +226,14 @@ let%test "the way in is the page of the app that is called so, or the app that i
   let login files = List.find_opt (Hunt_unit.contains (routes (Hunt_unit.with_files files Model.read))) [ "login = Some \"/s/login\""; "login = Some \"/login\""; "login = None" ] in
   login [ ("web/apps/shop/layout.mlx", "let base = \"/s\""); ("web/apps/shop/login.mlx", "") ] = Some "login = Some \"/s/login\""
   && login [ ("web/apps/porch/layout.mlx", "let base = \"/login\""); ("web/apps/porch/index.mlx", "") ] = Some "login = Some \"/login\""
+
+let%test "in several languages: each script has its texts, a link into another language loads, and the beginning leads to the one of the visitor" =
+  let model = Hunt_unit.with_files [ ("texts/de.po", ""); ("texts/pt-BR.po", ""); ("web/apps/shop/layout.mlx", "let base = \"/s\""); ("web/apps/shop/lang_/index.mlx", "") ] Model.read in
+  List.for_all (Hunt_unit.contains (routes model))
+    [ "~base:\"/s\" ~fixed:[\"lang\"] ()\n      |> Fur.Router.elsewhere \"/\"\n      |> Fur.Router.page \"/:lang\""; "(\"/s\", Address (Fennec.Who.anybody, [ { on = \"get\""; "Fennec.Translations.to_its_language \"/s/:lang\"";
+      "files = [\"/_apps/shop/main.js\"; \"/_apps/shop/de.js\"; \"/_apps/shop/pt-BR.js\"" ]
+  && List.for_all (Hunt_unit.contains (bundles model)) [ "(targets shop.de.texts.js shop.pt-BR.texts.js)"; "page-texts shop ../../texts shop.bc.js"; "page-texts shop ../../texts)" ]
+  && not (Hunt_unit.contains (routes (shop [])) "fixed" || Hunt_unit.contains (bundles (shop [])) "texts")
 
 let%test "an app that only machines use is its addresses, without a frame, a script or a sheet" =
   let model = Hunt_unit.with_files [ ("web/apps/api/v1/orders/id_.ml", ""); ("web/theme.css", "") ] Model.read in

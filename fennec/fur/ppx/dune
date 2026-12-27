@@ -5,8 +5,8 @@
  (name fennec_fur_ppx)
  (public_name fennec.fur.ppx)
  (kind ppx_rewriter)
- (ppx_runtime_libraries fennec.names)
- (libraries ppxlib fur.ppx.rules fennec.pulse.sift.ppx.rules fennec.layout)
+ (ppx_runtime_libraries fennec.names fennec.texts)
+ (libraries ppxlib fur.ppx.rules fennec.pulse.sift.ppx.rules fennec.layout fennec.texts)
  (inline_tests
   (backend hunt.ppx))
  (preprocess

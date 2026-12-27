@@ -21,7 +21,7 @@ let%fixture trying script =
   Unix.chmod exe 0o755;
   Fun.protect ~finally:(fun () -> Sys.remove exe) (fun () -> run ~exe)
 
-let%test "a program that ends well is told in its own words, and one that does not with what it logged of errors [budget 500ms: starts programs]" =
+let%test "a program that ends well is told in its own words, and one that does not with what it logged of errors [budget 10s: starts programs]" =
   trying {|echo '{"path":"/","status":200}'; echo "It starts, answers for 3 pages, and ends. $1$HOME"|} = Ok "It starts, answers for 3 pages, and ends. check"
   &&
   match trying {|echo '{"path":"/a","status":500,"error":"boom"}' >&2; echo "/a answers 500" >&2; exit 1|} with

@@ -185,6 +185,7 @@ names the apps.
 | `web/theme.css` | the colours and fonts of everything |
 | `public/` | files, served as they are |
 | `private/` | files that only the server reads: articles, prompts, price lists. `Fennec.Private.file "prompts/support.md"` |
+| `texts/` | what the app says in other languages. `t "Add to cart"` in the code, and `fennec texts de` makes the file for German |
 | `test/` | what needs a server or a browser; all other tests stand in the file they test |
 
 Subfolders are yours. The packages from opam stand in `dune`, and that is all you ever write there.

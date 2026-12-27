@@ -1,0 +1,11 @@
+; texts/ of an app: the files of the translators, what of an app they lack, and what the program and the pages get of them.
+
+(library
+ (name fennec_translating)
+ (libraries fennec.texts)
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

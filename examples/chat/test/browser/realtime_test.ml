@@ -48,6 +48,22 @@ let%browser "is typing… crosses over, and clears on send" = fun fen ->
   |> expect_text_is ".typing" ""
   |> ignore
 
+(* a link to ?lang=de keeps it, and the page that is live by then speaks it too *)
+let%browser "two foxes in one den, each in their own language" = fun rosa ->
+  let hans = another ~name:"hans" rosa in
+  (* what Fennec says of a login, it says in German too *)
+  let hans = hans |> goto "/?lang=de" |> E2e.hydrated |> fill ".join input[placeholder=Name]" "nobody" |> fill ".join input[type=password]" "wrong-guess" |> click ".join .primary" |> wait_visible ".join .error" |> expect_text ".join .error" "Das Passwort stimmt nicht" in
+  let hans = hans |> goto "/?lang=de" |> E2e.hydrated |> expect_text ".join .primary" "Anmelden" in
+  let hans =
+    hans |> fill ".join input[placeholder=Name]" "hans" |> fill ".join input[type=password]" password |> click ".join button.secondary"
+    |> expect_text ".rooms h2" "Baue" |> wait_visible ".composer input[placeholder='In #oasis heulen']"
+  in
+  let rosa = join "rosa" rosa in
+  rosa |> fill ".composer input" "do you" |> ignore;
+  hans |> expect_text ".typing" "rosa schreibt …" |> fill ".composer input" "ja" |> ignore;
+  rosa |> expect_text ".typing" "hans is typing…" |> ignore;
+  hans |> goto "/" |> E2e.hydrated |> expect_text ".rooms h2" "Baue" |> ignore
+
 let%browser "…and expires on its own when the typist goes quiet" = fun ruby ->
   let sand = another ~name:"sand" ruby in
   let ruby = join "ruby" ruby and sand = join "sand" sand in
@@ -122,5 +138,5 @@ let%browser "the worker is installed and keeps what the app is made of" = fun pa
   |> goto "/"
   |> eval
        "navigator.serviceWorker.ready.then(async (worker) => { const all = await caches.keys(); const kept = await (await caches.open(all[0])).keys(); window.kept = all.length + ' ' + kept.map((one) => new URL(one.url).pathname).join(' '); })"
-  |> wait_for ~descr:"one version, with the script, the sheet and both icons" "window.kept === '1 /_apps/den/main.css /_apps/den/main.js /icon-192.png /icon-512.png'"
+  |> wait_for ~descr:"one version, with the script, the sheet and both icons" "window.kept === '1 /_apps/den/de.js /_apps/den/main.css /_apps/den/main.js /icon-192.png /icon-512.png'"
   |> ignore

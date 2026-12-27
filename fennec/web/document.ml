@@ -11,19 +11,35 @@ let icon name =
 let body (ctx : Doc.ctx) =
   if ctx.script = "" || ctx.script = Island.script then Doc.outlet ctx else h "div" [ attr "id" "app" ] [ Doc.outlet ctx ]
 
+module Translations = Fennec_translations
+
+(* for whoever looks for the same page in a language of their own, and for the menu of them in a page that is live *)
+let alternates () =
+  match Paw.Conn.current () with
+  | None -> []
+  | Some conn -> List.map (fun (lang, href) -> h "link" [ attr "rel" "alternate"; attr "hreflang" lang; attr "href" href ] []) (Translations.alternates conn)
+
+let langs () = match Fennec_texts.all () with [ _ ] -> [] | several -> [ attr "data-langs" (String.concat " " several) ]
+
+(* before the script that says it *)
+let texts (ctx : Doc.ctx) =
+  let lang = Fennec_texts.lang () in
+  if ctx.script <> "" && Translations.has_texts lang then [ h "script" [ attr "src" (Filename.dirname ctx.script ^ "/" ^ lang ^ ".js"); attr "defer" "" ] [] ] else []
+
 let around ?(icons = []) ?sheet ?script ctx =
   let there what f = match what with Some what -> [ f what ] | None -> [] in
   h "html"
-    [ attr "lang" (Doc.lang ctx) ]
+    (attr "lang" (Doc.lang ~default:(Fennec_texts.lang ()) ctx) :: langs ())
     [ h "head" []
         ([ h "meta" [ attr "charset" "utf-8" ] []; h "meta" [ attr "name" "viewport"; attr "content" "width=device-width, initial-scale=1" ] [] ]
         @ List.map icon icons
         @ [ Doc.head ctx ]
+        @ alternates ()
         @ there sheet (fun href -> h "link" [ attr "rel" "stylesheet"; attr "href" href ] [])
         (* behind the sheet, so what a component says of itself wins *)
         @ (if ctx.styles = "" then [] else [ h "style" [] [ Doc.styles ctx ] ])
         @ there script (fun src -> h "script" [ attr "src" src; attr "defer" "" ] []));
-      h "body" [] [ body ctx; Doc.scripts ctx ] ]
+      h "body" [] ((body ctx :: texts ctx) @ [ Doc.scripts ctx ]) ]
 
 let%test "a page stands in what every document needs, and nothing is there that the app does not have" =
   let ctx = Data.with_context (fun () -> Head.lang "de"; Head.title "Bau"; Doc.around ~styles:".a{}" ~script:"/_apps/den/main.js" "<p>hi</p>") in

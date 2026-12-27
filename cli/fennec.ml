@@ -940,6 +940,30 @@ let routes_cmd =
   in
   Cmd.v (Cmd.info "routes" ~doc ~man) Term.(const go $ const ())
 
+let texts_cmd =
+  let go langs =
+    match App.find () with
+    | Error why -> Printf.eprintf "fennec texts: %s\n" why; 1
+    | Ok (app : App.t) -> (
+      Sys.chdir app.home;
+      match Fennec_translating.Update.run langs with
+      | Ok told -> print_string told; 0
+      | Error why -> Printf.eprintf "fennec texts: %s\n" why; 1)
+  in
+  let langs = Arg.(value & pos_all string [] & info [] ~docv:"LANG" ~doc:"A language that the app shall have: $(b,de), $(b,pt-BR).") in
+  let doc = "Bring the translations of $(b,texts/) up to date with the code, or begin a language" in
+  let man =
+    [ `S Manpage.s_description;
+      `P
+        "Every $(b,t \"Add to cart\") of the code gets its entry in each file of $(b,texts/), with where it is said and still without a translation. What is translated stays; a text that has changed a \
+         little keeps its translation, marked $(b,fuzzy), until somebody has looked at it; what is said no more is kept at the end. The files are those of gettext, so Poedit, Weblate and every \
+         translator can work with them.";
+      `S Manpage.s_examples;
+      `Pre "  fennec texts de fr      # begin German and French";
+      `Pre "  fennec texts            # after the code has changed" ]
+  in
+  Cmd.v (Cmd.info "texts" ~doc ~man) Term.(const go $ langs)
+
 let skill_cmd =
   let go () =
     print_string (Fennec_dev.Skill_doc.render ());
@@ -1118,6 +1142,11 @@ let app_files_cmd =
       mode "browser" ~doc:"The same as the browser has them." Term.(const (fun () -> made (fun () -> Made.names In_the_browser)) $ const ());
       mode "styles" ~doc:"The scoped styles of its components." Term.(const (fun () -> made Made.styles) $ const ());
       mode "private" ~doc:"The files that only the server reads." Term.(const (fun folder -> made (fun () -> Made.private_files folder)) $ pos "FOLDER");
+      mode "texts" ~doc:"What the server says in each language." Term.(const (fun folder -> made (fun () -> Made.texts folder)) $ pos "FOLDER");
+      mode "texts-in-pages" ~doc:"That a page has a language of its own." Term.(const (fun folder -> made (fun () -> Made.texts_in_pages folder)) $ pos "FOLDER");
+      mode "page-texts" ~doc:"What a script says in each language."
+        Term.(const (fun name folder script -> made (fun () -> Made.page_texts name folder script)) $ pos "NAME"
+              $ Arg.(value & pos 1 string "" & info [] ~docv:"FOLDER") $ Arg.(value & pos 2 string "" & info [] ~docv:"SCRIPT"));
       mode "bundles" ~doc:"The rules of its scripts and stylesheets." Term.(const (fun app -> made (fun () -> Made.bundles app)) $ pos "APP");
       mode "webroot" ~doc:"All that is served as a file." Term.(const (fun () -> made webroot) $ const ());
       mode "web-path" ~doc:"Where the files are that a browser gets." Term.(const (fun build -> made (fun () -> Made.web_path build)) $ pos "BUILD") ]
@@ -1299,7 +1328,7 @@ let main_cmd =
        markdown when piped). `fennec skill` keeps the canonical raw markdown for agents. *)
     Term.(const (fun () -> print_string (Fennec_dev.Skill_doc.render_human ()); 0) $ const ())
   in
-  Cmd.group info ~default [ build_cmd; release_cmd; image_cmd; dev_cmd; new_cmd; clean_cmd; discover_cmd; console_cmd; routes_cmd; doctor_cmd; agent_cmd; skill_cmd; test_cmd; gen_doctests_cmd; worker_cmd; app_files_cmd ]
+  Cmd.group info ~default [ build_cmd; release_cmd; image_cmd; dev_cmd; new_cmd; clean_cmd; discover_cmd; console_cmd; routes_cmd; texts_cmd; doctor_cmd; agent_cmd; skill_cmd; test_cmd; gen_doctests_cmd; worker_cmd; app_files_cmd ]
 
 let () =
   match Array.to_list Sys.argv with

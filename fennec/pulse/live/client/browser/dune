@@ -15,6 +15,7 @@
   fennec.bson
   fennec.pulse.method
   fennec.pulse.sift
+  fennec.texts
   js_of_ocaml-compiler.runtime)
  (flags
   (:standard -open Fennec_bson -open Fennec_pulse_sift -open Fennec_pulse_method)))

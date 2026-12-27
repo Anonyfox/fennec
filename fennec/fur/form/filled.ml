@@ -20,7 +20,10 @@ type ctx = {
   errors : Sift.error list;
 }
 
-let ctx ?sent ?flash ?alert ?(errors = []) () = { sent; stored = []; flash; alert; errors }
+(* in the language of whoever filled it *)
+let told = List.map (fun (e : Sift.error) -> { e with msg = Fennec_texts.known e.msg })
+
+let ctx ?sent ?flash ?alert ?(errors = []) () = { sent; stored = []; flash; alert; errors = told errors }
 let prefill form codec v = { form with stored = wire_pairs codec v }
 let posted form = form.sent <> None
 

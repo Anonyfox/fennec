@@ -41,7 +41,9 @@ module Migration = Fennec_pulse_workflow.Migration
 module Who = Who
 
 module Web_root = Web_root
+module Translations = Fennec_translations
 module Private = Private
+module Texts = Texts
 
 let endpoint = App_endpoint.make
 

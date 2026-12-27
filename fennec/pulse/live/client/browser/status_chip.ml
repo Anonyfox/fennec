@@ -27,7 +27,7 @@ let mount ~status ~pending =
     let styled name value = set (get chip "style") name (text value) in
     let show () =
       let words = words ~update:!update ~pending:(Fur.get pending) (Fur.get status) in
-      set chip "textContent" (text (Option.value words ~default:""));
+      set chip "textContent" (text (Option.fold ~none:"" ~some:Fennec_texts.known words));
       styled "display" (if words = None then "none" else "block");
       styled "cursor" (if !update then "pointer" else "default")
     in

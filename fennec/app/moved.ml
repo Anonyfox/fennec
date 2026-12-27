@@ -25,7 +25,7 @@ let add moved apps endpoint =
   List.fold_left one endpoint moved
 
 let%fixture app pages : Web_app.t =
-  { name = "shop"; mount = None; layout = Who.anybody; login = None; wrong = None; styles = ""; live = false; files = []; pages = List.map (fun at -> (at, Web_app.Address (Who.anybody, []))) pages }
+  { name = "shop"; mount = None; layout = Who.anybody; lang = (fun () -> None); login = None; wrong = None; styles = ""; live = false; files = []; pages = List.map (fun at -> (at, Web_app.Address (Who.anybody, []))) pages }
 
 let%fixture goes moved ?(meth = Http.GET) ?(query_string = "") path =
   let endpoint = add moved [ app [ "/p/:product"; "/articles/*"; "/" ] ] (Paw.endpoint ()) in

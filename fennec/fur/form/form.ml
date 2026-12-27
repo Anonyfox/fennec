@@ -23,7 +23,7 @@ type 'a live = { codec : 'a Sift.t; draft : 'a Fur.signal; errors_memo : Sift.er
 let signal (codec : 'a Sift.t) (init : 'a) : 'a live =
   let draft = Fur.signal init in
   let errors_memo =
-    Fur.memo (fun () -> match Sift.validate codec (Fur.get draft) with Ok () -> [] | Error es -> es)
+    Fur.memo (fun () -> match Sift.validate codec (Fur.get draft) with Ok () -> [] | Error es -> Filled.told es)
   in
   { codec; draft; errors_memo }
 
@@ -59,7 +59,7 @@ let field_errors (f : 'a live) (fld : _ Sift.field) : string list =
 (* the submit gate: the typed value when the draft is valid, else its errors. A NON-reactive peek (call
    it from an onClick), so it never subscribes the handler. The [Ok] value is exactly what a DDP method
    / [Sift.encode_json] would send — the same boundary the server re-validates. *)
-let submit (f : 'a live) : ('a, Sift.error list) result = Sift.validate f.codec (Fur.peek f.draft) |> Result.map (fun () -> Fur.peek f.draft)
+let submit (f : 'a live) : ('a, Sift.error list) result = Sift.validate f.codec (Fur.peek f.draft) |> Result.map (fun () -> Fur.peek f.draft) |> Result.map_error Filled.told
 
 (* ─────────────────── codec-driven HTML5 constraint attributes (D2) ───────────────────
    Walk a field's {!Sift.field_view} + {!Sift.field_required} (the same reflection [json_schema.ml]

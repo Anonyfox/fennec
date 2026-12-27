@@ -86,6 +86,11 @@ let stage_bundles ?(from = ".") ~outdir ~prefix () =
          if Filename.check_suffix f ".sheet.css" then ()
          else if Filename.check_suffix f ".vendor.js" then
            write_file (out (Filename.chop_suffix f ".vendor.js") "vendor.js") (read_file f)
+         (* <name>.<lang>.texts.js, what the page says in that language -> <name>/<lang>.js *)
+         else if Filename.check_suffix f ".texts.js" then
+           let said = Filename.chop_suffix f ".texts.js" in
+           let lang = Filename.extension said in
+           write_file (out (Filename.chop_suffix said lang) (String.sub lang 1 (String.length lang - 1) ^ ".js")) (read_file f)
          else if Filename.check_suffix f ".bc.js" then
            write_file (out (Filename.chop_suffix f ".bc.js") "main.js") (read_file f)
          else if Filename.check_suffix f ".css" then

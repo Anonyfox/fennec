@@ -25,6 +25,7 @@
  (libraries
   fennec.accounts.primitives
   fennec.accounts.features
+  fennec.texts
   paw
   fennec.host
   fennec.bson

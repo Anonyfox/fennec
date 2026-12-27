@@ -120,6 +120,7 @@ let[@cron "0 7 * * 1"] every_monday () = Weekly_mail.send_all ()
 | `fennec console` | The app at a prompt, with its data |
 | `fennec release` | One file for production, also for Linux from a Mac |
 | `fennec image` | Pictures, icons and favicons in every size and format |
+| `fennec texts de` | What the app says, `t "Add to cart"`, as a file to be translated into German |
 | `fennec routes` | Every address, its file and who may open it |
 | `fennec doctor` | What is missing on this machine, and how to get it |
 

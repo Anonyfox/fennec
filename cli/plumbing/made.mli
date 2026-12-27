@@ -15,3 +15,12 @@ val web_path : string -> unit
 
 val private_files : string -> unit
 (** [fennec_private.ml]: the files of this folder, [private/], with all that is in them. *)
+
+val texts : string -> unit
+(** [fennec_translated.ml] of the server: what this folder, [texts/], says in each language. *)
+
+val texts_in_pages : string -> unit
+(** The same of the browser, where a page brings what it says. *)
+
+val page_texts : string -> string -> string -> unit
+(** [page_texts "shop" "texts" "shop.bc.js"] makes [shop.de.texts.js] and so on, with what this script says, or with everything if none is named. *)

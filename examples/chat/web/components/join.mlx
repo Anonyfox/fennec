@@ -22,13 +22,13 @@ let make () =
   let sign_up () = outcome := Some (Accounts.create_user (Accounts.default ()) ~username:(String.trim !handle) ~password:!password ()) in
   <section class="join">
     <h1>"Yipchat"</h1>
-    <p class="lede">"Every den gets a room. Pick a handle and come in."</p>
-    <input placeholder="handle" value=(!handle) onInput=(handle := target_value ()) />
-    <input type="password" placeholder="password" value=(!password) onInput=(password := target_value ())
+    <p class="lede">{t "Every den gets a room. Pick a handle and come in."}</p>
+    <input placeholder=(t "handle") value=(!handle) onInput=(handle := target_value ()) />
+    <input type="password" placeholder=(t "password") value=(!password) onInput=(password := target_value ())
       onKeyDown=(if key () = "Enter" then sign_in ()) />
     <div class="actions">
-      <button class="primary" onClick=(sign_in ())>"Sign in"</button>
-      <button class="secondary" onClick=(sign_up ())>"Create account"</button>
+      <button class="primary" onClick=(sign_in ())>{t "Sign in"}</button>
+      <button class="secondary" onClick=(sign_up ())>{t "Create account"}</button>
     </div>
     {match !outcome with
      | Some result -> (match !result with Some (Error (e : Accounts.error)) -> <p class="error">{e.reason}</p> | _ -> text "")

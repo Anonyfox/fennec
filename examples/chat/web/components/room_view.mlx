@@ -56,7 +56,7 @@ let make ~(room : string) ~(me : string) () =
   <section class="room-view">
     <header>
       <h1>{"# " ^ room}</h1>
-      {match !status with `Connected -> text "" | _ -> <span class="status">"reconnecting…"</span>}
+      {match !status with `Connected -> text "" | _ -> <span class="status">{t "reconnecting…"}</span>}
       <div class="here">
         {(* a missed heartbeat (> 20 s) greys the fox out before the sweep removes the row *)
          each (!here) (fun (p : Presence.t) ->
@@ -68,12 +68,12 @@ let make ~(room : string) ~(me : string) () =
       {let now = !clock in
        match List.filter (fun (p : Presence.t) -> p.user <> me && p.typing_until > now) (!here) with
        | [] -> text ""
-       | [ p ] -> text (p.user ^ " is typing…")
-       | ps -> text (String.concat ", " (List.map (fun (p : Presence.t) -> p.user) ps) ^ " are typing…")}
+       | [ p ] -> text (t "{name} is typing…" ~name:p.user)
+       | ps -> text (t "{names} are typing…" ~names:(String.concat ", " (List.map (fun (p : Presence.t) -> p.user) ps)))}
     </div>
     <div class="composer">
-      <input placeholder=("Howl into #" ^ room) value=(!draft) onInput=(typed (target_value ()))
+      <input placeholder=(t "Howl into #{room}" ~room) value=(!draft) onInput=(typed (target_value ()))
         onKeyDown=(if key () = "Enter" then send ()) />
-      <button onClick=(send ())>"Send"</button>
+      <button onClick=(send ())>{t "Send"}</button>
     </div>
   </section>

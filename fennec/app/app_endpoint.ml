@@ -29,6 +29,7 @@ let make ?(hosts = [ "*" ]) ?(around = []) ?also ?(moved = []) ?pwa name (apps :
   (* after the files, so that none of them has a cookie. Who only looks gets none either *)
   |> Paw.pipe (if forms then [ Session.make () ] else [])
   |> Paw.use_matched (from_our_pages ~forms apps)
+  |> Paw.use_matched Fennec_translations.keep
   |> Paw.pipe around
   |> Paw.pipe (if List.exists (fun (app : Web_app.t) -> app.live) apps then [ Fennec_pulse_app.serve_ddp () ] else [])
   |> Moved.add moved apps
@@ -37,7 +38,7 @@ let make ?(hosts = [ "*" ]) ?(around = []) ?also ?(moved = []) ?pwa name (apps :
 
 let%fixture app ?(draws = true) ?(live = false) pages : Web_app.t =
   let router = Fur.Router.make ~not_found:(fun () () -> Fur.text "lost") () in
-  { name = "shop"; layout = Who.anybody; login = None; wrong = None; styles = ""; live; files = []; pages;
+  { name = "shop"; layout = Who.anybody; lang = (fun () -> None); login = None; wrong = None; styles = ""; live; files = []; pages;
     mount = (if draws then Some { base = ""; root = (fun () () -> Fur.outlet ()); router; document = (fun ctx -> Fur.raw ctx.body); app = "shop"; static = not live } else None) }
 
 let%fixture hook = ("/hooks/:from", Web_app.Address (Who.anybody, [ { on = "post"; doc = None; takes = None; run = (fun conn -> Paw.Conn.text conn "took it") } ]))

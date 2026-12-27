@@ -24,9 +24,10 @@ let app_of apps conn =
   | _ -> None
 
 let usual ~status ~why () () =
+  let phrase = Fennec_texts.known (Paw.Http.reason_phrase status) in
   Fur.h "main" [ Fur.class_ "wrong" ]
-    [ Fur.h "h1" [] [ Fur.text (Paw.Http.reason_phrase status) ]; Fur.h "p" [] [ Fur.text (if why = Paw.Http.reason_phrase status then "This did not work. Please try again." else why) ];
-      Fur.h "p" [] [ Fur.h "a" [ Fur.attr "href" "/" ] [ Fur.text "Back to the start" ] ] ]
+    [ Fur.h "h1" [] [ Fur.text phrase ]; Fur.h "p" [] [ Fur.text (if why = phrase then Fennec_texts.known "This did not work. Please try again." else why) ];
+      Fur.h "p" [] [ Fur.h "a" [ Fur.attr "href" "/" ] [ Fur.text (Fennec_texts.known "Back to the start") ] ] ]
 
 let as_page (app : Web_app.t) (mount : Fur.Mount.t) conn (no : Refusal.t) =
   let page around =
@@ -34,7 +35,7 @@ let as_page (app : Web_app.t) (mount : Fur.Mount.t) conn (no : Refusal.t) =
     if no.status = 404 then Handler.answering frame conn (fun () -> raise Fur.Missing)
     else
       let wrong = Option.value app.wrong ~default:usual in
-      Handler.answering frame conn (fun () -> Handler.instead ~status:no.status frame conn (fun () -> Fur.comp ~cid:"wrong" (wrong ~status:no.status ~why:no.why)))
+      Handler.answering frame conn (fun () -> Handler.instead ~status:no.status frame conn (fun () -> Fur.comp ~cid:"wrong" (wrong ~status:no.status ~why:(Fennec_texts.known no.why))))
   in
   match Who.before app.layout Fun.id conn with
   | _ -> ( try page (Some (Handler.around mount ~within:[] "/*")) with Eio.Cancel.Cancelled _ as e -> raise e | _ -> page None)
@@ -52,7 +53,7 @@ let answer apps conn what =
 let%fixture app ?(base = "") ?(layout = Who.anybody) ?(draws = true) ?wrong ?(live = false) name pages : Web_app.t =
   let router = List.fold_left (fun router (at, _) -> Fur.Router.elsewhere at router) (Fur.Router.make ~base ~not_found:(fun () () -> Fur.text ("not in " ^ name)) ()) pages in
   let mount = { Fur.Mount.base; root = (fun () () -> Fur.h "main" [] [ Fur.outlet () ]); router; document = (fun ctx -> Fur.raw ctx.body); app = name; static = not live } in
-  { name; layout; login = None; wrong; styles = ""; live; files = []; pages = List.map (fun (at, page) -> (base ^ at, page)) pages; mount = (if draws then Some mount else None) }
+  { name; layout; lang = (fun () -> None); login = None; wrong; styles = ""; live; files = []; pages = List.map (fun (at, page) -> (base ^ at, page)) pages; mount = (if draws then Some mount else None) }
 
 let%fixture fails e = Web_app.Page (Who.anybody, fun _ _ -> raise e)
 let%fixture hook e = Web_app.Address (Who.anybody, [ { on = "get"; doc = None; takes = None; run = (fun _ -> raise e) } ])

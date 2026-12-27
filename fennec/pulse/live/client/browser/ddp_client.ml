@@ -371,7 +371,7 @@ let connect ?(path = "/websocket") ?persist ?chrome () : t =
   install_raf_scheduler ();
   let persist = match persist with Some _ as p -> p | None -> auto_persist () in
   let location name = Fur_js.(to_text (get (get window "location") name)) in
-  let url = String.concat "" [ (if location "protocol" = "https:" then "wss://" else "ws://"); location "host"; path ] in
+  let url = String.concat "" [ (if location "protocol" = "https:" then "wss://" else "ws://"); location "host"; path; (match Fennec_texts.all () with [ _ ] -> "" | _ -> "?lang=" ^ Fennec_texts.lang ()) ] in
   let t =
     { live = Live.create (); subs = Hashtbl.create 16; by_id = Hashtbl.create 16;
       subc = 0; methodc = 0; session_id = None; methods_pending = Hashtbl.create 16; unacked = [];

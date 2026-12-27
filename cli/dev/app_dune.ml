@@ -12,12 +12,18 @@ let constant file ~for_the_server ~for_the_browser =
 (* A library with the name [side] for each side, in a folder of its own: two of one name in one folder are too much for dune. *)
 let side name condition libraries = Printf.sprintf "(subdir _side/%s (library (name side) (modules) %s (libraries %s)))" name condition libraries
 
+let translated name condition command library =
+  Printf.sprintf
+    "(subdir _side/texts/%s (rule (target fennec_translated.ml) %s (deps (source_tree ../../../texts)) (action (run %%{bin:fennec} app-files %s ../../../texts)))\n\
+    \ (library (name fennec_translated) (modules fennec_translated) %s (libraries %s) (library_flags (-linkall))))"
+    name condition command condition library
+
 (* what of Fennec an app has on the server. The test worker ({!Test_worker}) has the same in it *)
 let framework =
   [ "fennec"; "fennec.fur"; "fennec.fur.form"; "fennec.fur.handler"; "fennec.names"; "fennec.bson"; "fennec.pulse.sift"; "fennec.pulse.live";
     "fennec.pulse.live.client"; "fennec.pulse.method"; "fennec.pulse.workflow"; "fennec.accounts"; "fennec.accounts.client"; "fur.server" ]
 
-let of_server = String.concat " " ("packages" :: "fennec_private" :: framework)
+let of_server = String.concat " " ("packages" :: "fennec_private" :: "fennec_translated" :: framework)
 
 let%test "the test worker has all of it, and nothing that an app would load a second time" =
   let rec listed = function
@@ -30,7 +36,7 @@ let%test "the test worker has all of it, and nothing that an app would load a se
   List.sort compare (of_worker (List.filter (( <> ) "") words)) = List.sort compare ([ "unix"; "dynlink"; "fennec.pulse.live.client.native" ] @ framework)
 
 let of_browser =
-  "packages fennec.fur fennec.fur.form fennec.fur.handler fennec.names fennec.bson fennec.pulse.sift fennec.pulse.live.client fennec.pulse.method \
+  "packages fennec_translated fennec.fur fennec.fur.form fennec.fur.handler fennec.names fennec.bson fennec.pulse.sift fennec.pulse.live.client fennec.pulse.method \
    fennec.accounts.client fur.client"
 
 (* `fennec test http` and the like start one program for all files of such a folder. *)
@@ -47,9 +53,10 @@ let text =
       "";
       "(dirs " ^ String.concat " " Fennec_layout.Place.folders ^ " _web _side)";
       "(include_subdirs unqualified)";
-      "(data_only_dirs public private)";
+      "(data_only_dirs public private texts)";
       "(subdir public (include_subdirs no))";
       "(subdir private (include_subdirs no))";
+      "(subdir texts (include_subdirs no))";
       "(subdir test (include_subdirs no))";
       "(subdir vendor (include_subdirs no))";
       "(subdir _side (include_subdirs no))";
@@ -68,11 +75,11 @@ let text =
       "";
       "; what is made of the names of all files, and of the first lines of layouts and pages";
       "(rule (targets fennec.facts shared.ml paths.ml frames.ml routes.made) " ^ server;
-      " (deps (source_tree collections) (source_tree lib) (source_tree workflows) (source_tree services) (source_tree migrations) (source_tree seed) (source_tree web) \
+      " (deps server.ml (source_tree texts) (source_tree collections) (source_tree lib) (source_tree workflows) (source_tree services) (source_tree migrations) (source_tree seed) (source_tree web) \
        (glob_files public/*))";
       " (action (run %{bin:fennec} app-files server)))";
       "(rule (targets fennec.facts shared.ml paths.ml) " ^ browser;
-      " (deps (source_tree collections) (source_tree lib) (source_tree workflows) (source_tree services) (source_tree migrations) (source_tree seed) (source_tree web) \
+      " (deps (glob_files texts/*.po) (source_tree collections) (source_tree lib) (source_tree workflows) (source_tree services) (source_tree migrations) (source_tree seed) (source_tree web) \
        (glob_files public/*))";
       " (action (run %{bin:fennec} app-files browser)))";
       "(rule (target styles.ml) " ^ server ^ " (deps (source_tree web)) (action (run %{bin:fennec} app-files styles)))";
@@ -80,6 +87,9 @@ let text =
       "; the files of private/ are in the program";
       "(subdir _side/private (rule (target fennec_private.ml) " ^ server ^ " (deps (source_tree ../../private)) (action (run %{bin:fennec} app-files private ../../private)))";
       " (library (name fennec_private) (modules fennec_private) " ^ server ^ " (libraries fennec) (library_flags (-linkall))))";
+      "; and what texts/ translates: all of it on the server, and in a page what comes with it";
+      translated "server" server "texts" "fennec";
+      translated "browser" browser "texts-in-pages" "fennec.texts.browser";
       side "server" server of_server;
       side "browser" browser of_browser;
       "";
@@ -108,10 +118,10 @@ let text =
       "; the scripts and stylesheets, and with public/ all that is served as a file";
       "(subdir _web (include_subdirs no))";
       "(subdir _web/made (rule (target dune.inc) " ^ browser;
-      " (deps (source_tree ../../web)) (action (run %{bin:fennec} app-files bundles ../..)))";
+      " (deps (source_tree ../../web) (glob_files ../../texts/*.po)) (action (run %{bin:fennec} app-files bundles ../..)))";
       " (rule (target dune.inc) " ^ server ^ " (action (write-file dune.inc \"\"))))";
       "(subdir _web/run (dynamic_include ../made/dune.inc))";
-      "(rule (targets (dir webroot)) " ^ browser ^ " (deps (source_tree public) (glob_files _web/run/*.bc.js) (glob_files _web/run/*.css) (glob_files _web/run/*.vendor.js))";
+      "(rule (targets (dir webroot)) " ^ browser ^ " (deps (source_tree public) (glob_files _web/run/*.bc.js) (glob_files _web/run/*.css) (glob_files _web/run/*.vendor.js) (glob_files _web/run/*.texts.js))";
       " (action (run %{bin:fennec} app-files webroot)))";
       "";
       "; the server. A release has the files in it";

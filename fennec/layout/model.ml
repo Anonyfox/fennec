@@ -17,7 +17,7 @@ type app = {
   script : string option;
 }
 
-type t = { shared : (string * string) list; apps : app list; theme : bool; icons : string list; islands : string list }
+type t = { shared : (string * string) list; apps : app list; theme : bool; icons : string list; islands : string list; langs : string list }
 
 let entries folder =
   match Sys.readdir folder with
@@ -96,6 +96,9 @@ let kind_of ~loads ~submits ~crosses = if submits then Plain else if not loads t
 
 (* no address, but what is shown where another one failed *)
 let error = "error.mlx"
+
+(* those that texts/ translates into; what is in the files is read by whoever needs it *)
+let langs folder = List.filter_map (fun name -> if name.[0] <> '.' then Filename.chop_suffix_opt ~suffix:".po" name else None) (entries (Filename.concat folder "texts"))
 
 let app folder name =
   let path = Filename.concat folder ("web/apps/" ^ name) in
@@ -199,7 +202,8 @@ let read folder =
     apps = List.map (app folder) apps;
     theme = Sys.file_exists (Filename.concat folder "web/theme.css");
     icons = List.filter (fun icon -> Sys.file_exists (Filename.concat folder ("public/" ^ icon))) [ "favicon.svg"; "favicon.ico"; "apple-touch-icon.png" ];
-    islands = Fur_tools.Islands.of_components (Filename.concat folder "web/components") }
+    islands = Fur_tools.Islands.of_components (Filename.concat folder "web/components");
+    langs = langs folder }
 
 let module_ app file = String.concat "." (List.map String.capitalize_ascii (app.name :: String.split_on_char '/' (Filename.remove_extension file)))
 
@@ -209,7 +213,7 @@ let covered model =
   let of_pages = List.concat_map (fun app -> List.concat_map (fun page -> String.split_on_char '.' (module_ app page.file)) app.pages) model.apps in
   let what name =
     if List.mem_assoc name model.shared then Some (name, name)
-    else if List.mem name [ "Bson"; "Sift"; "Pulse"; "Form" ] then Some (name, "Fennec_names." ^ name)
+    else if List.mem name [ "Bson"; "Sift"; "Pulse"; "Form"; "Texts" ] then Some (name, "Fennec_names." ^ name)
     else if List.mem name [ "Fur"; "Paw"; "Fennec" ] then Some (name, name)
     else if List.mem name of_ocaml then Some (name, "Stdlib." ^ name)
     else None
@@ -241,7 +245,7 @@ let%test "a page knows the layouts between that of its app and itself, and an ad
   List.map (fun page -> (page.file, page.layouts)) shop.pages
   = [ ("index.mlx", []); ("p/pack_/docs/index.mlx", [ pack; { part = "/p/:pack/docs"; within = "p/pack_/docs/layout.mlx"; asks = false } ]); ("p/pack_/feed.ml", [ pack ]) ]
 
-let%test "an app without pages, or without anything, is one too" = model [ ("server.ml", "") ] = { shared = []; apps = []; theme = false; icons = []; islands = [] }
+let%test "an app without pages, or without anything, is one too" = model [ ("server.ml", "") ] = { shared = []; apps = []; theme = false; icons = []; islands = []; langs = [] }
 
 let%test "an app that only machines use has no layout" =
   match (model [ ("web/apps/api/v1/orders/id_.ml", "") ]).apps with

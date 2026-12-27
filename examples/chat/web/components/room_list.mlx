@@ -33,19 +33,19 @@ let make ~(me : string) () =
     end
   in
   <nav class="rooms">
-    <h2>"Dens"</h2>
+    <h2>{t "Dens"}</h2>
     <ul>
       {each (!rooms) (fun (r : Room.t) ->
          let cls = if !Current.room = r.name then "room on" else if unread r then "room unread" else "room" in
          <li><button class=(cls) data-room=(r.name) onClick=(Current.room := r.name)>
            {text ("# " ^ r.name)}
-           {if unread r then <span class="badge" title="new messages"></span> else text ""}
+           {if unread r then <span class="badge" title=(t "new messages")></span> else text ""}
          </button></li>)}
     </ul>
-    <input class="new-room" placeholder="+ open a den" value=(!draft) onInput=(draft := target_value ())
+    <input class="new-room" placeholder=(t "+ open a den") value=(!draft) onInput=(draft := target_value ())
       onKeyDown=(if key () = "Enter" then create ()) />
     <div class="me">
       <Avatar name=(me) /><span>{me}</span>
-      <button onClick=(ignore (Accounts.logout (Accounts.default ())))>"Leave"</button>
+      <button onClick=(ignore (Accounts.logout (Accounts.default ())))>{t "Leave"}</button>
     </div>
   </nav>

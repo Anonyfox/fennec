@@ -1,10 +1,11 @@
 ; Written by `fennec`, the same in every app. What an app has of its own stands in ../dune.
 
-(dirs collections lib workflows services migrations seed web test vendor public private _web _side)
+(dirs collections lib workflows services migrations seed web test vendor public private texts _web _side)
 (include_subdirs unqualified)
-(data_only_dirs public private)
+(data_only_dirs public private texts)
 (subdir public (include_subdirs no))
 (subdir private (include_subdirs no))
+(subdir texts (include_subdirs no))
 (subdir test (include_subdirs no))
 (subdir vendor (include_subdirs no))
 (subdir _side (include_subdirs no))
@@ -26,18 +27,23 @@
 
 ; what is made of the names of all files, and of the first lines of layouts and pages
 (rule (targets fennec.facts shared.ml paths.ml frames.ml routes.made) (enabled_if (= %{context_name} default))
- (deps (source_tree collections) (source_tree lib) (source_tree workflows) (source_tree services) (source_tree migrations) (source_tree seed) (source_tree web) (glob_files public/*))
+ (deps server.ml (source_tree texts) (source_tree collections) (source_tree lib) (source_tree workflows) (source_tree services) (source_tree migrations) (source_tree seed) (source_tree web) (glob_files public/*))
  (action (run %{bin:fennec} app-files server)))
 (rule (targets fennec.facts shared.ml paths.ml) (enabled_if (= %{context_name} browser))
- (deps (source_tree collections) (source_tree lib) (source_tree workflows) (source_tree services) (source_tree migrations) (source_tree seed) (source_tree web) (glob_files public/*))
+ (deps (glob_files texts/*.po) (source_tree collections) (source_tree lib) (source_tree workflows) (source_tree services) (source_tree migrations) (source_tree seed) (source_tree web) (glob_files public/*))
  (action (run %{bin:fennec} app-files browser)))
 (rule (target styles.ml) (enabled_if (= %{context_name} default)) (deps (source_tree web)) (action (run %{bin:fennec} app-files styles)))
 
 ; the files of private/ are in the program
 (subdir _side/private (rule (target fennec_private.ml) (enabled_if (= %{context_name} default)) (deps (source_tree ../../private)) (action (run %{bin:fennec} app-files private ../../private)))
  (library (name fennec_private) (modules fennec_private) (enabled_if (= %{context_name} default)) (libraries fennec) (library_flags (-linkall))))
-(subdir _side/server (library (name side) (modules) (enabled_if (= %{context_name} default)) (libraries packages fennec_private fennec fennec.fur fennec.fur.form fennec.fur.handler fennec.names fennec.bson fennec.pulse.sift fennec.pulse.live fennec.pulse.live.client fennec.pulse.method fennec.pulse.workflow fennec.accounts fennec.accounts.client fur.server)))
-(subdir _side/browser (library (name side) (modules) (enabled_if (= %{context_name} browser)) (libraries packages fennec.fur fennec.fur.form fennec.fur.handler fennec.names fennec.bson fennec.pulse.sift fennec.pulse.live.client fennec.pulse.method fennec.accounts.client fur.client)))
+; and what texts/ translates: all of it on the server, and in a page what comes with it
+(subdir _side/texts/server (rule (target fennec_translated.ml) (enabled_if (= %{context_name} default)) (deps (source_tree ../../../texts)) (action (run %{bin:fennec} app-files texts ../../../texts)))
+ (library (name fennec_translated) (modules fennec_translated) (enabled_if (= %{context_name} default)) (libraries fennec) (library_flags (-linkall))))
+(subdir _side/texts/browser (rule (target fennec_translated.ml) (enabled_if (= %{context_name} browser)) (deps (source_tree ../../../texts)) (action (run %{bin:fennec} app-files texts-in-pages ../../../texts)))
+ (library (name fennec_translated) (modules fennec_translated) (enabled_if (= %{context_name} browser)) (libraries fennec.texts.browser) (library_flags (-linkall))))
+(subdir _side/server (library (name side) (modules) (enabled_if (= %{context_name} default)) (libraries packages fennec_private fennec_translated fennec fennec.fur fennec.fur.form fennec.fur.handler fennec.names fennec.bson fennec.pulse.sift fennec.pulse.live fennec.pulse.live.client fennec.pulse.method fennec.pulse.workflow fennec.accounts fennec.accounts.client fur.server)))
+(subdir _side/browser (library (name side) (modules) (enabled_if (= %{context_name} browser)) (libraries packages fennec_translated fennec.fur fennec.fur.form fennec.fur.handler fennec.names fennec.bson fennec.pulse.sift fennec.pulse.live.client fennec.pulse.method fennec.accounts.client fur.client)))
 
 ; a release is in production wherever it lies. The server is linked with this first, before anything asks
 (subdir _side/released
@@ -64,10 +70,10 @@
 ; the scripts and stylesheets, and with public/ all that is served as a file
 (subdir _web (include_subdirs no))
 (subdir _web/made (rule (target dune.inc) (enabled_if (= %{context_name} browser))
- (deps (source_tree ../../web)) (action (run %{bin:fennec} app-files bundles ../..)))
+ (deps (source_tree ../../web) (glob_files ../../texts/*.po)) (action (run %{bin:fennec} app-files bundles ../..)))
  (rule (target dune.inc) (enabled_if (= %{context_name} default)) (action (write-file dune.inc ""))))
 (subdir _web/run (dynamic_include ../made/dune.inc))
-(rule (targets (dir webroot)) (enabled_if (= %{context_name} browser)) (deps (source_tree public) (glob_files _web/run/*.bc.js) (glob_files _web/run/*.css) (glob_files _web/run/*.vendor.js))
+(rule (targets (dir webroot)) (enabled_if (= %{context_name} browser)) (deps (source_tree public) (glob_files _web/run/*.bc.js) (glob_files _web/run/*.css) (glob_files _web/run/*.vendor.js) (glob_files _web/run/*.texts.js))
  (action (run %{bin:fennec} app-files webroot)))
 
 ; the server. A release has the files in it

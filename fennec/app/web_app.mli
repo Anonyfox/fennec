@@ -12,6 +12,7 @@ type t = {
   name : string;  (** its folder *)
   mount : Fur.Mount.t option;  (** its pages; an app that only machines use has none *)
   layout : Who.t;  (** who may open what is in the app, unless a page says that it is {!Who.opened} *)
+  lang : unit -> string option;  (** the language of all its pages, or of this visitor, if its layout says one *)
   login : string option;  (** its page for signing in *)
   wrong : (status:int -> why:string -> Fur.Router.page) option;  (** its [error.mlx] *)
   styles : string;  (** of the components, for the head of each page *)

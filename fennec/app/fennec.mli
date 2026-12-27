@@ -26,6 +26,9 @@ module Accounts = Fennec_accounts.Accounts
     mailbox at [/_fennec/mailbox], zero wiring. *)
 module Mail = Fennec_mail
 
+(** What the app says, in the language of whoever reads it: [t "Add to cart"], and [texts/de.po] has it in German. [during "de"] is for a test. *)
+module Texts = Texts
+
 (** The server's data layer — the scheduler
     ([Pulse.Schedule]: [now], [as_of], [run_due]), stored files ([Pulse.Files]), transactions and the
     ambient caller. Server code names it once: [module Pulse = Fennec.Pulse]. (In a component, the
@@ -92,6 +95,7 @@ module Web_root = Web_root
 (**/**)
 
 module Private = Private
+module Translations = Fennec_translations
 
 (** [endpoint "shop" [ Routes.shop ]] shows the app of [web/apps/shop/]: all its pages, forms, addresses for machines, and its files. To add a second app,
     make its folder there with a [layout.mlx], and add its name to this list. [Routes] is made of the files, and an app that is in no list stops the

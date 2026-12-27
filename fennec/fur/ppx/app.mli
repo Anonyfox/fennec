@@ -25,8 +25,11 @@ val refuse_a_name_in_reach : loc:location -> structure -> unit
 (** A page with the names that pages or their folders would cover. *)
 val uncover : Fennec_layout.Facts.t -> structure -> structure
 
-(** The outermost layout without [base] and [static], which the rules have read, and with [lang] as what it does. *)
+(** The outermost layout without [base] and [static], which the rules have read, and [lang]. *)
 val settings : structure -> structure
+
+val lang : structure -> structure_item
+(** What it says of its language with [let lang = "de"], as a question that the server asks: [let lang () = …]. *)
 
 (** An interface, which is empty where its module is. *)
 val interface : signature -> signature

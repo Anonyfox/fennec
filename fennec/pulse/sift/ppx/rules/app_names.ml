@@ -5,7 +5,7 @@ let opened ~loc expr = { popen_expr = expr; popen_override = Override; popen_loc
 let names loc : Longident.t Loc.t = { txt = Lident "Fennec_names"; loc }
 
 (* [Fennec] is the server's, [Fur] and [Paw] are packages: a file of that name would stand in front of them, or they in front of it *)
-let taken = [ "Bson"; "Sift"; "Pulse"; "Form"; "Fur"; "Fennec"; "Paw" ]
+let taken = [ "Bson"; "Sift"; "Pulse"; "Form"; "Texts"; "Fur"; "Fennec"; "Paw" ]
 
 let refuse_a_name_of_ours loc =
   let file = loc.loc_start.pos_fname in
