@@ -3,7 +3,7 @@
 type t
 
 val create : Side.places -> ask:(string list -> string) -> t
-(** See {!Side.create}. It takes a second, and reads what dune has made: to be called when dune has built and rests. *)
+(** See {!Side.create} and {!Served.create}. It takes a second, and reads what dune has made: to be called when dune has built and rests. *)
 
 val save : t -> string list -> [ `Begun | `Unknown ]
 (** These files, by their paths in the project, have changed, are new or are gone. [`Unknown]: one of them is nothing that it can make something of, so
@@ -31,7 +31,11 @@ val tests : t -> [ `All | `Concerned_by of string list ] -> tests option
     With [`Concerned_by] only what they need is loaded, so a module that has to be there without being named is missing: a test that fails has to be asked
     again with everything there. *)
 
+val served : t -> Served.t
+(** What browsers get. It is told of each module that is compiled, and answers apart: a server need not wait for it. *)
+
 val waiting : t -> Unix.file_descr list
+(** Of the compiler. {!Served.waiting} is beside it. *)
 
 (** What a save, or several that came one after another, comes to. *)
 type answer = {

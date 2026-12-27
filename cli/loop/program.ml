@@ -74,7 +74,7 @@ let%test "who has to be looked at after a change, and what that takes" =
   sort (said all) = [ "access"; "money"; "order"; "paid" ] && said (List.filter (has_tests t) all) = [ "paid" ] && sort (said (with_needs t [ id "paid" ])) = [ "layout"; "money"; "order"; "paid" ]
 
 let%test "what is the same for every run, and what is the app" =
-  let rule target run libraries = { Recipe.context = "default"; targets = [ target ]; run; libraries } in
+  let rule target run libraries = { Recipe.context = "default"; targets = [ target ]; folder = ""; run; libraries } in
   let rules =
     [ rule "examples/shop/server.bc" [ "ocamlc"; "/opam/unix.cma"; "fennec/fennec.cma"; "examples/shop/_side/private/p.cma"; "examples/shop/app.cma"; "examples/shop/web/apps/pages.cma"; "examples/shop/s.cmo" ] [ "fennec/dllc.so" ];
       rule "examples/shop/.app.inline-tests/inline-test-runner.exe" [ "ocamlopt"; "/opam/unix.cmxa"; "examples/shop/app.cmxa"; "/opam/clock.cmxa" ] [ "/opam/dlls/dllclock.so" ] ]

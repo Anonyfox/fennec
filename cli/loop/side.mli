@@ -48,6 +48,25 @@ val compiled : t -> Modules.about -> string
 
 val modules : t -> Modules.t
 
+val is_renamed : t -> bool
+(** Whether the pages and apps are others, or say something else of themselves, than when somebody asked last. *)
+
+val makers_folder : t -> string
+(** Where the programs run that read the whole app. *)
+
 val agrees : t -> missed:string list -> (string * bool) list
 (** To be asked once dune has built the files as they are, [missed] among them, which {!save} was not told of, without an error. What dune has made since the last time is compared with
     what was made here: each such module's file with whether both are the same, byte for byte. From then on dune's counts, for all of them. *)
+
+(** {1 Files, for the neighbours}
+    What is written here can be a link to one of dune's, and somebody may be reading it: so a file is never written into, but replaced. *)
+
+val make_folder : string -> unit
+val remove : string -> unit
+val write : string -> string -> unit
+val link : string -> string -> unit
+val stamp : string -> float * int
+(** Another one when the file is another one. *)
+
+val in_app : string -> string -> string option
+(** [in_app home path]: the path in the app, when it is in there. *)

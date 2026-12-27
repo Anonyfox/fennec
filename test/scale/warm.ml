@@ -19,11 +19,12 @@ let at_random ~dir ~warm ~build ~areas ~apps ~seed steps =
   let random = Random.State.make [| seed; 1 |] in
   let latest = ref None and since = ref [] and compared = ref 0 and different = ref 0 and unknown = ref 0 in
   let work limit =
-    let until = Unix.gettimeofday () +. limit in
+    let until = Unix.gettimeofday () +. limit and served = Fennec_loop.Warm.served warm in
     let rec go () =
       (match Fennec_loop.Warm.step warm with Some answer -> latest := Some answer | None -> ());
+      ignore (Fennec_loop.Served.step served);
       let left = until -. Unix.gettimeofday () in
-      if left > 0. && Fennec_loop.Warm.is_working warm then (ignore (Unix.select (Fennec_loop.Warm.waiting warm) [] [] left); go ())
+      if left > 0. && (Fennec_loop.Warm.is_working warm || Fennec_loop.Served.is_working served) then (ignore (Unix.select (Fennec_loop.Warm.waiting warm @ Fennec_loop.Served.waiting served) [] [] left); go ())
     in
     go ()
   in
@@ -31,7 +32,7 @@ let at_random ~dir ~warm ~build ~areas ~apps ~seed steps =
     work 60.;
     (* what it does not know it does not speak of *)
     if not (Fennec_loop.Warm.is_behind warm) then begin
-      if Fennec_loop.Warm.is_working warm then failwith "it does not come to an end";
+      if Fennec_loop.(Warm.is_working warm || Served.is_working (Warm.served warm)) then failwith "it does not come to an end";
       let code, said = build () in
       let ours = match !latest with Some { wrong; _ } -> Steps.wrong_files (String.concat "\n" (List.map (fun (w : Fennec_loop.Side.wrong) -> w.said) wrong)) | None -> [] in
       let theirs = Steps.wrong_files said in
@@ -49,7 +50,7 @@ let at_random ~dir ~warm ~build ~areas ~apps ~seed steps =
     since := []
   in
   for n = 1 to steps do
-    let step = List.filter (fun (_, file, _) -> Filename.extension file <> ".css") (Steps.next model) in
+    let step = Steps.next model in
     List.iter (fun (what, file, text) -> since := (what ^ " " ^ file) :: !since; Steps.keep model file text; put dir file text) step;
     (match Fennec_loop.Warm.save warm (List.map (fun (_, file, _) -> file) step) with `Begun -> () | `Unknown -> incr unknown; if fst (build ()) = 0 then (ignore (Fennec_loop.Warm.agrees warm); latest := None));
     work (Random.State.float random 0.06);
@@ -142,11 +143,26 @@ let () =
       Printf.printf "\n   the server is up after %.0f ms (%d files), a page after %.0f, and again after %.0f\n%!" first (List.length (Fennec_loop.Warm.server warm)) page (time (fun () -> serve runs warm)))
     runs;
   let number = ref (int_of_float (Unix.time ()) mod 100_000 * 100) in
+  let served = Fennec_loop.Warm.served warm in
+  (* what browsers get of it *)
+  let page () =
+    let rec go () = match Fennec_loop.Served.step served with Some answer -> Some answer | None -> if Fennec_loop.Served.is_working served then (ignore (Unix.select (Fennec_loop.Served.waiting served) [] [] 1.); go ()) else None in
+    go ()
+  in
+  let told_page = function
+    | None -> ()
+    | Some (a : Fennec_loop.Served.answer) ->
+      let script (name, again) = match again with Some texts -> Printf.sprintf "%s takes %d modules, %d bytes" name (List.length texts) (List.fold_left (fun n text -> n + String.length text) 0 texts) | None -> name ^ " loads" in
+      let few = List.filteri (fun i _ -> i < 2) (List.map script a.scripts) in
+      Printf.printf "\n   the page: %.0f ms, %d scripts (%s), %d sheets" a.ms (List.length a.scripts) (String.concat "; " few) (List.length a.sheets);
+      List.iter (fun (w : Fennec_loop.Side.wrong) -> Printf.printf "\n   WRONG %s: %s" w.file w.said) a.wrong
+  in
   let save file text =
     let path = Filename.concat dir file in
     if text = "" then Sys.remove path else Fennec_dev.Scaffold.write_file path text;
     match Fennec_loop.Warm.save warm [ file ] with
     | `Unknown -> None
+    | `Begun when not (Fennec_loop.Warm.is_working warm) -> Some { Fennec_loop.Warm.wrong = []; server = []; browser = []; ms = 0. }
     | `Begun ->
       let rec go () =
         match Fennec_loop.Warm.step warm with
@@ -160,8 +176,8 @@ let () =
   List.iter
     (fun (kind : Saves.t) ->
       let before = Option.value (List.assoc_opt kind.file files) ~default:"" in
-      if Filename.extension kind.file <> ".css" && (!only = "" || Fennec_dev.Dune_watch.find_sub kind.name !only <> None) then begin
-        let round () = incr number; let answer = save kind.file (kind.change !number before) in (answer, save kind.file before) in
+      if (!only = "" || Fennec_dev.Dune_watch.find_sub kind.name !only <> None) then begin
+        let round () = incr number; let answer = save kind.file (kind.change !number before) in ignore (page ()); let undone = save kind.file before in ignore (page ()); (answer, undone) in
         let all = List.init !rounds (fun _ -> round ()) in
         let times which = List.filter_map (fun pair -> Option.map (fun (a : Fennec_loop.Warm.answer) -> a.ms) (which pair)) all in
         let last = fst (List.hd (List.rev all)) in
@@ -173,6 +189,7 @@ let () =
         (* and what dune makes of the same *)
         incr number;
         let now = save kind.file (kind.change !number before) in
+        told_page (page ());
         (match (runs, now) with
          | Some runs, Some { wrong = []; server; _ } ->
            told_tests (test runs warm (`Concerned_by server));
@@ -187,6 +204,7 @@ let () =
            Printf.printf ". dune: %d files, %s" (List.length compared) (match List.filter (fun (_, same) -> not same) compared with [] -> "the same" | others -> "OTHERWISE: " ^ String.concat ", " (List.map fst others))
          | _ -> ());
         ignore (save kind.file before);
+        ignore (page ());
         Printf.printf "\n%!"
       end)
     (Saves.all ~apps:!apps ~area:(!areas / 2));

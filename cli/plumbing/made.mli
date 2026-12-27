@@ -9,6 +9,9 @@ val styles : unit -> unit
 (** [dune.inc] with the rules for the scripts and stylesheets of the app in this folder. *)
 val bundles : string -> unit
 
+(** [shop.entry.ml], what the script of each live app and page begins with: [fennec dev] compiles it itself when a page comes or goes. *)
+val entries : unit -> unit
+
 (** [web.path], where the server's side finds the folder that the browser's side has made. dune has no word for a file of another context: in
     its own build folder a path through [_build] is followed, and in another one, whose place is given here, the absolute one. *)
 val web_path : string -> unit

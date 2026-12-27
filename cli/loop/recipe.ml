@@ -1,4 +1,4 @@
-type rule = { context : string; targets : string list; run : string list; libraries : string list }
+type rule = { context : string; targets : string list; folder : string; run : string list; libraries : string list }
 
 type sexp = Atom of string | List of sexp list
 
@@ -46,10 +46,11 @@ let read text =
 
 let field name fields = List.find_map (function List (Atom n :: values) when n = name -> Some values | _ -> None) fields
 
-(* the one program of an action: what stands around it says only where it runs and where its output goes *)
-let rec program = function
-  | List (Atom "run" :: words) -> Some (List.filter_map (function Atom word -> Some word | List _ -> None) words)
-  | List (_ :: rest) -> List.find_map program rest
+(* the one program of an action, and the folder that it runs in: what else stands around it says where its output goes *)
+let rec program folder = function
+  | List (Atom "run" :: words) -> Some (folder, List.filter_map (function Atom word -> Some word | List _ -> None) words)
+  | List (Atom "chdir" :: Atom into :: rest) -> List.find_map (program (if into = "." then folder else into)) rest
+  | List (_ :: rest) -> List.find_map (program folder) rest
   | List [] | Atom _ -> None
 
 let rec atoms = function List inner -> List.concat_map atoms inner | Atom word -> [ word ]
@@ -65,11 +66,12 @@ let rules ~root text =
   let rule = function
     | Atom _ -> None
     | List fields -> (
-      match (field "context" fields, field "targets" fields, Option.bind (field "action" fields) (List.find_map program)) with
-      | Some [ Atom context ], Some targets, Some run ->
+      match (field "context" fields, field "targets" fields, Option.bind (field "action" fields) (List.find_map (program ""))) with
+      | Some [ Atom context ], Some targets, Some (folder, run) ->
         let in_context path = Option.value (below (Filename.concat root context ^ "/") path) ~default:path in
         let read = Option.fold ~none:[] ~some:(List.concat_map atoms) (field "deps" fields) in
-        Some { context; targets = files context targets; run; libraries = List.map in_context (List.filter is_library_in_c read) }
+        let folder = if folder = Filename.concat root context then "" else in_context folder in
+        Some { context; targets = files context targets; folder; run; libraries = List.map in_context (List.filter is_library_in_c read) }
       | _ -> None)
   in
   List.filter_map rule (read text)
@@ -170,6 +172,11 @@ let%test "the commands of one page are those of another, in another folder" =
 let%test "a file that dune does not know, and what is no answer" =
   derive (rules ~root:"/x/_b" said) ~context:"browser" ~source:"web/apps/shop/index.mlx" ~objects:"web/apps/.pages.objs/byte" ~name:"pages__Shop__Index" = None
   && List.for_all (fun text -> Hunt_unit.raised (fun () -> rules ~root:"/x" text) <> None) [ "(a"; "a)"; "(\"a)" ] && rules ~root:"/x" "" = []
+
+let%test "where a program runs" =
+  let said = {|((targets ((files (/x/_b/browser/web/run/a.js)) (directories ()))) (context browser) (action (chdir /x/_b/browser/web/run (chdir . (run /js link -o a.js)))))
+    ((targets ((files (/x/_b/browser/b.js)) (directories ()))) (context browser) (action (chdir /x/_b/browser (run /js b.cma))))|} in
+  List.map (fun rule -> rule.folder) (rules ~root:"/x/_b" said) = [ "web/run"; "" ]
 
 let%test "what is asked for: what the compiler makes, and what it makes that of" =
   questions ~source:"web/a.mlx" ~objects:".app.objs/byte" ~name:"a" = [ ".app.objs/byte/a.cmo"; "web/a.mlx.pp.ml"; "web/a.mlx.ml" ]

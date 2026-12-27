@@ -1147,6 +1147,7 @@ let app_files_cmd =
       mode "page-texts" ~doc:"What a script says in each language."
         Term.(const (fun name folder script -> made (fun () -> Made.page_texts name folder script)) $ pos "NAME"
               $ Arg.(value & pos 1 string "" & info [] ~docv:"FOLDER") $ Arg.(value & pos 2 string "" & info [] ~docv:"SCRIPT"));
+      mode "entries" ~doc:"What its scripts begin with." Term.(const (fun () -> made Made.entries) $ const ());
       mode "bundles" ~doc:"The rules of its scripts and stylesheets." Term.(const (fun app -> made (fun () -> Made.bundles app)) $ pos "APP");
       mode "webroot" ~doc:"All that is served as a file." Term.(const (fun () -> made webroot) $ const ());
       mode "web-path" ~doc:"Where the files are that a browser gets." Term.(const (fun build -> made (fun () -> Made.web_path build)) $ pos "BUILD") ]

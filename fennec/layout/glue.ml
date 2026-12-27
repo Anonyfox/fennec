@@ -155,6 +155,14 @@ let texts (model : Model.t) name =
     in
     rule "=" true ^ rule "<>" false
 
+let of_app model (app : Model.app) = Printf.sprintf "open Pages\nlet () = Fur_csr.start [ %s ]\n" (mount ~document:"(fun _ -> Fur.text \"\")" model app)
+let of_page (app : Model.app) (page : Model.page) = Printf.sprintf "let () = Pages.%s.boot ~base:%S\n" (Model.module_ app page.file) app.base
+let live_pages (app : Model.app) = List.filter (fun (page : Model.page) -> page.kind = Live) app.pages
+
+let entries (model : Model.t) =
+  let one (app : Model.app) = (if app.static then [] else [ (app.name, of_app model app) ]) @ List.map (fun (page : Model.page) -> (Model.name app.name page.file, of_page app page)) (live_pages app) in
+  List.concat_map one (drawn model) @ if model.islands = [] then [] else [ ("fur_islands", Fur_tools.Islands.boot model.islands) ]
+
 let bundles (model : Model.t) =
   let program ~name ~libraries text = program ~name ~libraries text ^ texts model name in
   let live = [ "app"; "pages"; "fur.client"; "fennec.pulse.live.client.browser" ] in
@@ -162,7 +170,7 @@ let bundles (model : Model.t) =
     let name = app.name in
     let script =
       if app.static then []
-      else [ program ~name ~libraries:live (Printf.sprintf "open Pages\nlet () = Fur_csr.start [ %s ]\n" (mount ~document:"(fun _ -> Fur.text \"\")" model app)) ]
+      else [ program ~name ~libraries:live (of_app model app) ]
     and style =
       if not (styled model app) then []
       else
@@ -178,13 +186,7 @@ let bundles (model : Model.t) =
             "(rule\n (target %s.vendor.js)\n (deps (glob_files_rec ../../web/apps/%s/*.ts) (glob_files_rec ../../web/apps/%s/*.js))\n\
             \ (action (run %%{bin:fennec} build --format iife --out-name %s.vendor.js -o . ../../web/apps/%s/%s)))\n"
             name name name name name file ]
-    and of_pages =
-      List.filter_map
-        (fun (page : Model.page) ->
-          if page.kind <> Live then None
-          else Some (program ~name:(Model.name app.name page.file) ~libraries:live (Printf.sprintf "let () = Pages.%s.boot ~base:%S\n" (Model.module_ app page.file) app.base)))
-        app.pages
-    in
+    and of_pages = List.map (fun (page : Model.page) -> program ~name:(Model.name app.name page.file) ~libraries:live (of_page app page)) (live_pages app) in
     script @ style @ by_hand @ of_pages
   in
   let islands =
@@ -253,6 +255,11 @@ let%test "an address is a function, with the base of its app" =
 let%test "a page finds what it covers, and in the browser only what is there" =
   let model = shop [ ("web/apps/shop/fennec.mlx", "") ] in
   shared On_the_server model = made ^ "module Fennec = Fennec\nmodule Order = Order\n" && shared In_the_browser model = made ^ "module Order = Order\n"
+
+let%test "what a script begins with is in the rule for it" =
+  let model = shop [] in
+  let entries = entries model in
+  List.map fst entries = [ "shop"; "shop__order" ] && List.for_all (fun (_, text) -> Hunt_unit.contains (bundles model) (Printf.sprintf "%S" text)) entries
 
 let%test "each app has its script and its sheet; a static one no script, a page with a load its own" =
   let live = bundles (shop [ ("web/theme.css", ""); ("web/apps/shop/style.css", "") ]) and still = bundles (Hunt_unit.with_files [ ("web/apps/press/layout.mlx", "let static = true") ] Model.read) in

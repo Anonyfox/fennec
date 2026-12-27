@@ -1,4 +1,4 @@
-type t = { server : Side.t; browser : Side.t; pool : Side.pool; root : string; mutable since : float option; mutable is_behind : bool; program : Program.t; mutable order : int * (Modules.id option * string) list; mutable missed : string list }
+type t = { server : Side.t; browser : Side.t; served : Served.t; pool : Side.pool; root : string; mutable since : float option; mutable is_behind : bool; program : Program.t; mutable order : int * (Modules.id option * string) list; mutable missed : string list }
 type tests = { files : string list; only : string list; libraries : (string * string) list }
 type answer = { wrong : Side.wrong list; server : string list; browser : string list; ms : float }
 
@@ -8,33 +8,40 @@ let create (places : Side.places) ~ask =
   let pool = Pool.create ~most:cores in
   (* dune is asked once for all *)
   let answers = Hashtbl.create 2 in
-  let ask targets = match Hashtbl.find_opt answers targets with Some said -> said | None -> let said = ask (Program.targets ~home:places.home @ targets) in Hashtbl.replace answers targets said; said in
+  let ask targets = match Hashtbl.find_opt answers targets with Some said -> said | None -> let said = ask (Program.targets ~home:places.home @ Served.questions places @ targets) in Hashtbl.replace answers targets said; said in
   let side context = Side.create places ~context ~ask ~pool in
   let server = side "default" in
   let said = Hashtbl.fold (fun _ said all -> said :: all) answers [] in
   let program = Program.derive (List.concat_map (Recipe.rules ~root:places.rules) said) ~dune:places.dune ~home:places.home in
-  { server; browser = side "browser"; pool; root = places.root; since = None; program; order = (-1, []); is_behind = false; missed = [] }
+  let browser = side "browser" in
+  let served = Served.create places ~ask:(fun _ -> String.concat "\n" said) ~browser in
+  { server; browser; served; pool; root = places.root; since = None; program; order = (-1, []); is_behind = false; missed = [] }
 
 let step_both (t : t) = Side.step t.server; Side.step t.browser
 
 let save (t : t) files =
   let read file = (file, match In_channel.with_open_bin (Filename.concat t.root file) In_channel.input_all with text -> Some text | exception Sys_error _ -> None) in
-  let files = List.map read files in
+  let served, others = List.partition (Served.knows t.served) files in
+  let files = List.map read others in
   let is_known file = Side.knows t.server file && Side.knows t.browser file in
   if t.is_behind || not (List.for_all is_known files) then begin
     t.is_behind <- true;
-    t.missed <- List.map fst files @ t.missed;
+    t.missed <- served @ others @ t.missed;
     `Unknown
   end
   else begin
-    if t.since = None then t.since <- Some (Unix.gettimeofday ());
-    Side.save t.server files;
-    Side.save t.browser files;
-    step_both t;
+    if served <> [] then Served.save t.served served;
+    if files <> [] then begin
+      if t.since = None then t.since <- Some (Unix.gettimeofday ());
+      Side.save t.server files;
+      Side.save t.browser files;
+      step_both t
+    end;
     `Begun
   end
 
 let program (t : t) = t.program
+let served (t : t) = t.served
 let table_of keys = let table = Hashtbl.create 64 in List.iter (fun key -> Hashtbl.replace table key ()) keys; table
 
 (* the app as it is loaded, or the part of it that these are *)
@@ -88,7 +95,10 @@ let step (t : t) =
     let on_server = Side.wrong t.server in
     let also = List.filter (fun wrong -> not (List.mem wrong on_server)) (Side.wrong t.browser) in
     let made side = List.map (Side.compiled side) (Side.made side) in
-    Some { wrong = on_server @ also; server = made t.server; browser = made t.browser; ms = (Unix.gettimeofday () -. since) *. 1000. }
+    let browser = made t.browser in
+    Served.compiled t.served browser;
+    if on_server = [] && also = [] && Side.is_renamed t.browser then Served.renamed t.served;
+    Some { wrong = on_server @ also; server = made t.server; browser; ms = (Unix.gettimeofday () -. since) *. 1000. }
   | _ -> None
 
 let agrees (t : t) =
@@ -99,4 +109,4 @@ let agrees (t : t) =
   (* what still runs is about files that dune has built since *)
   t.since <- None;
   step_both t;
-  compared
+  compared @ Served.agrees t.served

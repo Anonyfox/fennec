@@ -80,6 +80,7 @@ let page_texts name folder script =
   List.iter (fun (file : Fennec_translating.Texts.file) -> write (Printf.sprintf "%s.%s.texts.js" name file.lang) (Fennec_translating.Texts.to_js file ~script)) (translations folder).files
 
 let bundles app = write "dune.inc" (Glue.bundles (Model.read app))
+let entries () = List.iter (fun (name, text) -> write (name ^ ".entry.ml") text) (Glue.entries (Model.read "."))
 
 let place ~build cwd =
   let app = below_the_context cwd in

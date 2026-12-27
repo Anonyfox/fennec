@@ -5,6 +5,7 @@
 type rule = {
   context : string;  (** [default] for the server, [browser] *)
   targets : string list;  (** by their paths in the context *)
+  folder : string;  (** where it runs, by its path in the context, [""] for the context itself *)
   run : string list;  (** the program and its arguments *)
   libraries : string list;  (** those in C that it reads, [dlla_stubs.so]: by their paths in the context, or whole ones *)
 }

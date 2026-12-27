@@ -29,6 +29,7 @@ type t = {
   mutable made : Modules.id list;
   seen : (string, float * int) Hashtbl.t; (* dune's files as they were looked at last *)
   mutable turn : int;
+  mutable is_renamed : bool;
 }
 
 type wrong = { file : string; said : string }
@@ -230,7 +231,7 @@ let create places ~context ~ask ~pool =
   let libraries = List.filter_map (fun (library : Shape.library) -> if is_here library then Some (at places.home library.objects) else None) Shape.libraries in
   let t =
     { places; context; pool; env; libraries; modules; work = Work.create ~looks modules; recipes = table (); steps = table (); keys = table (); kept = Queue.create (); prepared = table (); making = table (); not_made = table (); signatures = table (); touched = table ();
-      made = []; seen = table (); turn = 0 }
+      made = []; seen = table (); turn = 0; is_renamed = false }
   in
   List.iter (fun folder -> make_folder (there t folder)) [ "new"; "kept" ];
   Array.iter (fun file -> remove (there t ("kept" / file))) (names_in (there t "kept"));
@@ -354,7 +355,11 @@ let put_text t file text =
     (match text with Some text -> write (there t file) text | None -> remove (there t file));
     if of_module t file text then around t file;
     let of_app = Option.get (in_app t.places.home file) in
-    List.iter (fun (maker : Shape.maker) -> if maker.reads before of_app <> maker.reads text of_app then Hashtbl.replace t.making maker.mode None) (makers t)
+    List.iter (fun (maker : Shape.maker) -> if maker.reads before of_app <> maker.reads text of_app then begin
+          if maker.makes <> [] && List.mem_assoc Shape.facts maker.makes then t.is_renamed <- true;
+          Hashtbl.replace t.making maker.mode None
+        end)
+      (makers t)
   end
 
 let save t changes =
@@ -568,6 +573,7 @@ let wrong t =
 
 let made t = let made = List.filter (Modules.is_there t.modules) t.made in t.made <- []; List.rev_map (Modules.about t.modules) made
 let modules t = t.modules
+let is_renamed t = let is = t.is_renamed in t.is_renamed <- false; is
 let compiled t (about : Modules.about) = there t (about.objects / (about.name ^ ".cmo"))
 
 (* ---- dune has the last word ---- *)

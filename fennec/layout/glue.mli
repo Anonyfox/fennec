@@ -17,3 +17,6 @@ val style : to_web:string -> Model.t -> Model.app -> string
 
 (** The [dune] with the scripts and stylesheets of all apps, each in a rule of its own, for a folder two below the app. *)
 val bundles : Model.t -> string
+
+(** What the scripts of all live apps and pages, and that of the islands, begin with, by the name of each. *)
+val entries : Model.t -> (string * string) list

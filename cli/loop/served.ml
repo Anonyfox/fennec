@@ -1,0 +1,524 @@
+(* what dune runs, and where: its folder is one of the context *)
+type command = { folder : string; run : string list }
+
+type library = {
+  objects : string;
+  file : string; (* its script, as dune makes it *)
+  command : command;
+  mutable before : string; (* what the script begins with *)
+  units : (string, Units.t) Hashtbl.t;
+}
+
+(* A script that a page loads. Its text is on disk: that of a large app has megabytes, and there can be a hundred apps. *)
+type page = {
+  name : string;
+  link : command;
+  compile_entry : command;
+  make_entry : command;
+  mutable has : (string, unit) Hashtbl.t;
+  mutable begins_with : string; (* the source of its last module, which starts it *)
+  mutable entry : Units.t option; (* when it is made here *)
+}
+
+type job =
+  | Script of { name : string; turn : int }
+  | Entries of int
+  | Compile_entry of { page : string; turn : int }
+  | Make_entry of { page : string; turn : int }
+  | Link of { page : string; turn : int } | Sheet of { page : string; turn : int }
+
+type answer = { scripts : (string * string list option) list; sheets : string list; files : string list; wrong : Side.wrong list; ms : float }
+
+type t = {
+  places : Side.places;
+  own : string; (* what is made here *)
+  root : string;
+  browser : Side.t;
+  libraries : library list;
+  pages : page list;
+  pool : job Pool.t;
+  todo : (string, library * string) Hashtbl.t; (* modules to be made into scripts, with their .cmo *)
+  compiled_from : (string, library * string) Hashtbl.t;
+  restyle : (string, unit) Hashtbl.t;
+  relink : (string, unit) Hashtbl.t;
+  mutable is_renamed : bool;
+  running : (job, unit) Hashtbl.t;
+  changed : (string, unit) Hashtbl.t; (* modules whose script says something else *)
+  not_made : (string, Side.wrong) Hashtbl.t;
+  made : (string, unit) Hashtbl.t; (* files of the web root that are not dune's *)
+  seen : (string, float * int) Hashtbl.t;
+  mutable scripts : (string * string list option) list;
+  mutable sheets : string list;
+  mutable files : string list;
+  mutable since : float option;
+  mutable turn : int;
+}
+
+let ( / ) = Filename.concat
+let read file = In_channel.with_open_bin file In_channel.input_all
+let context = "browser"
+let at (places : Side.places) path = if places.home = "" then path else places.home / path
+let of_dune (places : Side.places) path = places.dune / context / at places path
+let run = "_web/run"
+
+(* a/../b is b *)
+let plain path =
+  let one place = function ".." -> (match place with _ :: above -> above | [] -> []) | "." | "" -> place | part -> part :: place in
+  String.concat "/" (List.rev (List.fold_left one [] (String.split_on_char '/' path)))
+let islands = "fur_islands"
+
+let script_of objects = Filename.dirname objects / "jsoo/default" / (fst (Program.library objects) ^ ".cma.js")
+let names_in folder = try Sys.readdir folder with Sys_error _ -> [||]
+let scripts_there places = List.filter_map (fun file -> Filename.chop_suffix_opt ~suffix:".bc.js" file) (List.sort compare (Array.to_list (names_in (of_dune places run))))
+
+let libraries_there places =
+  List.filter_map (fun (library : Shape.library) -> if (not library.server_only) && Sys.file_exists (of_dune places (script_of library.objects)) then Some library.objects else None) Shape.libraries
+
+let entry_module name = "dune__exe__" ^ String.capitalize_ascii name
+let compiled_entry name = run / ("." ^ name ^ ".eobjs/byte") / (entry_module name ^ ".cmo")
+let made_entry name = run / ("." ^ name ^ ".eobjs/jsoo") / (entry_module name ^ ".cmo.js")
+
+let questions places =
+  List.map (at places) (List.map script_of (libraries_there places) @ List.concat_map (fun name -> [ run / (name ^ ".bc.js"); compiled_entry name; made_entry name ]) (scripts_there places))
+
+let root t = t.root
+let units_of t name =
+  match List.find_map (fun library -> Hashtbl.find_opt library.units name) t.libraries with
+  | Some unit -> Some unit
+  | None -> List.find_map (fun page -> match page.entry with Some unit when unit.name = name -> Some unit | _ -> None) t.pages
+
+let rec files_below folder path =
+  let at = folder / path in
+  match Sys.is_directory at with
+  | true -> List.concat_map (fun name -> files_below folder (if path = "" then name else path / name)) (Array.to_list (names_in at))
+  | false -> [ path ]
+  | exception Sys_error _ -> []
+
+let stamp file = match Unix.stat file with { st_mtime; st_ino; _ } -> (st_mtime, st_ino) | exception Unix.Unix_error _ -> (0., 0)
+let is_new t file = let now = stamp file in let known = Hashtbl.find_opt t.seen file = Some now in Hashtbl.replace t.seen file now; not known
+
+(* dune's own file again. It never writes into one, so a link to it stays what it is *)
+let take t file =
+  let from = of_dune t.places ("webroot" / file) and own = t.root / file in
+  if Sys.file_exists from then (Side.make_folder (Filename.dirname own); Side.link from own) else Side.remove own
+
+let put t file text = Side.write (t.root / file) text; Hashtbl.replace t.made file ()
+let script_file name = "_apps" / name / "main.js"
+
+let read_library t library =
+  let file = of_dune t.places library.file in
+  if is_new t file then begin
+    let before, units = Units.read (read file) in
+    library.before <- before;
+    Hashtbl.reset library.units;
+    List.iter (fun (unit : Units.t) -> Hashtbl.replace library.units unit.name unit) units
+  end
+
+let table_of names = let table = Hashtbl.create 64 in List.iter (fun name -> Hashtbl.replace table name ()) names; table
+
+let read_page t page =
+  let file = of_dune t.places (run / (page.name ^ ".bc.js")) in
+  if is_new t file || page.entry <> None then page.has <- table_of (Units.names (Units.page (read file)));
+  page.entry <- None;
+  page.begins_with <- (try read (of_dune t.places (run / (page.name ^ ".ml"))) with Sys_error _ -> "")
+
+let take_all t =
+  let of_dune = files_below (of_dune t.places "webroot") "" in
+  let there = table_of of_dune in
+  List.iter (fun file -> if not (Hashtbl.mem there file) then Side.remove (t.root / file)) (files_below t.root "");
+  List.iter (fun file -> if is_new t (t.places.dune / context / at t.places ("webroot" / file)) || Hashtbl.mem t.made file then take t file) of_dune;
+  Hashtbl.reset t.made;
+  List.iter (read_library t) t.libraries;
+  List.iter (read_page t) t.pages
+
+let shapes_file t = t.own / "shapes.js"
+let write_shapes t = Side.write (shapes_file t) (Units.shapes (List.concat_map (fun library -> List.of_seq (Hashtbl.to_seq_values library.units)) t.libraries))
+
+let create (places : Side.places) ~ask ~browser =
+  let own = places.own / "served" / places.home in
+  let rules = Recipe.rules ~root:places.rules (ask (questions places)) in
+  let command target =
+    match List.find_opt (fun (rule : Recipe.rule) -> rule.context = context && List.mem target rule.targets) rules with
+    | Some rule -> { folder = rule.folder; run = rule.run }
+    | None -> failwith ("dune has no rule for " ^ target)
+  in
+  let library objects = { objects; file = script_of objects; command = command (at places (script_of objects)); before = ""; units = Hashtbl.create 256 } in
+  let page name = { name; link = command (at places (run / (name ^ ".bc.js"))); compile_entry = command (at places (compiled_entry name)); make_entry = command (at places (made_entry name)); has = Hashtbl.create 1; begins_with = ""; entry = None } in
+  let table () = Hashtbl.create 16 in
+  let t =
+    { places; own; root = own / "webroot"; browser; libraries = List.map library (libraries_there places); pages = List.map page (scripts_there places); pool = Pool.create ~most:(max 2 (Domain.recommended_domain_count ()));
+      todo = table (); compiled_from = table (); restyle = table (); relink = table (); is_renamed = false; running = Hashtbl.create 16; changed = table (); not_made = table (); made = table (); seen = table (); scripts = []; sheets = []; files = []; since = None; turn = 0 }
+  in
+  Side.make_folder t.root;
+  take_all t;
+  write_shapes t;
+  t
+
+(* ---- the commands, as dune's rules have them ---- *)
+
+let library_file t library = t.own / "libraries" / (fst (Program.library library.objects) ^ ".cma.js")
+let entry_file t page ending = t.own / "entries" / page.name / (entry_module page.name ^ ending)
+
+(* Where the file is that a command names: modules of the app are here, and all else is dune's *)
+let whole t command path =
+  if not (Filename.is_relative path) then path
+  else
+    let path = plain (command.folder / path) in
+    if List.exists (fun library -> at t.places library.objects = path) t.libraries then t.places.own / context / path else t.places.dune / context / path
+
+let library_named t command path = if Filename.is_relative path then List.find_opt (fun library -> at t.places library.file = plain (command.folder / path)) t.libraries else None
+
+(* The shapes of what is not the app's stay as they are. Those of its modules are in one file, that of today. *)
+let rec with_shapes t command = function
+  | "--load-shape" :: file :: rest -> if library_named t command file <> None then with_shapes t command rest else "--load-shape" :: whole t command file :: with_shapes t command rest
+  | word :: rest -> word :: with_shapes t command rest
+  | [] -> [ "--load-shape"; shapes_file t ]
+
+(* a module is made as its library is, but for what goes in and where it goes *)
+let script_command t command ~cmo ~into =
+  let rec go = function
+    | "-o" :: _ :: rest -> "-o" :: into :: go rest
+    | "--load-shape" :: file :: rest -> "--load-shape" :: file :: go rest
+    | word :: rest -> (if List.mem (Filename.extension word) [ ".cma"; ".cmo" ] then cmo else word) :: go rest
+    | [] -> []
+  in
+  with_shapes t command (go command.run)
+
+let link_command t page ~into =
+  let rec go = function
+    | "-o" :: _ :: rest -> "-o" :: into :: go rest
+    | word :: rest when Filename.extension word = ".js" ->
+      (match library_named t page.link word with
+       | Some library -> library_file t library
+       | None -> if page.entry <> None && Filename.basename word = Filename.basename (made_entry page.name) then entry_file t page ".js" else whole t page.link word)
+      :: go rest
+    | word :: rest -> word :: go rest
+    | [] -> []
+  in
+  go page.link.run
+
+let entry_command t page =
+  let rec go = function
+    | "-o" :: _ :: rest -> "-o" :: entry_file t page ".cmo" :: go rest
+    | "-impl" :: _ :: rest -> "-impl" :: entry_file t page ".ml" :: go rest
+    | (("-I" | "-H") as flag) :: folder :: rest -> flag :: whole t page.compile_entry folder :: go rest
+    (* its interface is empty, and nobody asks for it *)
+    | "-cmi-file" :: _ :: rest | ("-bin-annot" | "-bin-annot-occurrences") :: rest -> go rest
+    | word :: rest -> word :: go rest
+    | [] -> []
+  in
+  go page.compile_entry.run
+
+let write_library t library =
+  let ids = Program.in_order (Side.modules t.browser) ~objects:(at t.places library.objects) in
+  let units = List.filter_map (fun id -> Hashtbl.find_opt library.units (String.capitalize_ascii (Modules.about (Side.modules t.browser) id).name)) ids in
+  Side.write (library_file t library) (Units.archive (library.before, units))
+
+(* ---- what a save changes ---- *)
+
+let of_app t file = Side.in_app t.places.home file
+let is_sheet file = List.mem (Filename.extension file) [ ".css"; ".scss" ]
+let has_sheet t name = Sys.file_exists (of_dune t.places (run / (name ^ ".sheet.css")))
+let apps t = List.filter_map (fun file -> Filename.chop_suffix_opt ~suffix:".sheet.css" file) (Array.to_list (names_in (of_dune t.places run)))
+
+(* the app that a sheet belongs to. A new one of an app that had none is a new rule, and that is dune's *)
+let sheets_of t file =
+  match String.split_on_char '/' file with
+  | "web" :: "apps" :: app :: _ :: _ -> if has_sheet t app then [ app ] else []
+  | "web" :: _ -> apps t
+  | _ -> []
+
+let knows t file =
+  match of_app t file with
+  | None -> false
+  | Some file -> (is_sheet file && Sys.file_exists (of_dune t.places file) && sheets_of t file <> []) || String.starts_with ~prefix:"public/" file
+
+let begin_ t = if t.since = None then t.since <- Some (Unix.gettimeofday ())
+let its_own file = String.sub file 7 (String.length file - 7)
+
+let save t files =
+  begin_ t;
+  let one file =
+    let own = Option.get (of_app t file) and text = match read (t.places.root / file) with text -> Some text | exception Sys_error _ -> None in
+    if is_sheet own && not (String.starts_with ~prefix:"public/" own) then begin
+      let mirrored = t.places.own / context / file in
+      (match text with Some text -> Side.write mirrored text | None -> Side.remove mirrored);
+      List.iter (fun app -> Hashtbl.replace t.restyle app ()) (sheets_of t own)
+    end
+    else begin
+      let served = its_own own in
+      t.files <- served :: t.files;
+      match text with Some text -> put t served text | None -> Side.remove (t.root / served); Hashtbl.replace t.made served ()
+    end
+  in
+  List.iter one files
+
+let compiled t files =
+  if files <> [] then begin
+    begin_ t;
+    let of_cmo file =
+      let name = Filename.remove_extension (Filename.basename file) and folder = Filename.dirname file in
+      List.iter (fun library -> if String.ends_with ~suffix:("/" ^ at t.places library.objects) folder then Hashtbl.replace t.todo (String.capitalize_ascii name) (library, file)) t.libraries
+    in
+    List.iter of_cmo files
+  end
+
+(* ---- the work ---- *)
+
+let is_running t job = Hashtbl.mem t.running job
+let turn_of = function Entries turn | Script { turn; _ } | Compile_entry { turn; _ } | Make_entry { turn; _ } | Link { turn; _ } | Sheet { turn; _ } -> turn
+let new_file t job = t.own / "new" / (string_of_int (turn_of job) ^ ".js")
+
+let begin_job t job ~folder words =
+  Side.make_folder (t.own / "new");
+  Hashtbl.replace t.running job ();
+  Pool.start t.pool job ~folder words
+
+let next t = t.turn <- t.turn + 1; t.turn
+
+let same_place a b =
+  match (a, b) with
+  | Script { name = a; _ }, Script { name = b; _ } | (Link { page = a; _ }, Link { page = b; _ }) | Sheet { page = a; _ }, Sheet { page = b; _ } -> a = b
+  | (Compile_entry { page = a; _ } | Make_entry { page = a; _ }), (Compile_entry { page = b; _ } | Make_entry { page = b; _ }) -> a = b
+  | Entries _, Entries _ -> true
+  | _ -> false
+
+(* what runs for the same is about something older *)
+let instead t job =
+  Pool.stop t.pool (same_place job);
+  List.iter (fun other -> if same_place job other then Hashtbl.remove t.running other) (List.of_seq (Hashtbl.to_seq_keys t.running))
+
+let wrong_with t key ~file (ending : Pool.ending) = Hashtbl.replace t.not_made key { Side.file; said = ending.said }
+
+let heard_of_script t job name (ending : Pool.ending) =
+  let library, cmo = Hashtbl.find t.compiled_from name in
+  let file = new_file t job in
+  if not ending.ok then wrong_with t name ~file:cmo ending
+  else begin
+    Hashtbl.remove t.not_made name;
+    match Units.read (read file) with
+    | _, [ unit ] ->
+      let before = Hashtbl.find_opt library.units name in
+      if before <> Some unit then begin
+        Hashtbl.replace library.units name unit;
+        Hashtbl.replace t.changed name ()
+      end;
+      (* whoever uses it was made for what it was like *)
+      if Option.map (fun (unit : Units.t) -> unit.shape) before <> Some unit.shape then begin
+        write_shapes t;
+        List.iter
+          (fun library ->
+            Hashtbl.iter
+              (fun user (its : Units.t) ->
+                if List.mem name its.needs && not (Hashtbl.mem t.todo user) then
+                  let own = String.uncapitalize_ascii user ^ ".cmo" in
+                  Hashtbl.replace t.todo user (library, t.places.own / context / at t.places library.objects / own))
+              library.units)
+          t.libraries
+      end
+    | _ -> wrong_with t name ~file:cmo { ending with said = "js_of_ocaml has made no module of it" }
+  end;
+  Side.remove file
+
+(* ---- the last module of a script, which says what routes there are ---- *)
+
+let of_name t name = List.find (fun page -> page.name = name) t.pages
+
+let start_entry t job words = instead t job; begin_job t job ~folder:t.own words
+
+let heard_of_entries t (ending : Pool.ending) =
+  if not ending.ok then wrong_with t "entries" ~file:(at t.places "web/apps") ending
+  else begin
+    Hashtbl.remove t.not_made "entries";
+    let one page =
+      match read (Side.makers_folder t.browser / (page.name ^ ".entry.ml")) with
+      | text when text <> page.begins_with ->
+        page.begins_with <- text;
+        Side.write (entry_file t page ".ml") text;
+        start_entry t (Compile_entry { page = page.name; turn = next t }) (entry_command t page)
+      | _ | (exception Sys_error _) -> ()
+    in
+    List.iter one t.pages
+  end
+
+let heard_of_compiled_entry t name (ending : Pool.ending) =
+  let page = of_name t name in
+  if not ending.ok then wrong_with t ("entry " ^ name) ~file:(at t.places ("web/apps/" ^ name)) ending
+  else start_entry t (Make_entry { page = name; turn = next t }) (script_command t page.make_entry ~cmo:(entry_file t page ".cmo") ~into:(entry_file t page ".js"))
+
+let heard_of_made_entry t name (ending : Pool.ending) =
+  let page = of_name t name in
+  if not ending.ok then wrong_with t ("entry " ^ name) ~file:(at t.places ("web/apps/" ^ name)) ending
+  else begin
+    Hashtbl.remove t.not_made ("entry " ^ name);
+    match Units.read (read (entry_file t page ".js")) with
+    | _, [ unit ] -> page.entry <- Some unit; Hashtbl.replace t.changed unit.name ()
+    | _ -> ()
+  end
+
+(* The script that a page has now, and its modules that have to run again: the changed ones, and those that use them, in the order of the page.
+   Those are run in the page that is open. Only what draws can be run twice: a collection would be there two times. *)
+let again t page (script : Units.page) =
+  let concerned = Hashtbl.create 16 in
+  let is_drawn name =
+    let find library = Modules.find (Side.modules t.browser) ~objects:(at t.places library.objects) ~name:(String.uncapitalize_ascii name) in
+    let draws id = let about = Modules.about (Side.modules t.browser) id in about.is_folder || Filename.extension about.source = ".mlx" in
+    Option.fold ~none:false ~some:draws (List.find_map find t.libraries)
+  in
+  let is_entry name = String.starts_with ~prefix:"Dune__exe__" name in
+  let one name =
+    let its = units_of t name in
+    let is_concerned = Hashtbl.mem t.changed name || Option.fold ~none:false ~some:(fun (unit : Units.t) -> List.exists (Hashtbl.mem concerned) unit.needs) its in
+    if is_concerned then Hashtbl.replace concerned name ();
+    if is_concerned || is_entry name then Some name else None
+  in
+  let names = List.filter_map one (Units.names script) in
+  if page.name <> islands && List.for_all (fun name -> is_entry name || is_drawn name) names then Some (List.filter_map (Units.find script) names) else None
+
+let on_page t page =
+  let own = t.root / script_file page.name in
+  let changed = List.filter_map (fun name -> if Hashtbl.mem page.has name then units_of t name else None) (List.of_seq (Hashtbl.to_seq_keys t.changed)) in
+  if changed <> [] then begin
+    let script = Units.page (read own) in
+    if List.for_all (Units.put script) changed then begin
+      t.scripts <- (page.name, again t page script) :: List.remove_assoc page.name t.scripts;
+      put t (script_file page.name) (Units.script script)
+    end
+    else Hashtbl.replace t.relink page.name ()
+  end
+
+let heard_of_link t job name (ending : Pool.ending) =
+  let page = of_name t name and file = new_file t job in
+  if not ending.ok then wrong_with t ("link " ^ name) ~file:"web" ending
+  else begin
+    Hashtbl.remove t.not_made ("link " ^ name);
+    let text = read file in
+    page.has <- table_of (Units.names (Units.page text));
+    t.scripts <- (name, None) :: List.remove_assoc name t.scripts;
+    put t (script_file page.name) text
+  end;
+  Side.remove file
+
+let sheet_of_folder t = t.places.own / context / at t.places run
+
+let heard_of_sheet t name (ending : Pool.ending) =
+  if not ending.ok then wrong_with t ("sheet " ^ name) ~file:(at t.places ("web/apps" / name)) ending
+  else begin
+    Hashtbl.remove t.not_made ("sheet " ^ name);
+    let text = read (sheet_of_folder t / (name ^ ".css")) in
+    let file = "_apps" / name / "main.css" in
+    if (try read (t.root / file) with Sys_error _ -> "") <> text then (put t file text; t.sheets <- name :: List.filter (( <> ) name) t.sheets)
+  end
+
+let heard t (job, ending) =
+  if is_running t job then begin
+    Hashtbl.remove t.running job;
+    match job with Script { name; _ } -> heard_of_script t job name ending | Link { page; _ } -> heard_of_link t job page ending | Sheet { page; _ } -> heard_of_sheet t page ending
+    | Entries _ -> heard_of_entries t ending
+    | Compile_entry { page; _ } -> heard_of_compiled_entry t page ending
+    | Make_entry { page; _ } -> heard_of_made_entry t page ending
+  end
+
+let start_scripts t =
+  let one (name, (library, cmo)) =
+    if Pool.has_room t.pool then begin
+      Hashtbl.remove t.todo name;
+      Hashtbl.replace t.compiled_from name (library, cmo);
+      let job = Script { name; turn = next t } in
+      instead t job;
+      begin_job t job ~folder:t.own (script_command t library.command ~cmo ~into:(new_file t job))
+    end
+  in
+  List.iter one (List.of_seq (Hashtbl.to_seq t.todo))
+
+let start_sheets t =
+  let one name =
+    if Pool.has_room t.pool then begin
+      Hashtbl.remove t.restyle name;
+      let job = Sheet { page = name; turn = next t } in
+      instead t job;
+      let sheet = name ^ ".sheet.css" and folder = sheet_of_folder t in
+      Side.write (folder / sheet) (read (of_dune t.places (run / sheet)));
+      begin_job t job ~folder [ t.places.fennec; "build"; "--out-name"; name ^ ".css"; "-o"; "."; sheet ]
+    end
+  in
+  List.iter one (List.of_seq (Hashtbl.to_seq_keys t.restyle))
+
+let start_links t =
+  if Hashtbl.length t.relink > 0 then List.iter (write_library t) t.libraries;
+  let one name =
+    let page = of_name t name in
+    let job = Link { page = name; turn = next t } in
+    instead t job;
+    begin_job t job ~folder:t.own (link_command t page ~into:(new_file t job))
+  in
+  List.iter one (List.of_seq (Hashtbl.to_seq_keys t.relink));
+  Hashtbl.reset t.relink
+
+let renamed t = begin_ t; t.is_renamed <- true
+
+let start_entries t =
+  if t.is_renamed then begin
+    t.is_renamed <- false;
+    let job = Entries (next t) in
+    instead t job;
+    begin_job t job ~folder:(Side.makers_folder t.browser) [ t.places.fennec; "app-files"; "entries" ]
+  end
+
+let waiting t = Pool.waiting t.pool
+let is_working t = t.since <> None
+
+let rec step t =
+  List.iter (heard t) (Pool.ended t.pool);
+  start_entries t;
+  start_scripts t;
+  start_sheets t;
+  match t.since with
+  | Some since when Hashtbl.length t.running = 0 && Hashtbl.length t.todo = 0 && Hashtbl.length t.restyle = 0 ->
+    if Hashtbl.length t.changed > 0 then begin
+      List.iter (on_page t) t.pages;
+      Hashtbl.reset t.changed;
+      start_links t;
+      step t
+    end
+    else begin
+      let answer = { scripts = t.scripts; sheets = t.sheets; files = t.files; wrong = List.of_seq (Hashtbl.to_seq_values t.not_made); ms = (Unix.gettimeofday () -. since) *. 1000. } in
+      t.since <- None;
+      t.scripts <- [];
+      t.sheets <- [];
+      t.files <- [];
+      Some answer
+    end
+  | _ -> None
+
+(* ---- dune has the last word ---- *)
+
+(* The same modules in the same order, saying the same: the lines between them tell where in a file one was. A module that nothing needs any more can still be
+   in ours, for a page is not linked for that. *)
+let is_same_script ours theirs =
+  let ours = Units.page ours and theirs = Units.page theirs in
+  let there = table_of (Units.names theirs) in
+  let modules page = List.map (fun name -> (name, Units.find page name)) (Units.names page) in
+  List.filter (fun (name, _) -> Hashtbl.mem there name) (modules ours) = modules theirs
+
+let is_same file ours theirs =
+  match (read ours, read theirs) with
+  | ours, theirs -> String.equal ours theirs || (Filename.basename file = "main.js" && is_same_script ours theirs)
+  | exception Sys_error _ -> not (Sys.file_exists ours || Sys.file_exists theirs)
+
+let%test "a module that is left over is no difference, and everything else is one" =
+  let script modules = String.concat "" (List.map (fun (name, text) -> Printf.sprintf "//# shape: %s:[]\n%s\n" name text) modules) in
+  let is_same = is_same_script (script [ ("A", "a"); ("Gone", "g"); ("B", "b") ]) in
+  is_same (script [ ("A", "a"); ("B", "b") ]) && not (List.exists (fun theirs -> is_same (script theirs)) [ [ ("A", "a"); ("B", "c") ]; [ ("B", "b"); ("A", "a") ]; [ ("A", "a"); ("B", "b"); ("C", "c") ] ])
+
+let agrees t =
+  Pool.stop t.pool (Fun.const true);
+  List.iter (fun table -> Hashtbl.reset table) [ t.restyle; t.relink; t.changed ];
+  Hashtbl.reset t.todo;
+  Hashtbl.reset t.running;
+  Hashtbl.reset t.not_made;
+  t.since <- None;
+  let compared = List.map (fun file -> (file, is_same file (t.root / file) (of_dune t.places ("webroot" / file)))) (List.of_seq (Hashtbl.to_seq_keys t.made)) in
+  take_all t;
+  write_shapes t;
+  compared
