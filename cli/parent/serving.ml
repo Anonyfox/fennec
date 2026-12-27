@@ -29,11 +29,11 @@ let%test_unit "there is never more than one server, and the last word counts [bu
     Filename.concat folder (name ^ ".cmo")
   in
   let early = compile "early" "let () = close_out (open_out (\"early-\" ^ Sys.getenv \"NAME\"))" in
-  (* it takes its time to end, and says so when there is another one *)
+  (* it takes its time to end, and says so when another one has not done all that it does at its end *)
   let server =
     compile "server"
-      "let there = try In_channel.with_open_bin \"who\" (fun file -> Unix.kill (int_of_string (In_channel.input_all file)) 0; true) with _ -> false\n\
-       let () = Out_channel.with_open_bin \"who\" (fun file -> output_string file (string_of_int (Unix.getpid ())))\n\
+      "let there = Sys.file_exists \"serves\"\n\
+       let () = close_out (open_out \"serves\"); at_exit (fun () -> Sys.remove \"serves\")\n\
        let () = Sys.set_signal Sys.sigterm (Signal_handle (fun _ -> while not (Sys.file_exists \"early-three\") do Unix.sleepf 0.001 done; exit 0))\n\
        let () = print_string ((if there then \"too early \" else \"\") ^ Sys.getenv \"NAME\" ^ \".\"); flush stdout; while true do Unix.sleepf 0.01 done"
   in

@@ -66,18 +66,17 @@ let is_in text word =
   let rec from at = at + n <= last && (is_at at 0 || from (at + 1)) in
   from 0
 
-let about t ~page =
-  let only list one = List.filter (( = ) one) list in
-  let app = match String.index_opt page '/' with Some i -> String.sub page 0 i | None -> page in
-  let around (file, _) = file = page || String.starts_with ~prefix:(String.sub file 0 (String.length file - String.length "layout.mlx")) page in
-  to_string { t with static = only t.static app; live = only t.live page; plain = only t.plain page; asks = List.filter around t.asks; addresses = [] }
+let app_of page = match String.index_opt page '/' with Some i -> String.sub page 0 i | None -> page
+let is_around page (file, _) = file = page || String.starts_with ~prefix:(String.sub file 0 (String.length file - String.length "layout.mlx")) page
 
 let concerns ~before ~now =
-  let missing_in others = let there = Hashtbl.create 64 in List.iter (fun address -> Hashtbl.replace there address ()) others; List.filter (fun address -> not (Hashtbl.mem there address)) in
-  let changed = missing_in now.addresses before.addresses @ missing_in before.addresses now.addresses in
-  let names = List.sort_uniq compare (List.map (fun address -> address.name) changed) in
-  let is_same = { before with addresses = [] } = { now with addresses = [] } in
-  fun ~page ~text -> ((not is_same) && about before ~page <> about now ~page) || (names <> [] && let text = text () in List.exists (is_in text) names)
+  let table all = let table = Hashtbl.create 64 in List.iter (fun one -> Hashtbl.replace table one ()) all; table in
+  let missing_in others = let there = table others in List.filter (fun one -> not (Hashtbl.mem there one)) in
+  let changed of_ = missing_in (of_ now) (of_ before) @ missing_in (of_ before) (of_ now) in
+  let names = List.sort_uniq compare (List.map (fun address -> address.name) (changed (fun t -> t.addresses))) in
+  let apps = changed (fun t -> t.static) and pages = table (changed (fun t -> t.live) @ changed (fun t -> t.plain)) and asks = changed (fun t -> t.asks) in
+  fun ~page ~text ->
+    before.names <> now.names || List.mem (app_of page) apps || Hashtbl.mem pages page || List.exists (is_around page) asks || (names <> [] && let text = text () in List.exists (is_in text) names)
 
 let agree t ~page ~loads ~submits ~crosses =
   let write what = Error (Printf.sprintf "write `%s` at the beginning of a line, and nothing but attributes between the two words: it is read before the page is compiled" what) in

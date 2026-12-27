@@ -201,8 +201,10 @@ let name app file = app ^ "__" ^ String.concat "__" (String.split_on_char '/' (F
 
 let covered model =
   let of_pages = List.concat_map (fun app -> List.concat_map (fun page -> String.split_on_char '.' (module_ app page.file)) app.pages) model.apps in
+  let shared = Hashtbl.create 256 in
+  List.iter (fun (name, _) -> Hashtbl.replace shared name ()) model.shared;
   let what name =
-    if List.mem_assoc name model.shared then Some (name, name)
+    if Hashtbl.mem shared name then Some (name, name)
     else if List.mem name [ "Bson"; "Sift"; "Pulse"; "Form"; "Texts" ] then Some (name, "Fennec_names." ^ name)
     else if List.mem name [ "Fur"; "Paw"; "Fennec" ] then Some (name, name)
     else if List.mem name of_ocaml then Some (name, "Stdlib." ^ name)

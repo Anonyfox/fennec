@@ -26,9 +26,17 @@ let derive rules ~dune ~home =
     let stubs = List.concat_map (fun (linked : Recipe.linked) -> linked.stubs) (server :: Option.to_list tests) in
     { ocamlc = server.program; packages = List.map whole packages; stubs = List.sort_uniq compare (List.map whole stubs); for_tests = List.map whole for_tests; own = List.map part own @ [ Library (at home Shape.server) ] }
 
+(* what it is called in its folder, behind the names of the folders: [area20] is before [area200], and [Area20__Index] would be behind [Area200__Index] *)
+let full_name (about : Modules.about) =
+  let folders = Modules.path about.within in
+  if about.is_folder then folders
+  else
+    let before = match List.rev about.within with [] -> 0 | folder :: _ -> String.length folder + 2 in
+    folders @ [ String.capitalize_ascii (String.sub about.name before (String.length about.name - before)) ]
+
 (* depth first, with those that nobody waits for from the last name to the first: that is how dune goes *)
 let sorted t ids =
-  let named = List.sort compare (List.map (fun id -> (String.capitalize_ascii (Modules.about t id).name, id)) ids) in
+  let named = List.sort compare (List.map (fun id -> (full_name (Modules.about t id), id)) ids) in
   let places = Hashtbl.create 256 and seen = Hashtbl.create 256 in
   List.iteri (fun place (_, id) -> Hashtbl.replace places id place) named;
   let by_name a b = Int.compare (Hashtbl.find places a) (Hashtbl.find places b) in
@@ -66,6 +74,12 @@ let%fixture shop = [ ("access", [ "Order" ]); ("layout", []); ("money", []); ("o
 let%test "the order of dune" =
   let t, said, _ = app shop in
   said (in_order t ~objects:"o") = [ "styles"; "layout"; "money"; "order"; "paid"; "access" ]
+
+let%test "a folder is before one whose name goes on" =
+  let t = Modules.create () in
+  let put area = Modules.put t { objects = "o"; name = "pages__" ^ area ^ "__Index"; within = [ "Pages"; "Pages__" ^ area ]; is_folder = false; source = area; interface = None } in
+  List.iter (fun area -> ignore (put area)) [ "Area200"; "Area20"; "Area3" ];
+  List.map (fun id -> (Modules.about t id).source) (in_order t ~objects:"o") = [ "Area3"; "Area200"; "Area20" ]
 
 let%test "who has to be looked at after a change, and what that takes" =
   let t, said, id = app shop in

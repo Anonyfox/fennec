@@ -74,12 +74,17 @@ let fail code why = prerr_string why; exit code
 
 let rec wait_at gate = try ignore (Unix.read gate (Bytes.create 1) 0 1); Unix.close gate with Unix.Unix_error (EINTR, _, _) -> wait_at gate
 
+(* A copy has all that its parent has, and what it makes at first is there to stay. The collector would look through all of it for something to take away, which in a large app
+   takes a third of the time until the server listens. So for the first second it does not hurry, and what it has left undone it does then. *)
+let start_calmly () = ignore (Thread.create (fun () -> Gc.ramp_down (snd (Gc.ramp_up (fun () -> Unix.sleepf 1.)))) ())
+
 let run_the_app gate pieces =
   let all () =
     match (gate, List.rev pieces) with
     | Some gate, last :: before -> Fennec_linker.run (List.rev before); wait_at gate; Fennec_linker.run [ last ]
     | _ -> Fennec_linker.run pieces
   in
+  start_calmly ();
   match all () with
   | () -> ()
   (* what the app itself has raised, said as OCaml says it *)

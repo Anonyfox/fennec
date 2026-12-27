@@ -676,8 +676,9 @@ let take_over t goes_to text =
       let concerns = Shape.concerns ~before:(Fennec_layout.Facts.of_string (Option.value before ~default:"")) ~now:(Fennec_layout.Facts.of_string text) in
       let is_concerned id =
         let about = Modules.about t.modules id in
-        let text () = Option.value (said t about.source) ~default:"" in
-        (not about.is_folder) && concerns ~text (Option.get (in_app t.places.home about.source))
+        let file = Option.get (in_app t.places.home about.source) in
+        let text () = Option.value ((Picture.tree t.picture).read file) ~default:"" in
+        (not about.is_folder) && concerns ~text file
       in
       let changed id = List.iter (fun file -> Hashtbl.replace t.stale file ()) (sources (Modules.about t.modules id)); Work.changed t.work id in
       List.iter changed (List.filter is_concerned (Modules.all t.modules))
