@@ -202,7 +202,7 @@ let render () =
       "";
       "After attach, edit application files normally. The first edit that reaches the hook injects model context containing `Fennec dev feedback after this tool`. Do not compensate by tailing logs or running build/test probes after every application edit.";
       "";
-      "The hook is stateful: it returns the next undelivered Fennec verdict, including feedback that settled before the hook process started. Do not call separate wait commands after edits. Do not parse terminal output.";
+      "The hook answers with what this session's own saves came to, as soon as that is known, and is silent at once if nothing is built from them: silence after an edit means that there is nothing to look at. Do not call separate wait commands after edits. Do not parse terminal output.";
       "";
       "The agent verdict includes served change, inline-test result when tests ran, inferred affected surface, timing fields, and focused compiler diagnostics with file/line/code frame when a build fails.";
       "";

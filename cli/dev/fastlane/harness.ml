@@ -8,8 +8,7 @@
 type result = { harness : string; path : string; changed : bool; message : string }
 
 (* A harness adapter. [install]/[uninstall] write or remove ONLY our marked hook, preserving the
-   user's other settings. [render_feedback] wraps the harness-agnostic feedback text ({!Journal.
-   feedback_text}) in this harness's injection JSON — the single per-harness output difference. *)
+   user's other settings. [render_feedback] wraps the harness-agnostic feedback text ({!Hook.after}) in this harness's injection JSON — the single per-harness output difference. *)
 type t = {
   id : string;                                              (* stable key: "claude" | "codex" | "vibe" | … *)
   detect : unit -> bool;                                    (* env sniff so `--attach` self-registers *)
@@ -134,8 +133,8 @@ let marker = "fennec-fastlane"
 
 (* The hook command every harness installs: re-exec the SAME fennec binary that installed it as
    `agent hook --harness <id>`. No baked root or journal dir, and no python guard — `agent hook`
-   derives this project's journal from the editing cwd at runtime and stays SILENT unless a dev server
-   is live there (see {!Journal.feedback_text}). So one global entry serves every repo, costs ~0 when
+   finds the project from the edited file at runtime and stays SILENT unless a dev server
+   is live there (see {!Hook.after}). So one global entry serves every repo, costs ~0 when
    idle, and needs no `python3` on PATH. The trailing `# fennec-fastlane` is the marker; `--harness`
    selects the injection shape. *)
 let agent_command ~harness_id =
@@ -145,15 +144,12 @@ let%test "agent command carries the marker + the baked harness id, and execs fen
   let c = agent_command ~harness_id:"vibe" in
   contains c "fennec-fastlane" && contains c "--harness vibe" && contains c "agent hook"
 
-(* The PRE-tool mark command: snapshot the journal's latest id just BEFORE an edit, so the post-tool
-   hook ({!agent_command}) reports exactly THAT edit's verdict and skips any leftover/background settle
-   (a file-mutating Bash command between edits, a second agent on the same server). Project-agnostic
-   and silent (no stdout), like the hook; `--quiet` keeps the pre-tool hook from emitting anything. *)
+(* The PRE-tool command: the dev server hears that a tool begins, so that what it saves is this session's ({!Hook.before}). *)
 let mark_command () =
   Filename.quote (Lazy.force hook_exe) ^ " agent mark --quiet # " ^ marker
 
 (* The turn-END command (a harness's Stop hook): blocks the session's stop once per verdict while its
-   own edits left problems ({!Journal.stop_reason}); silent otherwise. *)
+   own edits left problems ({!Hook.leaving}); silent otherwise. *)
 let stop_command ~harness_id =
   Filename.quote (Lazy.force hook_exe) ^ " agent stop --harness " ^ harness_id ^ " # " ^ marker
 

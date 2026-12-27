@@ -56,13 +56,11 @@ val find_sub : string -> string -> int option
 val marker : string
 
 (** The POST-tool hook command: re-exec the installing fennec binary as [fennec agent hook --harness
-    <id>]. Project-agnostic — it derives the journal from the editing cwd and stays silent unless a dev
-    server is live there (see {!Journal.feedback_text}). No python guard, no baked root/dir. *)
+    <id>]. Project-agnostic — it finds the project of the edited file and stays silent unless a dev
+    server is live there (see {!Hook.after}). No python guard, no baked root/dir. *)
 val agent_command : harness_id:string -> string
 
-(** The PRE-tool mark command: [fennec agent mark --quiet], run just before an edit so the post-tool
-    hook reports exactly that edit's verdict (skipping leftover/background settles). Silent + project-
-    agnostic. *)
+(** The PRE-tool command: [fennec agent mark --quiet], by which the dev server knows whose a save is ({!Hook.before}). *)
 val mark_command : unit -> string
 
 (** The turn-end (Stop) hook command: [<fennec> agent stop --harness <id>] with the fastlane marker. *)

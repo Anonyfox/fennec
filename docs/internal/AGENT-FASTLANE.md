@@ -31,41 +31,31 @@ use explicit wait commands after every application edit.
 
 ## Hook Contract
 
-`fennec dev --agent` keeps the normal terminal UI and additionally writes an
-append-only JSONL event journal under the agent state directory. Each event has
-a monotonic id. The hook command reads that journal and emits
-`hookSpecificOutput.additionalContext` JSON for harnesses that support command
-hooks.
+`fennec dev --agent` keeps the normal terminal UI and does two things more: it writes an append-only JSONL
+journal of its verdicts into the agent state directory (for `wait`, `status` and people), and it opens a
+**door**, a Unix socket whose path is in the `status` file. The hooks ask there (`Door`), and what each
+session has yet to hear is decided at one place in the server's memory (`Desk`).
 
-The post-tool hook is stateful. Without any explicit marker from the harness it
-uses a persisted cursor, skips the initial `ready` event, and returns the next
-undelivered Fennec verdict. This matters because fast builds can settle before
-the hook process starts; the hook must still catch that already-written event.
-On success the cursor advances, so later hook calls do not replay stale
-feedback.
+| hook | command | what it asks |
+|---|---|---|
+| before a tool | `fennec agent mark --quiet` | nothing: "session S begins call C, which names these files" |
+| after it | `fennec agent hook --harness ID` | "it has ended": what came of what it saved |
+| at the end of the turn | `fennec agent stop --harness ID` | "has S left something broken?" |
 
-Harnesses that pass explicit event ids can still do so; those are low-level
-implementation details. They are not the public agent workflow.
+**The answer is exact, and there is no guess after some time.** The kernel tells the server of a save before
+the write returns, and a tool has written before it says that it has ended. So the server looks for saves
+first and then at the question, and knows:
 
-Every hook wait is deadline-bounded. On timeout or dead devserver, the hook
-still returns model-visible context instead of hanging the agent.
+- the session has saved something that is being decided: the hook waits, for exactly that verdict;
+- it is decided already: it gets the verdict at once;
+- nothing is built from what it saved, or it saved nothing: silence at once.
 
-### Exact settle (no grace guess)
+Nobody waits for somebody else's save. During the first build nobody waits either, for it can take minutes and has the
+edit in it. A hook that gives up (`--timeout`) is told with the next one, so nothing gets lost. Without a dev server the hooks are
+silent at once.
 
-The verdict for an edit is the dev server's, never a guess after some time. It hears of a save
-from the kernel, says `building` in the journal within a millisecond, and the hook returns the verdict that
-follows. When nothing begins within a short react window (60 ms), the hook drops
-a **sync cookie**: a file `.fennec-sync-<pid>` in the root of the workspace. The
-files that have changed come in their order, so whoever has heard of the cookie has heard of the edit too.
-The dev server answers it with a `building` and either the real verdict or a **`churn`**: nothing is built from
-that file, and the hook stays silent. The cookie is removed at once;
-only journal lines written after it count as its answer.
-
-The hook never hands a churn to an edit as its verdict.
-
-Hook payloads are read structurally (parsed JSON, first matching key in the
-tree): indifferent to the harness's formatting and never fooled by key-like
-text inside a string value such as a Write's file content.
+The payload is parsed, and a field looked up by its name wherever the harness nests it (`Payload`), never in
+text inside of a string such as the content that a Write writes.
 
 ### Shell runs
 
@@ -73,11 +63,8 @@ Agents also write files from the shell (`sed -i`, heredocs, scripts, a branch
 checkout), so the matchers cover each harness's shell tool (Claude `Bash`,
 Codex `shell`/`exec_command`/`local_shell`, Gemini `run_shell_command`, Vibe
 `bash`; Cline fires on every tool and is classified by name; Cursor reports
-shell through its own `*ShellExecution` events, not covered). A shell run gets
-the react window but never a sync cookie — most runs only read: if the watcher
-starts a cycle the run gets that verdict, otherwise the hook is silent at once.
-Measured live: read-only `ls` 77–83 ms silent; `sed -i` on a source file, the
-exact verdict in 210 ms.
+shell through its own `*ShellExecution` events, not covered). A run is asked about like an edit: one that only reads
+is answered with silence as soon as the hook asks, one that writes gets its verdict.
 
 ### The hook binary
 
@@ -87,9 +74,6 @@ it is. A `_build/` artifact (running fennec from a checkout) is copied
 atomically to `$XDG_STATE_HOME/fennec/bin/fennec` (else
 `~/.local/state/fennec/bin/fennec`) and the hooks name the copy — the same
 version as the dev server that attached, surviving `dune clean`.
-
-Outside any fennec project a hook costs one process start: 6.4 ms measured
-(pure start 6.3 ms), so a pre-runtime fast exit is not worth a C shim.
 
 ## Verdicts
 
@@ -116,18 +100,17 @@ Test-only edits are first-class. A successful test-only settle reports
 Each verdict carries its problems as **findings**: every diagnostic of a failed build, and every
 failing test, with a line-free identity (`Finding`). The key is the file plus the message's first
 line with its numbers blanked, so an error that moves because something above it changed is not
-"new". The dev supervisor, the journal's one writer, attributes them (`Ownership`):
+"new".
 
-- each session's pre-edit `mark` appends `{session, file}` to `writes.jsonl`;
-- a finding seen before keeps its owners;
-- a new one goes to the sessions that wrote its file since the last verdict;
-- failing that, to the sessions that wrote a file it **reads**: the module graph dune already
-  recorded (its ocamldep `.d` files, read in a few ms by `Depgraph`). If A changes `link.mli` and
-  `index.mlx` breaks, A owns the error, not B, who was editing the unrelated `cart.ml`;
-- failing that (the graph can't place it), it goes to every session that wrote anything;
-- failing that, it goes to no one: an unclaimed edit (a human's), which every session sees.
+**Whose save it was** (`Windows`). A call is open from the hook before it to the hook after it. A file that an open call has
+named is its session's, whoever else is at work. What no call has named is of all the calls that are open and have named nothing, as
+shells do. A save while none is open is a person's, or a program's that runs by itself.
 
-Each hook answers its own session as a **delta** (`Session`). Its new findings come in full; ones it
+**Whose problem it is** (`Desk`). A problem keeps the saves that caused it: those of its file; failing that, those of the files that it
+reads (the picture that the loop has of the app: if A changes `link.mli` and `index.mlx` breaks, A owns the error, not B, who was editing `cart.ml`); failing that, all since the last verdict.
+Their sessions are its owners. A problem without an owner is everybody's.
+
+Each hook answers its own session as a **delta**. Its new findings come in full; ones it
 already heard come as one `still failing, reported before` line; ones that went away come as
 `fixed since your last verdict: N`. Other sessions' findings come as one `not yours` line naming the
 files. A payload without a session id is the anonymous session, which owns everything (single-agent
@@ -235,44 +218,26 @@ project for both hooks. The next model step received the verdict automatically
 on a passing edit, an intentional failure and its repair. Shell writes do not
 match this adapter's editor hook. 
 
-## Native Future
-
-The native bridge is a JSONL journal plus a blocking hook reader with a
-persisted cursor and the exact sync above. Following the journal is event-driven
-(`tail -f`), so a socket would save only the follower's spawn — measured, the
-latency is the build, not the transport. A socket
-stays the path for server-side answers (per-session ownership, a stop gate),
-and the product contract stays the same:
-
-- start `fennec dev --agent --attach`
-- prove the post-tool hook is live
-- edit normally
-- consume stable dev verdicts, not terminal output
-
 ## Mechanical Verification
 
 Run focused direct Dune tests after changing the event journal or generated guide:
 
 ```sh
-dune runtest cli/dev
+dune build @cli/dev/runtest test/scale @install
+./_build/default/test/scale/agents.exe      # with the variables of test/scale/README.md
 ```
 
-Useful live checks:
+`agents.exe` starts `fennec dev` on an app and runs the hooks as two sessions do at the same time: every sentence of this document about who hears what is
+checked there, and measured.
 
-- start `fennec dev --agent --attach` on an isolated port
-- make one normal app edit and verify live attach injects `Fennec dev feedback after this tool`
-- separately verify the hook catches feedback that settled before the hook process started
-- make a unit-test-only edit and verify the verdict reports `affected: tests`
-- restore the files and confirm the devserver stops cleanly
+### Budgets (measured 2026-12-27 by `agents.exe`, an app of 120 modules, the whole hook with its start)
 
-### Budgets (measured 2026-12-19, examples/api, M-series Mac, the installed hook binary)
-
-| path | median | max | guarded by |
-|---|---|---|---|
-| code edit → exact verdict | 68 ms | 317 ms | sync-cookie tests (journal.ml) |
-| inert edit (doc nothing builds) → silence | 435 ms | 441 ms | "inert edit … silent, fast" (< 0.5 s) |
-| read-only shell run → silence | 81 ms | 85 ms | "shell silent, no cookie" (< 0.5 s) |
-| hook outside any fennec project | 6.4 ms | — | process start |
+| path | median | budget |
+|---|---|---|
+| code edit → its verdict, with the tests | 56 ms | 120 ms |
+| shell run that writes → its verdict | 59 ms | 120 ms |
+| edit from which nothing is built → silence | 11 ms | 40 ms |
+| shell run that only reads → silence | 11 ms | 40 ms |
 
 Every live answer is appended to `answers.jsonl` in the agent state dir (harness, tool, edit/shell,
 verdict/silent/timeout, latency; rotated at 512 KB). `fennec agent status` ends with the summary of

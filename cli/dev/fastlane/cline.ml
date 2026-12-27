@@ -3,7 +3,7 @@
    — in a hooks dir, not entries in a config file; we install a tiny exec-wrapper per event
    ({!Harness.install_script_file}). (2) the injected field is `contextModification` (not
    additionalContext), with `{}` as the no-op ({!Harness.render_cline}). The hook fires on EVERY tool,
-   so the OCaml side filters to file-edits (see {!Journal.feedback_text}); resolution leans on the
+   so the OCaml side filters to file-edits (see {!Payload.tool_kind}); resolution leans on the
    editing cwd / `filePath` / `workspaceRoots` (Cline's payload carries no `cwd`).
 
    We install into ~/Documents/Cline/Hooks/, which both the VS Code extension and the SDK read (macOS/

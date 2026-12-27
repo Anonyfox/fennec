@@ -721,7 +721,8 @@ let agent_cmd =
   in
   let status =
     let go dir =
-      print_string (Fennec_fastlane.Journal.status ~dir:(state_dir dir));
+      let dir = state_dir dir in
+      print_string (Fennec_fastlane.Journal.status ~dir ^ Fennec_fastlane.Answers.summary ~dir);
       0
     in
     Cmd.v (Cmd.info "status" ~doc:"Print the current agent attachment state") Term.(const go $ dir_arg)
@@ -742,60 +743,50 @@ let agent_cmd =
   in
   let wait =
     let go dir timeout after =
-      match Fennec_fastlane.Journal.wait_next ?after ~dir:(state_dir dir) ~timeout () with
-      | Ok (_id, s) -> print_endline s; 0
-      | Error msg -> prerr_endline msg; 1
+      let open Fennec_fastlane in
+      let dir = state_dir dir in
+      let next () = match Journal.wait_next ?after ~dir ~timeout () with Ok (_id, s) -> print_endline s; 0 | Error msg -> prerr_endline msg; 1 in
+      match after, Journal.door ~dir with
+      | Some id, Some door -> (
+        match Door.ask door ~timeout Settled with
+        | Said _ -> print_endline (Option.value (Journal.verdict_after ~dir id) ~default:"nothing is built from what was saved since"); 0
+        | Too_late | Nobody -> next ())
+      | _ -> next ()
     in
     Cmd.v (Cmd.info "wait" ~doc:"Low-level: wait for the next fennec dev agent event") Term.(const go $ dir_arg $ timeout_arg $ after_arg)
   in
+  let hook_input () = Fennec_fastlane.Payload.read (try In_channel.input_all stdin with Sys_error _ -> "") in
   let mark =
     let quiet_arg =
-      Arg.(value & flag & info [ "quiet" ] ~doc:"Snapshot silently — for the pre-tool hook; do not print the id.")
+      Arg.(value & flag & info [ "quiet" ] ~doc:"For the hook before a tool: tell the dev server that it begins, and print no id.")
     in
     let go dir quiet =
-      (* a harness tells its hook which edit it is about, and closes its end; a terminal never does *)
-      let input = if quiet then try In_channel.input_all stdin with _ -> "" else "" in
-      (* SAME resolution as the hook, so the pre-edit mark and the post-edit hook share one journal *)
-      let id = Fennec_fastlane.Journal.mark ~dir:(Fennec_fastlane.Journal.resolve_dir ?override:dir ~input ()) ~input in
-      (* --quiet is the pre-tool hook path: emit a valid no-op JSON object ({}) that every harness's
-         pre-hook accepts, rather than nothing. Non-quiet (manual) prints the snapshotted id. *)
-      if quiet then print_string "{}" else Printf.printf "%d\n" id;
+      (* a harness tells its hook which edit it is about, and closes its end; a terminal never does. {} is what each of them takes for no opinion *)
+      if quiet then (Fennec_fastlane.Hook.before ?dir (hook_input ()); print_string "{}")
+      else Printf.printf "%d\n" (Option.value (Fennec_fastlane.Journal.latest_id ~dir:(state_dir dir)) ~default:0);
       0
     in
     Cmd.v
-      (Cmd.info "mark" ~doc:"Pre-tool hook (and low-level): snapshot the latest event id so the post-tool hook reports exactly this edit's verdict")
+      (Cmd.info "mark" ~doc:"The id of the latest event, for $(b,wait --after); with $(b,--quiet) the hook before a tool")
       Term.(const go $ dir_arg $ quiet_arg)
   in
   let harness_arg =
     let doc = "Which coding harness called this hook ($(b,claude) | $(b,codex) | $(b,vibe) | $(b,gemini) | $(b,cline) | $(b,cursor)). Selects the injected-feedback JSON shape; baked into each installed hook. Default: claude." in
     Arg.(value & opt string "claude" & info [ "harness" ] ~docv:"ID" ~doc)
   in
+  let harness_of id = Option.value (Fennec_fastlane.Registry.find id) ~default:Fennec_fastlane.Claude.adapter in
+  let say = function "" -> 0 | text -> print_endline text; 0 in
   let hook =
-    let go dir timeout harness_id =
-      let input = try In_channel.input_all stdin with _ -> "" in
-      let harness = Option.value (Fennec_fastlane.Registry.find harness_id) ~default:Fennec_fastlane.Claude.adapter in
-      (* resolve the journal from the PAYLOAD (edited file's project), so this one global hook talks to
-         the right project among many — not whatever cwd the harness happened to spawn us in *)
-      let agent_dir = Fennec_fastlane.Journal.resolve_dir ?override:dir ~input () in
-      (match Fennec_fastlane.Hook.run ~harness ~dir:agent_dir ~timeout ~input with "" -> () | out -> print_endline out);
-      0
-    in
+    let go dir timeout harness_id = say (Fennec_fastlane.Hook.after ?dir ~harness:(harness_of harness_id) ~timeout (hook_input ())) in
     Cmd.v
       (Cmd.info "hook" ~doc:"Post-tool hook: block for the next dev verdict and emit it as the calling harness's injected feedback")
       Term.(const go $ dir_arg $ timeout_arg $ harness_arg)
   in
   let stop =
-    let go dir harness_id =
-      let input = try In_channel.input_all stdin with _ -> "" in
-      let harness = Option.value (Fennec_fastlane.Registry.find harness_id) ~default:Fennec_fastlane.Claude.adapter in
-      (match harness.Fennec_fastlane.Harness.render_stop, Fennec_fastlane.Journal.stop_reason ~dir:(Fennec_fastlane.Journal.resolve_dir ?override:dir ~input ()) ~input with
-       | Some render, Some reason -> print_endline (render reason)
-       | _ -> ());
-      0
-    in
+    let go dir timeout harness_id = say (Fennec_fastlane.Hook.leaving ?dir ~harness:(harness_of harness_id) ~timeout (hook_input ())) in
     Cmd.v
       (Cmd.info "stop" ~doc:"Turn-end (Stop) hook: keep the session going, once per verdict, while its own edits left build or test problems; silent otherwise")
-      Term.(const go $ dir_arg $ harness_arg)
+      Term.(const go $ dir_arg $ timeout_arg $ harness_arg)
   in
   let detach =
     let go () =

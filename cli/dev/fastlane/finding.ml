@@ -4,7 +4,7 @@
    look "fixed"). So the key is the file + the message's first line with its numbers blanked — what
    the problem IS, not where it currently sits. *)
 
-type t = { key : string; file : string; text : string; by : string list }
+type t = { key : string; file : string; text : string }
 
 (* the message's first line, digit runs collapsed: "expected 2 arguments (line 12)" and the same
    problem after an edit above it share a key *)
@@ -19,7 +19,7 @@ let normalize message =
     first;
   Buffer.contents b
 
-let of_diagnostic ~file ~message ~text = { key = "build|" ^ file ^ "|" ^ normalize message; file; text; by = [] }
+let of_diagnostic ~file ~message ~text = { key = "build|" ^ file ^ "|" ^ normalize message; file; text }
 
 let%test "a diagnostic's key survives its line moving" =
   let a = of_diagnostic ~file:"a.ml" ~message:"Error: expected 2 arguments, got 3 (line 12)" ~text:"a.ml:12" in
@@ -54,7 +54,7 @@ let of_test_line line =
       | Some (n, ms) when String.ends_with ~suffix:"ms" ms -> (n, "")
       | _ -> (rest, "")
     in
-    Some { key = "test|" ^ file ^ "|" ^ name; file; text = (if file = "" then "✗ " ^ name else Printf.sprintf "✗ %s (%s)" name file); by = [] }
+    Some { key = "test|" ^ file ^ "|" ^ name; file; text = (if file = "" then "✗ " ^ name else Printf.sprintf "✗ %s (%s)" name file) }
 
 let%test "a test failure is keyed by file + name, not timing or line" =
   match
@@ -72,31 +72,7 @@ let to_json (fs : t list) =
     (`List
       (List.map
          (fun f ->
-           `Assoc [ ("key", `String f.key); ("file", `String f.file); ("text", `String f.text); ("by", `List (List.map (fun s -> `String s) f.by)) ])
+           `Assoc [ ("key", `String f.key); ("file", `String f.file); ("text", `String f.text) ])
          fs))
 
-let of_json (j : Yojson.Safe.t) =
-  let str k = function `Assoc kv -> ( match List.assoc_opt k kv with Some (`String s) -> s | _ -> "") | _ -> "" in
-  match j with
-  | `List items ->
-    List.filter_map
-      (fun item ->
-        let key = str "key" item in
-        if key = "" then None
-        else
-          let by = match item with `Assoc kv -> ( match List.assoc_opt "by" kv with Some (`List l) -> List.filter_map (function `String s -> Some s | _ -> None) l | _ -> []) | _ -> [] in
-          Some { key; file = str "file" item; text = str "text" item; by })
-      items
-  | _ -> []
-
-(* the findings a journal event line carries ([] for a clean verdict or an older event) *)
-let of_event_line line =
-  match Yojson.Safe.from_string line with
-  | `Assoc kv -> ( match List.assoc_opt "findings" kv with Some j -> of_json j | None -> [])
-  | _ -> []
-  | exception Yojson.Json_error _ -> []
-
-let%test "findings round-trip through an event line" =
-  let fs = [ { key = "build|a.ml|E"; file = "a.ml"; text = "a.ml:1\nE"; by = [ "s1"; "s2" ] } ] in
-  of_event_line ("{\"id\":3,\"kind\":\"build_failed\",\"findings\":" ^ to_json fs ^ "}") = fs
-  && of_event_line "{\"id\":4,\"kind\":\"reload\"}" = []
+let is_test finding = String.starts_with ~prefix:"test|" finding.key

@@ -16,7 +16,7 @@ let adapter : Harness.t =
     install =
       (fun () ->
         (* the edit tools, and Bash: a shell run that writes (sed, a heredoc, a checkout) gets its verdict;
-           a read-only one is silent within the react window (see {!Journal.tool_kind}) *)
+           a read-only one is silent at once (see {!Payload.tool_kind}) *)
         let path = settings_path () and matcher = "Edit|Write|MultiEdit|Bash" in
         let pre = Harness.install_json_file ~harness_id:"claude" ~path ~event:"PreToolUse" ~matcher ~command:(Harness.mark_command ()) () in
         let post = Harness.install_json_file ~harness_id:"claude" ~path ~event:"PostToolUse" ~matcher ~command:(Harness.agent_command ~harness_id:"claude") () in

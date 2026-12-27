@@ -14,8 +14,8 @@
   (backend hunt.ppx)))
 
 (executables
- (names measure same warm)
- (modules measure same warm)
+ (names measure same warm agents)
+ (modules measure same warm agents)
  (enabled_if
   (= %{context_name} default))
- (libraries scale fennec_dev fennec_loop unix))
+ (libraries scale fennec_dev fennec_loop yojson unix))

@@ -25,6 +25,9 @@ val read : string -> string
 val start : fennec:string -> dir:string -> port:int -> unit -> t
 (** @raise Failure when it does not serve within ten minutes *)
 
+val agent_dir : t -> string
+(** The state directory in which its hooks find it. *)
+
 val mark : t -> int
 (** The last thing told until now. *)
 

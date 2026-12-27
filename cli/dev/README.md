@@ -52,9 +52,10 @@ neither should have to parse the other's:
   coloured; failures promoted to a prominent red line). While something takes its time, one line under it says
   what and how long, and during a build how far (`· building · 12s · 164 of 612 steps`). It is there from the
   first moment on and leaves nothing behind; a pipe never sees it.
-- **Agents → [`fastlane/journal.ml`](fastlane/journal.ml)**: a small append-only JSON journal an agent waits on.
+- **Agents → [`fastlane/desk.ml`](fastlane/desk.ml)**: what each session has yet to hear, asked by its hooks over a socket
+  ([`fastlane/door.ml`](fastlane/door.ml)). Beside it [`fastlane/journal.ml`](fastlane/journal.ml), a small append-only JSON journal.
   Two **separate** streams on purpose:
-  - `events.jsonl` — the **edit→verdict** contract (`mark` / `wait` / `hook` key off its ids).
+  - `events.jsonl` — the **edit→verdict** contract (`mark` / `wait` key off its ids).
   - `errors.jsonl` — **runtime HTTP errors** (5xx / error-funnel). Kept apart so a flood of async
     failures can never disturb the edit-verdict id sequence. Listed by `fennec agent errors`.
 
@@ -101,7 +102,9 @@ neither should have to parse the other's:
 **Output — agents**
 | File | Role |
 |------|------|
-| [`journal.ml`](fastlane/journal.ml) | The agent journal: `events.jsonl` + `errors.jsonl`, `mark`/`wait`/`hook`/`status`/`errors`. |
+| [`desk.ml`](fastlane/desk.ml), [`windows.ml`](fastlane/windows.ml) | What each session has yet to hear, and whose save it was. |
+| [`door.ml`](fastlane/door.ml), [`hook.ml`](fastlane/hook.ml) | The socket, and what a harness runs around its tools. |
+| [`journal.ml`](fastlane/journal.ml) | The journal: `events.jsonl` + `errors.jsonl`, for `wait`/`status`/`errors`. |
 | [`attach.ml`](fastlane/attach.ml) | Install the guarded post-tool hook into a coding agent's settings. |
 | [`verdict.ml`](verdict.ml) | The `Verdict.t` sum type (one dev-loop outcome) + its agent-event encoding. |
 | [`untold.ml`](untold.ml) | What saves have come to that nobody has been told of yet: a verdict waits for the tests and the server, and two saves that follow each other quickly become one. |
@@ -148,24 +151,24 @@ dune locks. `fennec test`'s `dune shutdown` targets the default RPC and can't se
 ## The agent fastlane (how an agent uses this)
 
 The fastlane is its own self-contained library, [`fastlane/`](fastlane/) (`fennec_fastlane`) — a
-harness-free journal core plus one declarative adapter per coding harness. `fennec dev --agent` writes
-the journal AND auto-installs a hook into each harness **present on this machine** (so it never litters
+harness-free core plus one declarative adapter per coding harness. `fennec dev --agent` writes
+the journal, opens a socket for the hooks AND auto-installs a hook into each harness **present on this machine** (so it never litters
 configs for tools you don't use). After each edit the harness runs `fennec agent hook`, which:
 
-- **resolves the right project's journal** from the edit's payload (the edited file's `dune-project`
+- **finds the right project's dev server** from the edit's payload (the edited file's `dune-project`
   root, realpath-canonicalised) — so one global hook serves many projects in parallel with no cross-talk;
-- returns **this edit's** settled verdict, pinned by a pre-edit `fennec agent mark` so a leftover/
-  background build can't mask it;
+- returns **this session's** verdict as soon as it is there, and nothing at once if nothing is built from what it saved: the
+  server hears of a save from the kernel before the tool has ended, so it knows, and nobody waits to see whether something happens;
 - stays **silent** when no dev server is live for that project (the functional "detach" — a stopped or
   killed server leaves no stale 12s waits), and on non-edit tools.
 
 Runtime HTTP errors that piled up since the last tool are appended to the same feedback; the full list
 is `fennec agent errors`. The contract is the `events.jsonl` id sequence; keep it pure.
 
-**Several agents, one server.** Verdicts carry line-free `Finding`s; the supervisor attributes them to
-the sessions whose writes introduced them (`Ownership`), each hook answers its own session as a delta
-(`Session`: new in full, already-heard as one line, `fixed`, others' as one `not yours` line), and
-Claude's `Stop` hook (`fennec agent stop`) blocks a turn end once per verdict while the session's own
+**Several agents, one server.** Verdicts carry line-free `Finding`s; the `Desk` attributes them to
+the sessions whose saves caused them (`Windows`), each hook answers its own session as a delta
+(new in full, already-heard as one line, `fixed`, others' as one `not yours` line), and
+the `Stop` hook (`fennec agent stop`) blocks a turn end once per verdict while the session's own
 problems remain. See [AGENT-FASTLANE.md](../../docs/internal/AGENT-FASTLANE.md#several-agents-on-one-dev-server).
 
 **Six harnesses, one value each.** Claude Code, Codex, Mistral Vibe, Gemini CLI, Cline, Cursor — each

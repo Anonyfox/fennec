@@ -6,7 +6,8 @@ module Side = Fennec_loop.Side
 module Watch = Fennec_watch.Watch
 module Wire = Fennec_host.Dev_proto
 module Journal = Fennec_fastlane.Journal
-module Ownership = Fennec_fastlane.Ownership
+module Desk = Fennec_fastlane.Desk
+module Door = Fennec_fastlane.Door
 
 let now = Unix.gettimeofday
 let ( / ) = Filename.concat
@@ -20,6 +21,8 @@ let trial = 5.
 (* A dune that is not ours has the folder. *)
 let turn = 2.
 
+type agents = { journal : Journal.t; desk : Door.visitor Desk.t; door : Door.t }
+
 type t = {
   ui : Ui.t;
   app : App.t;
@@ -29,8 +32,7 @@ type t = {
   control : string; (* the socket on which a server hears of changes *)
   gateway : string;
   watched : string; (* the app, by name *)
-  journal : Journal.t option;
-  ownership : Ownership.t option;
+  agents : agents option;
   tell_of_debug : unit Lazy.t;
   record_pids : dune:int option -> server:int option -> unit;
   progress : Dune_progress.t;
@@ -70,18 +72,17 @@ let affected t ?backend files = Affected.classify ?backend ~dependents:(related 
 
 let emit t verdict =
   Option.iter
-    (fun journal ->
+    (fun { journal; desk; _ } ->
       let kind, summary, trigger, ms, fields = Verdict.agent_event verdict in
-      (* a server that starts or ends by itself says nothing of whose edit broke what *)
-      let findings =
-        match verdict, t.ownership with
-        | (Build_ok _ | Build_failed _), Some ownership -> Ownership.attribute ~reads:(related t Warm.needs) ownership (Verdict.findings verdict)
-        | _ -> []
-      in
-      Journal.emit journal ~kind ~summary ?trigger:(if trigger = [] then None else Some trigger) ~ms ~fields ~findings ())
-    t.journal
-
-let mention t ~kind summary = Option.iter (fun journal -> Journal.emit journal ~kind ~summary ()) t.journal
+      let findings = Verdict.findings verdict in
+      Journal.emit journal ~kind ~summary ?trigger:(if trigger = [] then None else Some trigger) ~ms ~fields ~findings ();
+      let told ~tests = Desk.told desk ~summary ~tests ~reads:(related t Warm.needs) findings in
+      match verdict with
+      | Ready _ | Build_failed _ -> told ~tests:false
+      | Build_ok { tests; _ } -> told ~tests:(tests <> No_tests)
+      (* a server that starts or ends by itself is nobody's save *)
+      | Server_crash _ | Server_restart | Stopped -> ())
+    t.agents
 let is_up t = Option.fold ~none:false ~some:Live.is_up t.live
 let is_serving t = t.server <> None
 
@@ -194,7 +195,7 @@ let on_line t live line =
     Ui.http t.ui access;
     if access.status = 500 && access.error <> None then Lazy.force t.tell_of_debug;
     (* a stream of its own: a request that fails is nobody's edit *)
-    if Paw.Access.is_error access then Option.iter (fun journal -> Journal.emit_error journal access) t.journal
+    if Paw.Access.is_error access then Option.iter (fun { journal; _ } -> Journal.emit_error journal access) t.agents
   | Chatter -> ()
   | App_log line -> (
     t.words <- List.filteri (fun i _ -> i < kept_words) (line :: t.words);
@@ -365,7 +366,6 @@ let kind_of t file =
   match Option.map (String.split_on_char '/') own with
   | Some [ ".env" ] -> `Settings
   | Some ("test" :: _ | "dist" :: _) -> `Nothing
-  | _ when String.starts_with ~prefix:Journal.sync_prefix file -> if is_there then `Question else `Nothing
   | _ when (Filename.basename file).[0] = '.' -> `Nothing
   (* an editor's, which came and went *)
   | _ when (not is_there) && (not (Hashtbl.mem t.seen file)) && (not (Sys.file_exists (t.places.dune / "default" / file))) && not (Sys.file_exists (t.places.own / "default" / file)) -> `Nothing
@@ -376,7 +376,9 @@ let kind_of t file =
 let on_saves t files =
   t.since <- now ();
   List.iter (fun file -> Hashtbl.replace t.seen file ()) files;
-  if t.untold = None then mention t ~kind:"building" "building…";
+  Option.iter (fun { journal; desk; _ } ->
+      if t.untold = None then Journal.emit journal ~kind:"building" ~summary:"building…" ();
+      Desk.saved desk files) t.agents;
   t.untold <- Some (Untold.saved t.untold ~now:t.since files);
   t.unbuilt <- files @ List.filter (fun file -> not (List.mem file files)) t.unbuilt;
   t.is_out_of_date <- true;
@@ -402,9 +404,26 @@ let look_at_files t watch =
   t.layout <- layout;
   if saves <> [] then on_saves t saves;
   t.unbuilt <- t.unbuilt @ of_kind `Later;
-  if of_kind `Settings <> [] && Dot_env.has_changed t.settings then on_settings t;
-  (* An agent asks whether every save has been heard of. Each that is under way has said so, and is told of. *)
-  if of_kind `Question <> [] && t.untold = None then (mention t ~kind:"building" "building…"; mention t ~kind:"churn" "nothing is built from it")
+  if of_kind `Settings <> [] && Dot_env.has_changed t.settings then on_settings t
+
+(* ---- the agents ---- *)
+
+(* A tool that says it has ended has saved before it said so, and the kernel tells of a save before the write returns. So what is asked is looked for first and what was
+   saved after that, and nobody is told that nothing came of a save that is not known yet. A tool that begins is known before what it saves. *)
+let listen t look =
+  match t.agents with
+  | None -> look ()
+  | Some { desk; door; _ } ->
+    let begins, others = List.partition (function Desk.Began _, _ -> true | _ -> false) (Door.requests door) in
+    let ask = List.iter (fun (request, who) -> Desk.ask desk ~now:(now ()) request who) in
+    ask begins;
+    look ();
+    ask others;
+    Desk.forget desk (Door.is_gone door)
+
+let answer t =
+  Option.iter (fun { journal; desk; door } ->
+      List.iter (fun (who, text) -> Door.answer door who text) (Desk.answers desk ~is_deciding:(t.untold <> None) ~errors:(Journal.errors_after journal))) t.agents
 
 (* ---- the loop ---- *)
 
@@ -419,23 +438,25 @@ let work t : Ui.work option =
   | _ -> None
 
 let step t watch =
-  look_at_files t watch;
+  listen t (fun () -> look_at_files t watch);
   look_after_dune t;
   Option.iter (fun live ->
       (match t.again with Some at when now () >= at && not (Live.is_working live) -> start_server t live | _ -> ());
       List.iter (on_event t live) (Live.step live)) t.live;
   judge t;
+  answer t;
   Ui.working t.ui (work t);
   t.prompt <- (match t.prompt with Some prompt when Prompt.turn prompt = `Closed -> None | prompt -> prompt);
   let of_dune = Option.to_list (Option.bind t.build Dune_build.waiting) and of_live = Option.fold ~none:[] ~some:Live.waiting t.live in
   let of_prompt = Option.fold ~none:[] ~some:(fun prompt -> [ Unix.stdin; Prompt.fd prompt ]) t.prompt in
-  try ignore (Unix.select ((Watch.ready watch :: of_dune) @ of_live @ of_prompt) [] [] 0.2) with Unix.Unix_error (EINTR, _, _) -> ()
+  let of_agents = Option.fold ~none:[] ~some:(fun { door; _ } -> Door.waiting door) t.agents in
+  try ignore (Unix.select ((Watch.ready watch :: of_dune) @ of_live @ of_prompt @ of_agents) [] [] 0.2) with Unix.Unix_error (EINTR, _, _) -> ()
 
 let is_ours name =
   match name with
   | "" | "_build" | "_opam" | "node_modules" -> false
   | ".env" -> true
-  | _ -> name.[0] <> '.' || String.starts_with ~prefix:Journal.sync_prefix name
+  | _ -> name.[0] <> '.'
 
 let start_esbuild socket = Unix.create_process Sys.executable_name [| Sys.executable_name; "__esbuild-worker"; socket |] Unix.stdin Unix.stderr Unix.stderr
 
@@ -452,8 +473,14 @@ let run ~ui ?(port = 4000) ?agent_dir ?console (app : App.t) =
   let pidfile = Pidfile.path_for ~root in
   Ending.add (fun () -> Sys.remove pidfile);
   Ending.add Command.stop_all;
-  let journal = Option.map (fun dir -> Journal.start ~dir ~port ~root ()) agent_dir in
   let temporary name = Fennec_console.Paths.temporary (Printf.sprintf "%s-%d.sock" name (Unix.getpid ())) in
+  let listen_to_agents dir =
+    let path = temporary "fennec-agents" in
+    let door = Door.open_ path in
+    Ending.add (fun () -> Sys.remove path);
+    { journal = Journal.start ~dir ~port ~door:path ~root (); desk = Desk.create (); door }
+  in
+  let agents = Option.map listen_to_agents agent_dir in
   (* The rules of dune that make a script or a sheet hand it to this one. Nobody waits for it: what is made before it answers is made without. *)
   let esbuild = temporary "fennec-esb" in
   let esbuild_pid = start_esbuild esbuild in
@@ -481,8 +508,7 @@ let run ~ui ?(port = 4000) ?agent_dir ?console (app : App.t) =
   let home = if app.folder = "." then "" else app.folder in
   let places : Side.places = { root; home; dune; own = root / "_build" / (if debug then "loop-debug.noindex" else "loop.noindex"); rules = Build_dir.describe_dir ~root; fennec = Sys.executable_name } in
   let t =
-    { ui; app; port; where; places; control; gateway = Printf.sprintf "http://%s:%d" (Paw.Listener.host where) port; watched = (if home = "" then Filename.basename root else home); journal;
-      ownership = Option.map (fun journal -> Ownership.create ~dir:(Journal.dir journal) ~root) journal;
+    { ui; app; port; where; places; control; gateway = Printf.sprintf "http://%s:%d" (Paw.Listener.host where) port; watched = (if home = "" then Filename.basename root else home); agents;
       tell_of_debug = lazy (if not debug then Ui.notice ui Info "`fennec dev --debug` says where an exception was raised");
       record_pids; progress = Dune_progress.of_build_dir dune; limiter = Crash_limiter.create (); live = None; settings; layout = Side.stamp (app.home / App_dune.path);
       prompt = Option.bind console (Prompt.start ui ~root ~settings:(Dot_env.for_app settings)); build = None; is_out_of_date = false; seen = Hashtbl.create 16; unbuilt = []; is_wanted = true; not_before = 0.; was_wrong = false;

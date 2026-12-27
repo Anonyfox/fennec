@@ -80,6 +80,8 @@ let get ~port address =
     | _ :: status :: _ -> (Option.value (int_of_string_opt status) ~default:0, answer)
     | _ -> (0, ""))
 
+let agent_dir t = Filename.dirname t.journal
+
 let stop t =
   (try Unix.kill t.pid Sys.sigint with Unix.Unix_error _ -> ());
   ignore (Unix.waitpid [] t.pid)
