@@ -12,7 +12,7 @@ fennec=$source/_build/default/cli/fennec.exe
 [ -x "$fennec" ] || { echo "dune build @install first" >&2; exit 1; }
 platform=${1:-linux/$(docker version --format '{{.Server.Arch}}')}
 there=$(mktemp -d)
-trap 'docker rm -f fennec-proof >/dev/null 2>&1 || true; docker volume rm fennec-proof >/dev/null 2>&1 || true; rm -rf "$there"' EXIT
+trap 'docker rm -f fennec-proof >/dev/null 2>&1 || true; docker volume rm fennec-proof >/dev/null 2>&1 || true; docker rmi fennec-proof:app fennec-proof:base >/dev/null 2>&1 || true; rm -rf "$there"' EXIT
 fail() { echo "$1" >&2; exit 1; }
 
 mkdir "$there/image" "$there/image/web"

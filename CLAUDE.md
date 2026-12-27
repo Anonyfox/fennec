@@ -14,6 +14,8 @@ there as an option that is good for anybody.
 ```sh
 dune build              # whole workspace
 dune build @gate        # all of it, with every test, once — green before every commit
+sh test/suites.sh       # what the gate has not: the suites of the example apps, ten minutes. After a change to an app, the ppx or the program
+sh test/installed.sh    # Fennec as opam installs it, and a new app; `prebuilt` with the program fetched. test/container.sh: for Linux
 ```
 
 The example app is driven by the `fennec` CLI (`./_build/default/cli/fennec.exe`); `fennec skill`
