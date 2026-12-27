@@ -1,7 +1,7 @@
 name: Release
 
-# A tag v1.2.3 makes a GitHub release with the program `fennec` for each system, and the sources of others that opam
-# compiles for it (buildkit/native/sources.sh, extra-source in fennec.opam.template).
+# A tag v1.2.3 makes a GitHub release: the program `fennec` for each system, the source archive for opam, whose small `fennec` fetches the program that belongs to it
+# (prebuilt/), and the sources of others that opam compiles for whoever installs from the repository (buildkit/native/sources.sh, extra-source in fennec.opam.template).
 on:
   push:
     tags:
@@ -20,54 +20,51 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            target: linux-x64
-          - os: macos-latest
-            target: macos-arm64
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
 
       - name: Set up build environment
         uses: ./.github/actions/setup
 
+      # the program is linked with nothing beside it, and OpenSSL's archive needs this one
+      - if: runner.os == 'Linux'
+        run: sudo apt-get install -y libzstd-dev
+
       - name: Build
-        run: opam exec -- dune build -p fennec --workspace release.workspace @install
+        run: mkdir out && opam exec -- dune exec cli/release/ship/ship.exe out
 
-      - name: Stage
-        shell: bash
-        run: |
-          set -eux
-          mkdir -p out
-          file=fennec-${{ matrix.target }}
-          cp _build/install/default/bin/fennec "out/$file"
-          chmod u+w "out/$file"
-          strip "out/$file"
-          ( cd out && shasum -a 256 "$file" > "$file.sha256" )
-          "./out/$file" --version
-
-      - name: The sources of others
-        if: matrix.target == 'linux-x64'
-        run: buildkit/native/sources.sh out
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: fennec-${{ matrix.target }}
+          name: fennec-${{ matrix.os }}
           path: out/*
 
   release:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Set up build environment
+        uses: ./.github/actions/setup
+
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
 
-      - name: List artifacts
-        run: ls -R dist
+      - name: The sources
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          opam exec -- prebuilt/package.sh "${TAG#v}" dist
+          buildkit/native/sources.sh dist
+          rm dist/*.checksum
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

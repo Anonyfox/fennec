@@ -1,7 +1,8 @@
 (* See static_link.mli.
 
    On Linux everything is linked in, the C library too, so the file runs wherever there is a kernel, in an empty image as well. macOS allows that for nothing of its own,
-   and there only gmp (zarith's, under x509) would come from somebody else: its archive is copied into a folder that holds nothing else, so that the linker takes it for -lgmp.
+   and there only gmp (zarith's, under x509) would come from somebody else, and zstd in a program that has OCaml's compiler libraries: their archives are copied into a folder
+   that holds nothing else, so that the linker takes them for -lgmp and -lzstd.
 
    Both are said in a workspace, because dune looks at link_flags to know what has to be linked again; an OCAMLPARAM it does not see. *)
 
@@ -62,7 +63,8 @@ let fill folder =
   let ( let* ) = Result.bind in
   if not is_linux then
     let* gmp = archive "gmp" in
-    Ok (copy gmp (Filename.concat folder "libgmp.a"))
+    let others = List.filter_map find_archive [ "zstd" ] in
+    Ok (List.iter (fun path -> copy path (Filename.concat folder (Filename.basename path))) (gmp :: others))
   else
     let* _ = archive "gmp" in
     match find_archive "crypto" with
@@ -71,12 +73,13 @@ let fill folder =
       let* needed = List.fold_right (fun name all -> let* all = all in let* path = archive name in Ok (path :: all)) (needed_by_openssl (said_by [ "pkg-config"; "--static"; "--libs"; "libcrypto" ])) (Ok []) in
       Ok (Out_channel.with_open_bin (Filename.concat folder "libcrypto.a") (fun file -> Printf.fprintf file "GROUP ( %s )\n" (String.concat " " (crypto :: needed))))
 
-let prepare ~root =
-  let own = match In_channel.with_open_bin (Filename.concat root "dune-workspace") In_channel.input_all with text -> Some text | exception Sys_error _ -> None in
+let prepare ?(workspace = "dune-workspace") ~root () =
+  let own = match In_channel.with_open_bin (Filename.concat root workspace) In_channel.input_all with text -> Some text | exception Sys_error _ -> None in
   let folder = Filename.concat (Fennec_dev.Build_dir.release_build_dir ~root) ".fennec-static" in
   (* The linker warns that the lookup of names may want more of glibc than is in there. It does for services of a company's network; files and DNS are in it *)
   let is_quiet = if is_linux && List.mem "--no-warnings" (said_by [ "ld"; "--help" ]) then "-Wl,--no-warnings " else "" in
-  let option = (if is_linux then "-static " ^ is_quiet else "") ^ to_the_archives folder in
+  (* Not only for a macOS as new as this one: the oldest for Apple's own processors, and for Go. That the packages were compiled for this one is no news *)
+  let option = (if is_linux then "-static " ^ is_quiet else "-mmacosx-version-min=11.0 -Wl,-w ") ^ to_the_archives folder in
   match workspace_text ?own option with
   | None -> Skipped (Printf.sprintf "the dune-workspace of the project has an (env …) of its own. Its release needs -ccopt %S in the link_flags" option)
   | Some text -> (

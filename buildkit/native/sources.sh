@@ -19,18 +19,6 @@ cp -R rust/Cargo.toml rust/Cargo.lock rust/src "$work/rust"
 (cd "$work/rust" && cargo vendor --locked --versioned-dirs vendor >/dev/null)
 
 archive=$to/fennec-native-sources.tar.gz
-python3 -I - "$work" "$archive" <<'PY'
-import gzip, os, sys, tarfile
-work, archive = sys.argv[1:]
-names = sorted(os.path.relpath(os.path.join(d, f), work) for top in ("go/vendor", "rust/vendor") for d, _, fs in os.walk(os.path.join(work, top)) for f in fs)
-with open(archive, "wb") as raw, gzip.GzipFile("", "wb", 9, raw, 0) as zipped, tarfile.open(fileobj=zipped, mode="w", format=tarfile.USTAR_FORMAT) as tar:
-    for name in names:
-        info = tar.gettarinfo(os.path.join(work, name), name)
-        info.uid = info.gid = info.mtime = 0
-        info.uname = info.gname = ""
-        info.mode = 0o644
-        with open(os.path.join(work, name), "rb") as file:
-            tar.addfile(info, file)
-PY
+python3 -I ../../prebuilt/pack.py "$work" "$archive" go/vendor rust/vendor
 if command -v sha256sum >/dev/null; then sum=$(sha256sum "$archive"); else sum=$(shasum -a 256 "$archive"); fi
 echo "checksum: \"sha256=${sum%% *}\""

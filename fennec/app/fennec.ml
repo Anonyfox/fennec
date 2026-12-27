@@ -55,7 +55,7 @@ let () = Fur.Csrf.set_provider (fun () -> Option.bind (Conn.current ()) Paw.Csrf
    it lands on shows it, whether a live page or a form page, and it is gone after *)
 let () = Fur.Flash.set_provider (fun key -> Option.bind (Conn.current ()) (fun c -> snd (Fennec_web.Handler.take c key)))
 
-let is_dev = Setting.is_dev ()
+let is_dev = Web_root.is_dev
 let setting = Settings.setting
 let setting_as = Settings.setting_as
 let setting_opt = Settings.setting_opt

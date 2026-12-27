@@ -1,0 +1,5 @@
+; How the program `fennec` itself is released: as its users release their apps, with the same modules.
+
+(executable
+ (name ship)
+ (libraries unix fennec_release fennec_prebuilt))

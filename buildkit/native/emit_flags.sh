@@ -20,9 +20,9 @@ case "$(uname -s)" in
     printf '(-framework CoreFoundation -framework CoreServices -framework Security -lresolv -liconv%s)\n' "$quiet"
     ;;
   *)
-    # Linux/glibc. Go: pthread + dl + resolv. Rust staticlib: gcc_s (unwind) +
-    # rt + util + pthread + dl. notify uses inotify (no extra lib).
+    # Linux/glibc. Go: pthread + dl + resolv. Rust staticlib:
+    # rt + util + pthread + dl; cc brings what unwinds, static or not. notify uses inotify (no extra lib).
     # The DWARF of all the C, Go and Rust in the program is a quarter of it. OCaml's own backtraces do not need it.
-    printf '(-lpthread -ldl -lresolv -lrt -lutil -lgcc_s -Wl,--strip-debug)\n'
+    printf '(-lpthread -ldl -lresolv -lrt -lutil -Wl,--strip-debug)\n'
     ;;
 esac

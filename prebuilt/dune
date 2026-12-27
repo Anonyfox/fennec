@@ -1,0 +1,24 @@
+; The small `fennec` of a release, which fetches the program (main.ml). Whoever builds this repository has the program itself, from cli/, and this is only tested.
+; package.sh makes the source archive of a release, in which it is the other way round.
+
+(library
+ (name fennec_prebuilt)
+ (modules releases fetch system)
+ (libraries unix)
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))
+
+(rule
+ (with-stdout-to
+  system.ml
+  (echo
+   "let name = match \"%{system}-%{architecture}\" with \"macosx-arm64\" -> \"macos-arm64\" | \"macosx-amd64\" -> \"macos-x64\" | \"linux-amd64\" -> \"linux-x64\" | \"linux-arm64\" -> \"linux-arm64\" | other -> other\n")))
+
+(executable
+ (name main)
+ (modules main)
+ (libraries unix fennec_prebuilt))

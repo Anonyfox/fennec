@@ -1,4 +1,6 @@
-let is_dev = Paw.Setting.is_dev ()
+(* asked while the program is still put together, so a word that it does not know is told here *)
+let is_dev = try Paw.Setting.is_dev () with Invalid_argument why -> Printf.eprintf "fennec: %s\n%!" why; exit 1
+
 let embedded : (string -> string option) ref = ref (fun _ -> None)
 let embed lookup = embedded := lookup
 let folder () = match Sys.getenv_opt Fennec_host.Dev_proto.env_web_root with Some folder when folder <> "" -> folder | _ -> Fennec_host.Built.web_root ~name:"webroot" Sys.executable_name

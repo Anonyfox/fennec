@@ -82,7 +82,7 @@ let compare_data ~home ~is_kept now =
 let run_host opts (t : Target.t) : int =
   Printf.printf "fennec release: building %s (profile %s)…\n%!" t.Target.name Fennec_dev.Build_dir.release_profile;
   let workspace =
-    match Static_link.prepare ~root:t.Target.root with
+    match Static_link.prepare ~root:t.Target.root () with
     | Static_link.Workspace w -> Some w
     | Static_link.Skipped why -> Printf.eprintf "fennec release: the program will need libraries of this machine: %s\n%!" why; None
   in

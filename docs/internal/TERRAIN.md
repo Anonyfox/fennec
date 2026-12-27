@@ -1,6 +1,6 @@
 # TERRAIN — fennec vs the modern web framework landscape
 
-Status: **analysis snapshot (June 2026).** Capabilities + DX comparison against the twelve stacks a
+Status: **analysis snapshot (June 2026)**, with the code and the loop of December. Capabilities + DX comparison against the twelve stacks a
 team would realistically choose instead. Written from the as-built fennec (Pulse methods/offline/PWA/
 delta-resync complete; Accounts in flight). Honesty rule: every "fennec leads" claim below is backed
 by shipped, tested code; every gap is named, not euphemized.
@@ -8,21 +8,22 @@ by shipped, tested code; every gap is named, not euphemized.
 The fennec baseline all comparisons run against — the ENTIRE full-stack vertical for a live feature:
 
 ```ocaml
-(* shared (compiles into server AND browser bundle) *)
-let add_task = Method.define "addTask" ~args:(Codec.a1 Codec.string) ~result:Codec.string
-    ~stub:(fun sim title -> ignore (sim.Method.insert "tasks" (Bson.doc [("title", Bson.str title)])))
+(* web/publications/tasks.ml *)
+let access = public
+let query () = Task.query ~sort:Task.([%sort at desc]) ()
 
-(* server *)
-RData.publish "tasks" (fun _ -> RData.Cursor (RData.cursor tasks ()));
-RData.handle add_task (fun _inv title -> RData.Collection.insert tasks (Bson.doc [("title", Bson.str title)]))
+(* web/methods/add_task.ml: runs on the server, and `optimistic` at once in the browser *)
+let access = public
+let call ~(title : string) () : Task.t = Task.create { Task.id = ""; title; at = now () }
+let optimistic ~title = Task.create { Task.id = ""; title; at = now () }
 
-(* component — server-renders, hydrates, stays live, works offline *)
-let docs = Ddp_client.find client "tasks" () in
-<ul>(items_of (Fur.get docs))</ul>
-<button onClick=(fun _ -> ignore (Ddp_client.call_m client add_task title))>"Add"</button>
+(* web/components/tasks_list.mlx: the server renders it, it stays live, and works offline *)
+let make () =
+  let tasks = Tasks.live () in
+  <ul>{each !tasks (fun (task : Task.t) -> <li key={task.id}>{task.title}</li>)}</ul>
 ```
 
-Iteration loop: bytecode server + ~0.2s jsoo relink + CLI livereload; `fennec test` runs
+Iteration loop: about 0.1 s from the save to the verdict and the open page, at ten modules and at a thousand; `fennec test` runs
 unit → property → HTTP → real-Chrome → system in one command; deploy is one static binary with
 auto-ACME HTTPS and Host-routed multitenancy. Renames/arity/type drift across the wire are compile
 errors. Offline/optimistic/PWA/resync need zero app code.
@@ -279,7 +280,7 @@ agents are productive on day one, your seniors review."
 
 | | edit→see | wrongness surfaces | full-stack rename | live feature cost |
 |---|---|---|---|---|
-| fennec | ~1s (bytecode + 0.2s relink) | **compile time, both sides** | compiler walks you | 0 extra libs |
+| fennec | ~0.1 s, whatever the size | **compile time, both sides** | compiler walks you | 0 extra libs |
 | Meteor | seconds (slower at scale) | runtime | grep + prayer | 0 (no offline/types) |
 | Rails | instant reload | runtime/production | grep + tests | Turbo patches only |
 | Phoenix | fast (iex) | runtime + Dialyzer-maybe | grep + tests | LiveView (online-only) |

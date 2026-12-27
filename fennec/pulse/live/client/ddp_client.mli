@@ -44,8 +44,8 @@ val close : t -> unit
     next attempt. While not connected the app keeps WORKING: {!find} renders the cache, stubs apply
     instantly, and method calls buffer in order ({!pending_writes}) — the reconnect handshake
     resubscribes, heals the cache (resync + quiescence), and flushes the buffer, all automatically.
-    Silent network death (no FIN) is detected by a DDP heartbeat within ~25s. Scope: the running
-    page — buffers don't survive a reload. On SSR/native this is pinned [`Connected] (the first
+    Silent network death (no FIN) is detected by a DDP heartbeat within ~25s. They survive a
+    reload with [persist]. On SSR/native this is pinned [`Connected] (the first
     paint assumes connectivity). *)
 val status : t -> [ `Connected | `Connecting | `Waiting ] Fur.signal
 

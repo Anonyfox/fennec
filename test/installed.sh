@@ -1,6 +1,9 @@
 #!/bin/sh
 # Fennec as opam installs it, and a new app that stands on it: `fennec new`, the files of the README, its tests, `fennec release`, and
 # the page that the one file serves. The libraries are built where hunt is not there, and `fennec release` refuses an app that has any of it. It takes two minutes.
+#
+#   sh test/installed.sh            with the program compiled, as from the repository
+#   sh test/installed.sh prebuilt   as from a release: the program is compiled apart, and fetched when it is needed
 
 set -eu
 cd "$(dirname "$0")/.."
@@ -10,10 +13,19 @@ trap '[ -z "$server" ] || kill "$server" 2>/dev/null || true; rm -rf "$there"' E
 fail() { echo "$1" >&2; exit 1; }
 
 # as from the archive of a release, with what is not committed yet
-mkdir "$there/source"
 cp README.md "$there"
-state=$(git stash create)
-git archive "${state:-HEAD}" | tar xf - -C "$there/source"
+if [ "${1:-}" = prebuilt ]; then
+  mkdir "$there/web"
+  dune exec cli/release/ship/ship.exe "$there/web"
+  prebuilt/package.sh 9.9.9 "$there/web" "file://$there/web"
+  tar xzf "$there/web/fennec-9.9.9.tar.gz" -C "$there"
+  mv "$there/fennec-9.9.9" "$there/source"
+  export XDG_CACHE_HOME="$there/cache"
+else
+  mkdir "$there/source"
+  state=$(git stash create)
+  git archive "${state:-HEAD}" | tar xf - -C "$there/source"
+fi
 cd "$there/source"
 # on macOS the build cannot see hunt at all; elsewhere the META says whether somebody would need it
 without_hunt=

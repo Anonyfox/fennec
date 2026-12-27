@@ -58,6 +58,8 @@ let () =
   check "and a server that does not answer" (ends_with ~mode:"production" "mongodb://127.0.0.1:1/x?serverSelectionTimeoutMS=300") (function
     | WEXITED 1, [ why ] -> String.starts_with ~prefix:"fennec: the database does not answer. " why
     | _ -> false);
+  check "and a word for the mode that it does not know" (ends_with ~mode:"staging" address) (fun ended ->
+      ended = (WEXITED 1, [ {|fennec: FENNEC_ENV is "staging", and it can be production or development|} ]));
   Array.iter (fun name -> Sys.remove (Filename.concat files name)) (Sys.readdir files);
   Sys.rmdir files;
   Sys.rmdir dir;

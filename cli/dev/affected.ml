@@ -116,18 +116,20 @@ let classify ?(backend = false) ?(dependents = fun _ -> []) paths =
     List.exists (fun p -> Filename.extension p = ".scss" || Filename.extension p = ".css") paths
   in
   let assets =
+    (* a picture of private/ is the server's *)
     List.exists
       (fun p ->
-        starts_with p "public/" || find_sub p "/public/" <> None || Filename.extension p = ".svg"
+        (not (starts_with p "private/" || find_sub p "/private/" <> None)) &&
+        (starts_with p "public/" || find_sub p "/public/" <> None || Filename.extension p = ".svg"
         || Filename.extension p = ".png" || Filename.extension p = ".jpg"
-        || Filename.extension p = ".jpeg" || Filename.extension p = ".webp")
+        || Filename.extension p = ".jpeg" || Filename.extension p = ".webp"))
       paths
   in
   let tests =
     List.filter
       (fun p ->
         starts_with p "test/" || find_sub p "/test/" <> None || find_sub p "_test/" <> None
-        || ends_with "_test.ml" (Filename.basename p)
+        || ends_with p "_test.ml"
         || Filename.basename p = "dune" && find_sub p "test" <> None)
       paths
     |> uniq
@@ -151,6 +153,12 @@ let%test "classifies app route" =
 let%test "an app at the workspace root (an outside project) classifies like one in a subfolder" =
   let a = classify [ "web/components/nav.mlx"; "web/apps/shop/blog/slug_.mlx"; "public/logo.svg" ] in
   a.components = [ "nav" ] && a.apps = [ "shop" ] && a.routes = [ "/blog/:slug" ] && a.assets
+
+let%test "pictures of the pages, not those of the server" =
+  let assets path = (classify [ path ]).assets in
+  assets "public/logo.svg" && assets "web/apps/shop/fox.png" && not (assets "private/seal.png") && not (assets "examples/shop/private/seal.png")
+
+let%test "a test is one by its folder or its name" = (classify [ "lib/price_test.ml"; "lib/latest.ml" ]).tests = [ "lib/price_test.ml" ]
 
 let%test "reaches: across apps the routes say which app; a changed route reaches nothing beyond itself" =
   let dependents = function

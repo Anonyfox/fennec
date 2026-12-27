@@ -44,3 +44,6 @@
 ### The `fennec` program (in the same package, and as a binary with each release)
 - `fennec build` (esbuild + Lightning CSS / grass), `fennec dev` (~0.1 s livereload loop),
   `fennec test` (unit / http / browser / system / docs), `fennec docs` (coverage + doctests).
+- `fennec release` makes one file: static on Linux, and with `--target linux/arm64` or `--image` from any machine that has Docker. It starts the server before it hands it
+  out, and says when the rows of the last release would not fit the types of this one.
+- opam fetches this program ready-made for macOS and Linux and checks it, so an install compiles no Go and no Rust. Whoever pins the repository compiles it.

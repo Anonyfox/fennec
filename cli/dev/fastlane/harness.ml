@@ -58,9 +58,17 @@ let find_sub hay needle =
   in
   go 0
 
-let absolute_exe () =
-  let exe = Sys.executable_name in
-  if Filename.is_relative exe then Filename.concat (Sys.getcwd ()) exe else exe
+(* A whole path in argv.(0) is how it was called: by the small program that opam installs, which stays when the one that it has fetched
+   makes room for the next version (prebuilt/main.ml) *)
+let called_as ~argv0 ~exe ~cwd = if not (Filename.is_relative argv0) then argv0 else if Filename.is_relative exe then Filename.concat cwd exe else exe
+
+let%test "a hook names what stays" =
+  let exe = "/home/u/.cache/fennec/0.1.0-abc/fennec" in
+  called_as ~argv0:"/home/u/.opam/5.4.1/bin/fennec" ~exe ~cwd:"/" = "/home/u/.opam/5.4.1/bin/fennec"
+  && called_as ~argv0:"fennec" ~exe:"/usr/bin/fennec" ~cwd:"/" = "/usr/bin/fennec"
+  && called_as ~argv0:"./fennec" ~exe:"./fennec" ~cwd:"/r" = "/r/./fennec"
+
+let absolute_exe () = called_as ~argv0:Sys.argv.(0) ~exe:Sys.executable_name ~cwd:(Sys.getcwd ())
 
 (* A dune build artifact: its path vanishes with the next [dune clean] (or a branch switch). *)
 let is_build_artifact path = find_sub path "/_build/" <> None

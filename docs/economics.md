@@ -12,7 +12,7 @@ This is the money argument: why building with Fennec gets *cheaper, faster, and 
 
 | | Mainstream stack | Fennec |
 |---|---|---|
-| **Edit → verified result** | seconds to minutes, across separate compile / test / lint calls | **~200ms, delivered inside the edit itself** |
+| **Edit → verified result** | seconds to minutes, across separate compile / test / lint calls | **~100ms, delivered inside the edit itself** |
 | **LLM cost per feature** | baseline | **~3–5× lower** |
 | **Cost as the project grows** | rises **exponentially** (tangle) | stays **~flat** (bounded by design) |
 | **Runtime speed** | varies | **faster than Go, within ~1.5× of Rust** |
@@ -63,7 +63,7 @@ You feel Fennec before any of the scaling theory matters, on the very first feat
 
 **Terse by design, so the AI thinks in features, not boilerplate.** Fennec leans on a rare OCaml capability — rewriting its own syntax surface — to delete ceremony. One concern lives in one short file; tests sit inline next to the code as one-liners; the boilerplate that bloats other stacks is simply gone. The result: a feature is **a fraction of the tokens** to express *and* to hold in context. That matters for cost (you process fewer tokens) and for quality (more on that below).
 
-**The feedback loop runs inside the edit.** This is the quiet killer feature. In a normal AI workflow, "make a change and confirm it works" is *several* steps: edit, then a separate call to compile, then another to run tests (and the AI burns reasoning just deciding *which* tests), maybe another to lint. Every one of those round trips re-sends the whole growing conversation to the model. Fennec's dev server **hijacks the edit itself**: every atomic change blocks for ~200ms and hands the result — compiles? tests that touched this code still pass? — straight back as part of the same action.
+**The feedback loop runs inside the edit.** This is the quiet killer feature. In a normal AI workflow, "make a change and confirm it works" is *several* steps: edit, then a separate call to compile, then another to run tests (and the AI burns reasoning just deciding *which* tests), maybe another to lint. Every one of those round trips re-sends the whole growing conversation to the model. Fennec's dev server **hijacks the edit itself**: every atomic change blocks for ~100ms and hands the result — compiles? tests that touched this code still pass? — straight back as part of the same action.
 
 How much does that save? Public agent traces run anywhere from [~13 to ~33 steps per task](https://github.com/SWE-agent/mini-swe-agent/), and a large share of those steps are verification. Folding verification into the edit removes them. Here's the math on a single feature, using current [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing) (Sonnet at $3/$15 per million tokens in/out, with prompt caching on):
 
@@ -74,9 +74,9 @@ How much does that save? Public agent traces run anywhere from [~13 to ~33 steps
 | Total input tokens processed | ~2.8M | ~0.52M |
 | **Cost / feature** | **~$1.89** | **~$0.55** |
 
-That's **~3.4× cheaper** with caching turned on — and caching is the thing that helps the *incumbent* most. Turn it off (a slow, human-in-the-loop session where the cache expires) and the gap widens to **~5×**. On raw work done, it's **~5× fewer tokens** pushed through the model. Wall-clock tracks the same shape: **~3–5× faster** end to end, with the verify step itself going from tens of seconds to ~200ms.
+That's **~3.4× cheaper** with caching turned on — and caching is the thing that helps the *incumbent* most. Turn it off (a slow, human-in-the-loop session where the cache expires) and the gap widens to **~5×**. On raw work done, it's **~5× fewer tokens** pushed through the model. Wall-clock tracks the same shape: **~3–5× faster** end to end, with the verify step itself going from tens of seconds to ~100ms.
 
-For comparison on raw cycle speed alone: a Rust project's compiler can take [30–120 seconds](https://tech-insider.org/rust-vs-go-2026-2/) on a medium change; a TypeScript typecheck runs [seconds to tens of seconds](https://devblogs.microsoft.com/typescript/typescript-native-port/); Go is fast at ~1s but *you still spend a whole model round trip to invoke it.* Fennec's ~200ms happens **without a round trip at all.** That's why speed alone (Go has it) isn't the win — putting the result *inside the edit* is.
+For comparison on raw cycle speed alone: a Rust project's compiler can take [30–120 seconds](https://tech-insider.org/rust-vs-go-2026-2/) on a medium change; a TypeScript typecheck runs [seconds to tens of seconds](https://devblogs.microsoft.com/typescript/typescript-native-port/); Go is fast at ~1s but *you still spend a whole model round trip to invoke it.* Fennec's ~100ms happens **without a round trip at all.** That's why speed alone (Go has it) isn't the win — putting the result *inside the edit* is.
 
 **Bottom line for Act 1:** before any cleverness, a Fennec feature is roughly **3–5× cheaper and 3–5× faster to build**, every feature, from the first one.
 
@@ -90,7 +90,7 @@ Now apply the curve from the top of this doc. As a normal codebase grows, **N** 
 
 1. **Everything about one concern lives in one file.** When the AI needs to change "tickets," the entire surface of tickets is in front of it — not scattered across a router, a service, a schema, and a test directory it has to find by search. Retrieval becomes *complete by construction* instead of a lucky top-k guess. The single biggest cause of AI mistakes at scale — "it didn't see the other place that mattered" — is designed out.
 
-2. **The compiler holds the global rules, so the AI doesn't have to.** In a normal stack, "did I break the thirty things that use this?" lives in the *AI's head* — it has to remember them and reason each one correctly, and every one of those is a chance to slip. In Fennec those rules are checked by the compiler. The AI makes the change; the compiler instantly lists every place that broke, by file and line. **A reasoning problem that would collapse exponentially becomes a checklist the AI works down, each item verified in 200ms.** That is the difference between a task that falls off the cliff and one that doesn't.
+2. **The compiler holds the global rules, so the AI doesn't have to.** In a normal stack, "did I break the thirty things that use this?" lives in the *AI's head* — it has to remember them and reason each one correctly, and every one of those is a chance to slip. In Fennec those rules are checked by the compiler. The AI makes the change; the compiler instantly lists every place that broke, by file and line. **A reasoning problem that would collapse exponentially becomes a checklist the AI works down, each item verified in 100ms.** That is the difference between a task that falls off the cliff and one that doesn't.
 
 3. **The worst kinds of tangle simply won't compile.** Delete something a reaction depends on and it's a compile error, not a silent dead hook. Try to reference server-only code (a secret, a database call) from the browser and it won't build. The invisible coupling that quietly drives `N` toward catastrophe in other stacks is made *unrepresentable* — it can't accumulate in the first place.
 

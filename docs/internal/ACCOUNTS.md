@@ -741,12 +741,12 @@ The websocket method returns a signed token because websocket frames cannot set 
 cookie. Same-origin browser flows should still prefer an HTTP login endpoint for the cookie story;
 the DDP token is useful for explicit resume/custom clients.
 
-Client code links `fennec.accounts.client` and wraps the normal DDP client:
+An app signs in with a form whose `submit` calls `Accounts.sign_in`, which sets the cookie. For a client of its own there is `fennec.accounts.client` around the normal DDP client:
 
 ```ocaml
 module Accounts_client = Fennec_accounts_client
 
-let accounts = Accounts_client.connect ~path:"/websocket" ~persist:"app" ()
+let accounts = Accounts_client.default ()  (* on the connection of the page *)
 
 let current_user = Accounts_client.user accounts
 let loading = Accounts_client.logging_in accounts

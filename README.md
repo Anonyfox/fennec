@@ -18,7 +18,7 @@ Fennec needs OCaml 5.4 or later, on macOS or Linux.
 opam install fennec hunt
 ```
 
-This compiles a bundler and a database, so the first time takes some minutes. There is no Node in it.
+The first time takes some minutes, for opam compiles the database and all that is below it. The bundler comes ready-made, and there is no Node in it.
 
 ```sh
 fennec new den
@@ -145,6 +145,8 @@ Fennec stands on four packages. Each is of use without it, in any OCaml project:
 
 ## Work on Fennec
 
+Here the bundler is compiled, which takes Go. opam brings the rest, Rust as well.
+
 ```sh
 git clone https://github.com/Anonyfox/fennec
 cd fennec
@@ -152,7 +154,7 @@ opam install . --deps-only --with-test
 dune build @gate
 ```
 
-`test/installed.sh` installs Fennec as opam does, starts a new app with the four files from above, and releases it. How the parts work is written in
+`test/installed.sh` installs Fennec as opam does, starts a new app with the files from above, and releases it; `test/container.sh` does so for Linux. How the parts work is written in
 [docs/internal/](docs/internal), and [CHANGES.md](CHANGES.md) says what is new.
 
 MIT licensed.

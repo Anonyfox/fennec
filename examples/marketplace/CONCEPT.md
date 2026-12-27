@@ -73,9 +73,10 @@ examples/marketplace/
                        # apply/slug_; cv/id_.ml, sitemap_xml.ml, robots_txt.ml for what is no page
     apps/moderation/   # the queue on the admin host, listings/id_.mlx the review with its decision
     components/        # listing_card.mlx, facet_bar.mlx, application_row.mlx, status_chip.mlx …
+    emails/            # what each decision and the digest tell by mail
   workflows/           # transitions.ml (the state machine), posting, applying, orgs, reports,
                        # finder.ml (search + facets), expiry.ml ([@cron]), alerts.ml ([@cron] digest),
-                       # access.ml (roles), mails.ml
+                       # access.ml (roles)
   test/
     core/              # the lifecycle end to end on a fixed clock: transitions, expiry + digest crons
     http/              # role matrix (who sees/does what), facets, upload limits, transitions
