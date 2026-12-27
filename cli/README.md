@@ -2,8 +2,7 @@
 
 Everything around an app, in one file: the dev loop, the tests, the release, and a bundler for JS and CSS (esbuild and
 Lightning CSS, linked in). `opam install fennec` brings it with the framework.
-It sits *beside* dune (which owns the build graph); delete the CLI and plain `dune build --watch` +
-`dune exec` still works — the decoupling is a contract ([`../docs/internal/CLI-INTEROP.md`](../docs/internal/CLI-INTEROP.md)).
+An app is a plain dune project all the same: `dune build` makes the whole of it, and what this program makes faster dune makes as well ([`../docs/internal/CLI-INTEROP.md`](../docs/internal/CLI-INTEROP.md)).
 
 Run `fennec` with no arguments to print the generated Markdown guide. It is terse enough for humans
 and shaped so coding agents can learn the supported workflow directly from the installed binary.
@@ -31,10 +30,9 @@ yet know which Fennec API to use.
 
 ## `fennec dev`
 
-Runs `dune build --watch` and supervises the server: a native fs-watcher reacts to build *outputs* —
-restart the backend on a change, hot-swap CSS without a refresh. A felt loop around **~0.1 s**.
-Finds the app from any folder of it, binds the real port (dev ≈ prod,
-no proxy), and reaps the whole process group on teardown (no orphans, port reclaim).
+The app runs, and after a save it has the change: the types are checked after some 40 ms, and after **0.1 s** the tests that the save concerns have run, the open pages have the change and a new server
+answers, in an app of ten modules and of a thousand. dune builds the same once nobody waits. How: [`dev/README.md`](dev/README.md).
+It finds the app from any folder of it, listens on the real ports, and leaves no process behind.
 When `MONGO_URL` is unset, dev generates a zero-config `burrow://` URL — a durable embedded database
 (data survives restarts) with a live mongosh-compatible endpoint, no external process. An explicit
 `MONGO_URL` (`:memory:` / `burrow://` / `mongodb://`) always wins.
@@ -71,7 +69,7 @@ page.
 
 ---
 
-Internal commands (not run by hand): `__esbuild-worker` (the warm worker `dev` spawns),
+Internal commands (not run by hand): `__esbuild-worker` (it stays, so that esbuild starts once),
 `gen-doctests` and `app-files` (what dune's rules run). A `.mlx` is read by `fur`, the small command of
 [`fur/`](../fur).
 The dev-loop ↔ agent bridge is

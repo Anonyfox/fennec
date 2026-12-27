@@ -56,8 +56,7 @@ let find () =
   | [] ->
     Error
       (Printf.sprintf
-         "there is no app in this project. An app's dune has the line (include %s), and `fennec new NAME` makes one.\n\
-          A server that is built in another way runs by its file: fennec dev _build/default/path/to/server.bc"
+         "there is no app in this project. An app's dune has the line (include %s), and `fennec new NAME` makes one."
          App_dune.path)
   | several ->
     Error (Printf.sprintf "there are %d apps here. Go into the folder of the one that you mean:\n%s" (List.length several)

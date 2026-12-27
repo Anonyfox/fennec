@@ -1,7 +1,7 @@
-external open_ : unit -> Unix.file_descr = "fennec_watch_open"
-external add : Unix.file_descr -> string -> bool -> int = "fennec_watch_add"
-external forget : Unix.file_descr -> int -> unit = "fennec_watch_forget"
-external read : Unix.file_descr -> (int * string) list = "fennec_watch_read"
+external open_ : unit -> Unix.file_descr = "fennec_saves_open"
+external add : Unix.file_descr -> string -> bool -> int = "fennec_saves_add"
+external forget : Unix.file_descr -> int -> unit = "fennec_saves_forget"
+external read : Unix.file_descr -> (int * string) list = "fennec_saves_read"
 
 (* One place that is looked at, by the number of its events. A file has none of its own on Linux. *)
 type place = { path : string; is_folder : bool }

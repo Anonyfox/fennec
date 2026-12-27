@@ -1,11 +1,16 @@
 (* same.exe [--areas N] [--apps N] [--steps N] [--seed N] [--in FOLDER] [--fennec PROGRAM]: see README.md *)
 open Scale
 
-let contains = Fennec_dev.Dune_watch.find_sub
+let contains = Fennec_dev.Diagnostics.find_sub
+
+(* An app is the project itself, or lies in a folder of it. Its files are called here as it calls them. *)
+let of_project = [ "dune-project"; "dune-workspace" ]
+let at ~below file = if List.mem file of_project then file else Filename.concat below file
+let in_app ~below file = let n = String.length below + 1 in if below <> "" && String.starts_with ~prefix:(below ^ "/") file then String.sub file n (String.length file - n) else file
 
 (* the same files in a second folder, built by dune alone and served by what came out of it *)
 module Plain = struct
-  type t = { dir : string; port : int; targets : string list; exe : string }
+  type t = { dir : string; below : string; port : int }
   type outcome = { builds : bool; wrong : string list; failing : string list; printed : string }
 
   let command t args =
@@ -21,16 +26,16 @@ module Plain = struct
     List.sort_uniq compare (List.filter_map (fun line -> let line = String.trim line in if String.starts_with ~prefix:"FAIL" line then name line else None) (String.split_on_char '\n' printed))
 
   let build t =
-    let builds, printed = command t t.targets in
-    if not builds then { builds; wrong = Steps.wrong_files printed; failing = []; printed }
+    let builds, printed = command t [ "@" ^ Filename.concat (if t.below = "" then "." else t.below) "dev" ] in
+    if not builds then { builds; wrong = List.map (in_app ~below:t.below) (Steps.wrong_files printed); failing = []; printed }
     else
-      let _, tested = command t [ "@runtest" ] in
+      let _, tested = command t [ "@" ^ Filename.concat (if t.below = "" then "." else t.below) "runtest" ] in
       { builds; wrong = []; failing = failing tested; printed = tested }
 
   let serving t asked =
     let log = Unix.openfile (Filename.concat t.dir ".fennec/server.txt") [ O_WRONLY; O_CREAT; O_TRUNC ] 0o644 in
     let env = Array.append [| "FENNEC_PORT=" ^ string_of_int t.port; "MONGO_URL=:memory:"; "FENNEC_SECRET=0123456789abcdef0123456789abcdef" |] (Unix.environment ()) in
-    let pid = Unix.create_process_env (Filename.concat t.dir t.exe) [| t.exe |] env Unix.stdin log log in
+    let pid = Unix.create_process_env (List.fold_left Filename.concat t.dir [ "_build/default"; t.below; "server.bc" ]) [| "server.bc" |] env Unix.stdin log log in
     Unix.close log;
     Fun.protect ~finally:(fun () -> Unix.kill pid Sys.sigkill; ignore (Unix.waitpid [] pid)) @@ fun () ->
     if not (Loop.until ~limit:20. (fun () -> fst (Loop.get ~port:t.port "/app0") = 200)) then failwith ("the plain server does not serve:\n" ^ Loop.read (Filename.concat t.dir ".fennec/server.txt"));
@@ -51,13 +56,23 @@ let shown (status, page) =
 
 let body (_, answer) = match contains answer "\r\n\r\n" with Some i -> String.sub answer (i + 4) (String.length answer - i - 4) | None -> answer
 
+(* where two texts part, with what stands there *)
+let parting a b =
+  let n = min (String.length a) (String.length b) in
+  let rec go i = if i < n && a.[i] = b.[i] then go (i + 1) else i in
+  let at = go 0 in
+  let around text = let from = max 0 (at - 60) in String.escaped (String.sub text from (min 140 (String.length text - from))) in
+  Printf.sprintf "from byte %d on:\n  %s\n  %s" at (around a) (around b)
+
 let () =
-  let areas = ref 4 and apps = ref 2 and steps = ref 30 and seed = ref (int_of_float (Unix.time ()) mod 100_000) and place = ref "" and fennec = ref "fennec" and port = ref 9640 in
+  let areas = ref 4 and apps = ref 2 and steps = ref 30 and seed = ref (int_of_float (Unix.time ()) mod 100_000) and place = ref "" and fennec = ref "fennec" and port = ref 9640 and below = ref None in
   Arg.parse
     [ ("--areas", Arg.Set_int areas, "N areas of twelve modules (4)"); ("--apps", Arg.Set_int apps, "N apps that show them (2)"); ("--steps", Arg.Set_int steps, "N random steps (30)");
-      ("--seed", Arg.Set_int seed, "N the same steps again"); ("--in", Arg.Set_string place, "FOLDER for the two copies"); ("--fennec", Arg.Set_string fennec, "PROGRAM (fennec)"); ("--port", Arg.Set_int port, "PORT (9640)") ]
+      ("--seed", Arg.Set_int seed, "N the same steps again"); ("--in", Arg.Set_string place, "FOLDER for the two copies"); ("--fennec", Arg.Set_string fennec, "PROGRAM (fennec)"); ("--port", Arg.Set_int port, "PORT (9640)");
+      ("--below", Arg.String (fun folder -> below := Some folder), "FOLDER of the project in which the app lies (apps/one with an odd seed)") ]
     (fun word -> raise (Arg.Bad word)) "Whether what fennec dev says and serves is what a plain dune build makes of the same files.";
-  let place = if !place = "" then Printf.sprintf "%s/fennec-scale/same-%dx%d" (Filename.get_temp_dir_name ()) !areas !apps else !place in
+  let below = match !below with Some folder -> folder | None -> if !seed land 1 = 1 then "apps/one" else "" in
+  let place = if !place = "" then Printf.sprintf "%s/fennec-scale/same-%dx%d%s" (Filename.get_temp_dir_name ()) !areas !apps (if below = "" then "" else "-below") else !place in
   let looped = Filename.concat place "looped" and plain = Filename.concat place "plain" in
   let areas = !areas and apps = !apps in
   let files = Grown.files ~areas ~apps in
@@ -67,7 +82,8 @@ let () =
   (* what an earlier run left *)
   List.iter
     (fun dir ->
-      Loop.write dir files;
+      Loop.write dir (List.map (fun (file, text) -> (at ~below file, text)) files);
+      let dir = Filename.concat dir below in
       List.iter
         (fun file -> if not (Hashtbl.mem first file) then Sys.remove (Filename.concat dir file))
         (List.concat_map (fun top -> Loop.files_below ~root:dir top) [ "collections"; "workflows"; "web" ]))
@@ -75,11 +91,11 @@ let () =
   Sys.set_signal Sys.sigpipe Signal_ignore;
   Sys.catch_break true;
   Printf.printf "%d files, seed %d, in %s\n%!" (List.length files) !seed place;
-  let loop = Loop.start ~fennec:!fennec ~dir:looped ~port:!port () in
+  let loop = Loop.start ~fennec:!fennec ~dir:(Filename.concat looped below) ~port:!port () in
   let are_the_same =
     Fun.protect ~finally:(fun () -> Loop.stop loop) @@ fun () ->
-  let plain = { Plain.dir = plain; port = !port + 20; targets = [ "@./dev" ]; exe = "_build/default/server.bc" } in
-  let set dir file text = let path = Filename.concat dir file in match text with Some text -> Fennec_dev.Scaffold.write_file path text | None -> if Sys.file_exists path then Sys.remove path in
+  let plain = { Plain.dir = plain; below; port = !port + 20 } in
+  let set dir file text = let path = Filename.concat dir (at ~below file) in match text with Some text -> Fennec_dev.Scaffold.write_file path text | None -> if Sys.file_exists path then Sys.remove path in
   (* into the model and into the looped folder; dune's own copy gets the same once it has come to rest *)
   let save file text =
     (match text with Some text -> Hashtbl.replace current file text | None -> Hashtbl.remove current file);
@@ -90,15 +106,30 @@ let () =
   let compare_all told =
     List.iter
       (fun file -> set plain.dir file (Hashtbl.find_opt current file))
-      (List.sort_uniq compare (Steps.changed model @ List.map fst files @ List.filter (fun file -> not (Hashtbl.mem current file)) (List.concat_map (fun top -> Loop.files_below ~root:plain.dir top) [ "collections"; "workflows"; "web" ])));
+      (List.sort_uniq compare (Steps.changed model @ List.map fst files @ List.filter (fun file -> not (Hashtbl.mem current file)) (List.concat_map (fun top -> Loop.files_below ~root:(Filename.concat plain.dir below) top) [ "collections"; "workflows"; "web" ])));
     let truth = Plain.build plain in
     let problems = ref [] in
     let problem fmt = Printf.ksprintf (fun text -> problems := text :: !problems) fmt in
     let builds = told.Loop.kind <> "build_failed" in
     if builds <> truth.builds then problem "it said %s, and dune: %s\n%s" (if builds then "that it builds" else "that it does not build") (if truth.builds then "it does" else "it does not") truth.printed
     else if not builds then begin
-      let said = List.sort_uniq compare told.wrong in
-      if said <> truth.wrong then problem "it named [%s] as wrong, and dune [%s]:\n%s" (String.concat "; " said) (String.concat "; " truth.wrong) truth.printed
+      let said = List.sort_uniq compare (List.map (in_app ~below) told.wrong) in
+      (* dune compiles no page as long as a component is wrong, and fennec does as soon as all that the page itself names is known: so it can know of more. That is a file
+         which needs one that is wrong or gone *)
+      let needs_a_wrong_one file =
+        let is_named_in text name = contains text (String.capitalize_ascii (Filename.remove_extension (Filename.basename name))) <> None in
+        let gone = List.filter (fun file -> not (Hashtbl.mem current file)) (Steps.changed model @ List.map fst files) in
+        let rec go seen = function
+          | [] -> false
+          | file :: rest when List.mem file seen -> go seen rest
+          | file :: rest ->
+            let text = Option.value (Hashtbl.find_opt current file) ~default:"" in
+            List.exists (is_named_in text) (truth.wrong @ gone) || go (file :: seen) (Hashtbl.fold (fun other _ all -> if is_named_in text other then other :: all else all) current [] @ rest)
+        in
+        go [] [ file ]
+      in
+      let is_known file = List.mem file truth.wrong || needs_a_wrong_one file in
+      if not (List.for_all is_known said && List.for_all (fun file -> List.mem file said) truth.wrong) then problem "it named [%s] as wrong, and dune [%s]:\n%s" (String.concat "; " said) (String.concat "; " truth.wrong) truth.printed
     end
     else begin
       let names = String.concat "; " in
@@ -118,7 +149,7 @@ let () =
           List.iter
             (fun file ->
               let ours = body (Loop.get ~port:!port file) and theirs = body (Loop.get ~port:plain.port file) in
-              if ours <> theirs then problem "%s is another file: %d bytes, and %d with dune" file (String.length ours) (String.length theirs))
+              if not (ours = theirs || (Filename.basename file = "main.js" && Fennec_loop.Served.is_same_script ours theirs)) then problem "%s is another file: %d bytes, and %d with dune, %s" file (String.length ours) (String.length theirs) (parting ours theirs))
             (List.concat (List.init apps (fun k -> [ Printf.sprintf "/_apps/app%d/main.js" k; Printf.sprintf "/_apps/app%d/main.css" k ]))))
     end;
     List.rev !problems
@@ -138,12 +169,12 @@ let () =
           after := Loop.mark loop;
           save file text)
         changes;
-      let judged = compare_all (Loop.told loop ~after:!after) in
+      let judged = compare_all (let _, last_file, _ = List.nth changes last in Loop.told loop ~about:last_file ~after:!after) in
       (* the build of the first save may have come to its end just after the second *)
       let next () = if List.length changes > 1 then (match Loop.told loop ~limit:5. ~after:(!after + 1) with told -> Some told | exception Failure _ -> None) else None in
       match (judged, if judged = [] then None else next ()) with
       | [], _ -> print_endline ": the same"
-      | _, Some told when compare_all told = [] -> incr late; print_endline ": the same, with its second word"
+      | problems, Some told when compare_all told = [] -> incr late; print_endline ": the same, with its second word. The first:"; List.iter print_endline problems
       | problems, _ ->
         incr wrong;
         print_endline ": NOT THE SAME";

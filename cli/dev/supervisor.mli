@@ -1,31 +1,7 @@
-(** The `fennec dev` orchestration loop — the composition root.
+(** [fennec dev]: from a save to a server that has it, and what is told of that on the way.
 
-    It drives entirely off {!Dune_watch}'s settled-build events: restart the server on a good
-    backend build, hot-reload on a client-only change, keep the last good server on a failed
-    build, and survive anything (a total, exception-wrapped loop). The substantive logic lives in
-    the tested sibling modules — {!Artifact}, {!Pidfile}, {!Assets}, {!Crash_limiter}, the server
-    child + its line classifier ({!Server_proc}), held-port reclaim ({!Port}), and the shared
-    CLI<->server wire ({!Fennec_host.Dev_proto}). This module is the glue that wires them to dune:
-    it holds the server as a [Down | Up] state (so a live pid can't pair with a dead pipe or a
-    stale port), the dev control socket, the esbuild worker, and status logging.
+    The parts are elsewhere: who has saved something ({!Fennec_watch.Watch}); the types, the tests, the pages and the next server ({!Fennec_live.Live}); dune, which builds the same once nobody
+    waits, and has the last word ({!Dune_build}). Here is in what order they follow, and what of it a person ({!Ui}) and an agent ({!Verdict}) are told. *)
 
-    {[
-      Supervisor.run ~ui ~targets:[ App.dev app ] ~exe:(App.server app) ~assets:"webroot" ()
-    ]} *)
-
-(** Watch [targets] with [dune build --watch], supervise the server executable [exe], and serve
-    livereload from the [assets] subdirectory of the exe's build dir. Never returns: {!Ending} is the
-    way out, and has been told what to take back. *)
-val run :
-  ui:Ui.t ->
-  ?port:int ->
-  ?agent_dir:string ->
-  ?console:Console_app.program ->
-  targets:string list ->
-  exe:string ->
-  assets:string ->
-  unit ->
-  'a
-(** [?console] is the app's console; when given ([dev --console]), the supervisor starts it, drives its eval
-    socket, and pins a REPL prompt as the UI's bottom line. *)
-(* C-stub loading for spawned bytecode servers (CAML_LD_LIBRARY_PATH) lives in {!Stublibs}. *)
+val run : ui:Ui.t -> ?port:int -> ?agent_dir:string -> ?console:Console_app.program -> App.t -> 'a
+(** Never returns: {!Ending} is the way out, and has been told what to take back. [console]: with its prompt as the last line of the terminal. *)

@@ -104,7 +104,7 @@ let serve runs warm =
       else begin
         Buffer.add_string heard (Serving.said runs.serving);
         let has_ended = match Serving.running runs.serving with Some { status = Some _; _ } -> true | _ -> false in
-        if Fennec_dev.Dune_watch.find_sub (Buffer.contents heard) "[fennec:urls]" <> None then Some () else if has_ended then failwith (Buffer.contents heard) else None
+        if Fennec_dev.Diagnostics.find_sub (Buffer.contents heard) "[fennec:urls]" <> None then Some () else if has_ended then failwith (Buffer.contents heard) else None
       end)
 
 let () =
@@ -162,7 +162,7 @@ let () =
     if text = "" then Sys.remove path else Fennec_dev.Scaffold.write_file path text;
     match Fennec_loop.Warm.save warm [ file ] with
     | `Unknown -> None
-    | `Begun when not (Fennec_loop.Warm.is_working warm) -> Some { Fennec_loop.Warm.wrong = []; server = []; browser = []; ms = 0. }
+    | `Begun when not (Fennec_loop.Warm.is_working warm) -> Some { Fennec_loop.Warm.wrong = []; warned = []; server = []; browser = []; ms = 0. }
     | `Begun ->
       let rec go () =
         match Fennec_loop.Warm.step warm with
@@ -176,7 +176,7 @@ let () =
   List.iter
     (fun (kind : Saves.t) ->
       let before = Option.value (List.assoc_opt kind.file files) ~default:"" in
-      if (!only = "" || Fennec_dev.Dune_watch.find_sub kind.name !only <> None) then begin
+      if (!only = "" || Fennec_dev.Diagnostics.find_sub kind.name !only <> None) then begin
         let round () = incr number; let answer = save kind.file (kind.change !number before) in ignore (page ()); let undone = save kind.file before in ignore (page ()); (answer, undone) in
         let all = List.init !rounds (fun _ -> round ()) in
         let times which = List.filter_map (fun pair -> Option.map (fun (a : Fennec_loop.Warm.answer) -> a.ms) (which pair)) all in

@@ -10,8 +10,8 @@ type t = { key : string; file : string; text : string; by : string list }
 val of_diagnostic : file:string -> message:string -> text:string -> t
 
 (** A test runner's failure line (["✗  name (ms) (file:line)"] / ["FAIL …"]) as a finding keyed by
-    [lib] + the test's name. [None] for any other line. *)
-val of_test_line : lib:string -> string -> t option
+    its file + the test's name. [None] for any other line. *)
+val of_test_line : string -> t option
 
 (** The JSON array an agent event carries under ["findings"]. *)
 val to_json : t list -> string

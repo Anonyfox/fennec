@@ -128,7 +128,7 @@ let render () =
       "fennec dev";
       "```";
       "";
-      "Dune remains the sole source watcher and builder. Backend changes restart the server; client changes reload or hot-swap CSS; build failures keep the last good server serving when possible.";
+      "After each save: the types are checked, the tests it concerns run, open pages take over a changed component or load again, and a new server answers, all within about 0.1 s. With an error in the code the last good server goes on answering. Dune builds the same in the background, so nothing here needs `fennec`: `dune build` makes the whole app.";
       "";
       "Useful variants:";
       "";

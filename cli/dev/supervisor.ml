@@ -1,826 +1,497 @@
-(* See supervisor.mli. The loop reacts to one {!Dune_watch} event at a time:
+(* See supervisor.mli. *)
 
-     - a successful settle whose backend artifact changed -> restart the server;
-     - a successful settle that only touched the web root  -> CSS hot-swap / reload ping;
-     - a failed settle -> keep the last good server, print the diagnostics;
-     - dune itself exiting -> respawn it;
-     - (when idle) the server dying on its own -> rate-limited restart.
+module Live = Fennec_live.Live
+module Warm = Fennec_loop.Warm
+module Side = Fennec_loop.Side
+module Watch = Fennec_watch.Watch
+module Wire = Fennec_host.Dev_proto
+module Journal = Fennec_fastlane.Journal
+module Ownership = Fennec_fastlane.Ownership
 
-   It is TOTAL: every iteration is exception-wrapped, so no syscall, dead child, or parser
-   surprise can take the process down. *)
+let now = Unix.gettimeofday
+let ( / ) = Filename.concat
 
-module Dev_proto = Fennec_host.Dev_proto (* the shared CLI<->server wire (env names, stderr line formats, exit code) *)
+(* So long is nobody waiting any more, and dune begins. *)
+let quiet = 2.
 
-let ef = Printf.eprintf (* last-resort raw stderr (preflight + the total-loop guard) *)
-let now () = Unix.gettimeofday ()
-let mtime path = try (Unix.stat path).Unix.st_mtime with _ -> 0.0
-
-(* C-stub loading for directly-spawned bytecode servers (CAML_LD_LIBRARY_PATH) lives in {!Stublibs};
-   it is called at SPAWN time (post-build) so the per-lib dll dirs exist to be found. *)
-
-(* ---- child processes ---- *)
-(* the server child (spawn, drain, reap, graceful stop) lives in {!Server_proc}; here we only need
-   a plain SIGTERM for the OTHER children — dune --watch and the esbuild worker — on shutdown *)
-let kill pid = try Unix.kill pid Sys.sigterm with _ -> ()
-
-(* THE supervised server, as a sum type so illegal states are unrepresentable: [Down] (no process,
-   hence no dangling pipe and no stale port), or [Up] carrying the live process bundled with the
-   facts that belong to THAT instance — [busy_port] (an EADDRINUSE it reported, which therefore
-   can't outlive it) and [last_exe] (the artifact mtime it was built from). *)
-type running = { proc : Server_proc.t; since : float; mutable busy_port : int option; last_exe : float }
-type server = Down | Up of running
-
-(* The console under [--console]: its app is none where it runs for somebody else; [keyboard] is how the terminal was. *)
-type console = {
-  client : Fennec_console.Console_client.t;
-  session : Fennec_console.Repl.t;
-  app : Console_app.t option;
-  keyboard : Unix.terminal_io option;
-  mutable is_old : bool;
-}
-
-(* What the agent knows of the server. A green build's verdict is true once the server that it started serves, so it waits for
-   that ([On_trial], since when); a server that is down is told once, not with every try ([Told_down]). *)
-type standing = Serves | On_trial of Untold.t * float | Told_down
-
-(* how long a verdict waits for a server that neither serves nor ends *)
+(* So long a verdict waits for a server that neither serves nor ends. *)
 let trial = 5.
 
-(* a short, unique unix-socket path in the temp dir (socket paths cap ~100 bytes) *)
-let tmp_socket prefix = Fennec_console.Paths.temporary (Printf.sprintf "%s-%d.sock" prefix (Unix.getpid ()))
+(* A dune that is not ours has the folder. *)
+let turn = 2.
 
-let start_esbuild_worker socket =
-  let exe = Sys.executable_name in
-  Unix.create_process exe [| exe; "__esbuild-worker"; socket |] Unix.stdin Unix.stderr Unix.stderr
+type t = {
+  ui : Ui.t;
+  app : App.t;
+  port : int;
+  where : Paw.Listener.t;
+  places : Side.places;
+  control : string; (* the socket on which a server hears of changes *)
+  gateway : string;
+  watched : string; (* the app, by name *)
+  journal : Journal.t option;
+  ownership : Ownership.t option;
+  tell_of_debug : unit Lazy.t;
+  record_pids : dune:int option -> server:int option -> unit;
+  progress : Dune_progress.t;
+  limiter : Crash_limiter.t;
+  mutable live : Live.t option; (* once dune has built all for the first time *)
+  mutable settings : Dot_env.t;
+  mutable layout : float * int; (* of the file that says how the app is built *)
+  mutable prompt : Prompt.t option;
+  (* dune *)
+  mutable build : Dune_build.t option;
+  mutable is_out_of_date : bool; (* what the one that runs builds *)
+  seen : (string, unit) Hashtbl.t; (* files that somebody has saved, which dune may have no copy of *)
+  mutable unbuilt : string list; (* what was saved since dune was fine, and *)
+  mutable is_wanted : bool; (* somebody waits for its answer: only dune knows what comes of these *)
+  mutable not_before : float;
+  mutable was_wrong : bool; (* the last word on the files as they are, whoever had it *)
+  (* what nobody has been told *)
+  mutable untold : Untold.t option;
+  mutable since : float; (* of the last save *)
+  (* the server *)
+  mutable ports : int list;
+  mutable have : int list; (* those of them that are ours *)
+  mutable is_blocked : bool; (* somebody else has one of them *)
+  mutable server : int option;
+  mutable started : float;
+  mutable is_ready : bool; (* there was one that served *)
+  mutable is_told_down : bool;
+  mutable again : float option; (* when it is tried once more *)
+  mutable words : string list; (* of the app on this server, the last one first *)
+  mutable heard : string list; (* what the one before said until it ended: a try says it again, and it is shown once *)
+}
 
-(* push one frame to the server's dev control socket (best-effort) *)
-let ping control_path frame =
+(* ---- telling ---- *)
+
+let related t find file = Option.fold ~none:[] ~some:(fun live -> find (Live.warm live) file) t.live
+let affected t ?backend files = Affected.classify ?backend ~dependents:(related t Warm.users) files
+
+let emit t verdict =
+  Option.iter
+    (fun journal ->
+      let kind, summary, trigger, ms, fields = Verdict.agent_event verdict in
+      (* a server that starts or ends by itself says nothing of whose edit broke what *)
+      let findings =
+        match verdict, t.ownership with
+        | (Build_ok _ | Build_failed _), Some ownership -> Ownership.attribute ~reads:(related t Warm.needs) ownership (Verdict.findings verdict)
+        | _ -> []
+      in
+      Journal.emit journal ~kind ~summary ?trigger:(if trigger = [] then None else Some trigger) ~ms ~fields ~findings ())
+    t.journal
+
+let mention t ~kind summary = Option.iter (fun journal -> Journal.emit journal ~kind ~summary ()) t.journal
+let is_up t = Option.fold ~none:false ~some:Live.is_up t.live
+let is_serving t = t.server <> None
+
+let tell t ?as_ untold =
+  t.untold <- None;
+  let verdict = Untold.verdict untold ~now:(now ()) ~affected:(affected t ~backend:(Untold.wants_server untold) (Untold.files untold)) in
+  emit t (Build_ok (match as_ with None -> verdict | Some served -> { verdict with served }))
+
+(* the ones that are known to be wrong, and a page or a server from before still answers *)
+let fail t ?(files = Option.fold ~none:[] ~some:Untold.files t.untold) said =
+  t.untold <- None;
+  t.was_wrong <- true;
+  Ui.failed t.ui ~raw:said ~serving:(is_serving t);
+  emit t (Build_failed { trigger = files; diagnostics = Diagnostics.parse said; raw = said; last_good_serving = is_serving t; affected = affected t files })
+
+let on_untold t change = t.untold <- Some (change (match t.untold with Some untold -> untold | None -> Untold.saved None ~now:(now ()) []))
+
+(* A server from before the save says nothing about it, neither with its start nor with its end. *)
+let is_older_than_save t = match t.untold with Some untold -> Untold.files untold <> [] && t.started < t.since | None -> false
+
+(* Whether all is there that a verdict speaks of. *)
+let judge t =
+  match t.untold with
+  | Some untold when Untold.is_whole untold ->
+    if (not (Untold.wants_server untold)) || is_up t then tell t untold
+    else if (not (t.is_told_down || t.is_blocked)) && now () -. Float.max t.started t.since > trial then (tell t untold ~as_:Backend_slow; t.is_told_down <- true)
+  | _ -> ()
+
+(* ---- the server ---- *)
+
+let ours t = [ t.places.own / "programs" / "fennec_parent.bc"; App.server t.app ]
+
+let tell_down t crash =
+  (match t.untold with
+   | Some untold -> tell t untold ~as_:(Backend_crash crash)
+   | None -> if not t.is_told_down then emit t (Server_crash crash));
+  Option.iter (fun live -> Live.tell_visitors live (Down_page.response ~ending:crash.ending ~said:crash.said)) t.live;
+  t.is_told_down <- true
+
+let name_holder t port =
+  match List.find_map (fun exe -> Port.foreign_holder ~exe port) (ours t) with
+  | Some (pid, program) ->
+    let program = if String.length program > 60 then String.sub program 0 57 ^ "…" else program in
+    Ui.notice t.ui Error (Printf.sprintf "port %d is held by another process — pid %d: %s" port pid program);
+    Ui.notice t.ui Error (Printf.sprintf "free it with:  kill %d   (then save any file to retry)" pid);
+    tell_down t { ending = Printf.sprintf "found port %d held by another process (pid %d: %s)" port pid program; said = [] }
+  | None ->
+    Ui.notice t.ui Error (Printf.sprintf "port %d is in use — free it and save any file to retry" port);
+    tell_down t { ending = Printf.sprintf "found port %d in use" port; said = [] }
+
+(* The parent of all servers opens the ports, and keeps them from one server to the next. What stands in the way is told before that, and a server of ours that was left behind is
+   ended. *)
+let open_ports t live =
+  let sockets, held = Port.take t.where ~have:t.have t.ports in
+  let cleared = List.filter (fun port -> List.exists (fun exe -> Port.reclaim ~exe port) (ours t)) held in
+  List.iter (fun port -> Ui.notice t.ui Warn (Printf.sprintf "cleared a leftover dev server on :%d" port)) cleared;
+  let more, held = Port.take t.where ~have:t.have held in
+  let sockets = sockets @ more in
+  if held = [] then (Live.listen live sockets; t.have <- t.ports);
+  List.iter Unix.close sockets;
+  t.is_blocked <- held <> [];
+  Option.iter (name_holder t) (List.nth_opt held 0)
+
+let ports_of_app t =
+  let text = try In_channel.with_open_bin (t.app.home / "server.ml") In_channel.input_all with Sys_error _ -> "" in
+  t.port :: List.filter_map (fun (_, address) -> Port.port_of_url address) (Fennec_routes.Endpoints.addresses ~port:t.port (Fennec_routes.Endpoints.read text))
+
+let wants_ports t live ports =
+  let ports = List.sort_uniq compare ports in
+  if ports <> t.ports || t.is_blocked then (t.ports <- ports; open_ports t live)
+
+let start_server t live =
+  t.again <- None;
+  if t.is_blocked then open_ports t live;
+  if not t.is_blocked then Live.start live
+
+(* The settings of this one server: those in [.env] first, for what is Fennec's counts. *)
+let settings t =
+  Dot_env.for_app t.settings
+  @ [ (Wire.env_mode, "development"); (Wire.env_livereload, t.control); (Wire.env_dev_ui, "1"); (Wire.env_port, string_of_int t.port) ]
+
+let ping control line =
   try
-    let fd = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
-    Fun.protect
-      ~finally:(fun () -> try Unix.close fd with _ -> ())
-      (fun () ->
-        Unix.connect fd (Unix.ADDR_UNIX control_path);
-        let msg = frame ^ "\n" in
-        ignore (Unix.write_substring fd msg 0 (String.length msg)))
-  with _ -> ()
+    let socket = Unix.socket ~cloexec:true PF_UNIX SOCK_STREAM 0 in
+    Fun.protect ~finally:(fun () -> Unix.close socket) @@ fun () ->
+    Unix.connect socket (ADDR_UNIX control);
+    ignore (Unix.write_substring socket (line ^ "\n") 0 (String.length line + 1))
+  with Unix.Unix_error _ -> ()
 
-let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
-  let refuse why = Ui.working ui None; ef "fennec dev: %s\n" why; exit 1 in
-  if not (Sys.file_exists "dune-project") then refuse "run from a dune project root (no dune-project here)";
+let on_up t live urls =
+  t.words <- [];
+  t.heard <- [];
+  wants_ports t live (t.ports @ List.filter_map (fun (_, url) -> Port.port_of_url url) urls);
+  Ui.ready t.ui ~urls ~gateway:t.gateway ~backend:(Dev_db.summary ()) ~dir:t.watched;
+  let was_down = t.is_told_down in
+  t.is_told_down <- false;
+  if not t.is_ready then (t.is_ready <- true; if not (is_older_than_save t) then t.untold <- None; emit t (Ready { url = t.gateway; dir = t.watched }))
+  else if was_down && t.untold = None then (Ui.notice t.ui Info "the server is up again"; emit t Server_restart)
+
+let kept_words = 60
+
+let on_line t live line =
+  match Server_line.classify_line line with
+  | Urls urls -> on_up t live urls
+  | Port_busy port -> t.words <- Printf.sprintf "port %d is in use" port :: t.words; t.is_blocked <- true; name_holder t port
+  | Http access ->
+    Ui.http t.ui access;
+    if access.status = 500 && access.error <> None then Lazy.force t.tell_of_debug;
+    (* a stream of its own: a request that fails is nobody's edit *)
+    if Paw.Access.is_error access then Option.iter (fun journal -> Journal.emit_error journal access) t.journal
+  | Chatter -> ()
+  | App_log line -> (
+    t.words <- List.filteri (fun i _ -> i < kept_words) (line :: t.words);
+    match t.heard with
+    | same :: rest when same = line -> t.heard <- rest
+    | _ -> t.heard <- []; Ui.app t.ui line)
+
+let on_end t status =
+  t.server <- None;
+  let said = List.rev t.words in
+  t.heard <- said;
+  t.words <- [];
+  (* what the save comes to starts one, and if it is wrong, this one is tried again *)
+  if is_older_than_save t then t.again <- Some (now ())
+  else if not t.is_blocked then begin
+    let is_news = not t.is_told_down in
+    let ending = Server_line.ending status in
+    tell_down t { ending; said };
+    match Crash_limiter.record t.limiter ~now:(now ()) () with
+    | Give_up -> Ui.notice t.ui Error "the server does not stay up — fix the error and save to start it again"
+    | Retry pause ->
+      if is_news then begin
+        Ui.notice t.ui Warn (Printf.sprintf "the server %s — trying again" ending);
+        if List.exists (String.starts_with ~prefix:"Fatal error: exception") said then Lazy.force t.tell_of_debug
+      end;
+      t.again <- Some (now () +. pause)
+  end
+
+(* ---- what comes of a save ---- *)
+
+let said_of wrong = String.concat "\n" (List.map (fun (one : Side.wrong) -> one.said) wrong)
+
+let warn t said =
+  let problems = Diagnostics.parse said in
+  Ui.warned t.ui problems;
+  if t.is_ready && problems <> [] then on_untold t (fun untold -> Untold.warned untold problems)
+
+let on_served t live what ms =
+  let trigger = Option.fold ~none:[] ~some:Untold.files t.untold in
+  (* since the save, and not since the first one that was wrong *)
+  let ms = Some (Option.fold ~none:ms ~some:(fun untold -> (now () -. Untold.since untold) *. 1000.) t.untold) in
+  (* one that is down is wanted again with whatever is saved *)
+  let what = if what <> Live.Server && what <> Live.Patched && t.server = None then (start_server t live; Live.Server) else what in
+  let served : Verdict.served_change =
+    match what with
+    | Nothing -> Ui.resolved t.ui ~ms; No_served_change
+    | Styles -> Ui.restyled t.ui ~trigger ~ms; Css_only
+    | Page -> Ui.reloaded t.ui ~trigger ~ms; Full_reload
+    | Patched -> Ui.patched t.ui ~trigger ~ms; Patched
+    | Server -> Ui.rebuilt t.ui ~trigger ~ms; Backend_restart
+  in
+  if served = Patched || served = Backend_restart then Option.iter Prompt.is_old t.prompt;
+  (* what was saved has been told of already, with the server that went down: its tests too *)
+  let is_told = t.untold = None in
+  on_untold t (fun untold -> let untold = Untold.served untold served in if is_told then Untold.tested untold No_tests else untold)
+
+let on_tested t = function
+  | None -> if t.untold <> None then on_untold t (fun untold -> Untold.tested untold No_tests)
+  | Some ({ result; ms } : Live.tested) ->
+    (* none could be loaded: that is no success of any *)
+    let failed = if result.does_not_fit then max 1 result.failed else result.failed in
+    Ui.tested t.ui ~passed:result.passed ~failed ~ms;
+    if failed > 0 then Ui.notice t.ui Warn ("tests failed:\n     " ^ String.concat "\n     " (String.split_on_char '\n' (String.trim result.said)));
+    let told untold = Untold.tested untold (Tests { passed = result.passed; failed; ms; said = result.said }) in
+    if t.untold <> None then on_untold t told
+    (* Nobody has saved anything, and they ran again. After a build that failed, for a stylesheet as one, there is no verdict of theirs: they run again with the next save *)
+    else if not t.was_wrong then on_untold t (fun untold -> told (Untold.served untold No_served_change))
+
+let on_event t live : Live.event -> unit = function
+  | Compiled { wrong = []; warned; _ } ->
+    t.was_wrong <- false;
+    Crash_limiter.reset t.limiter;
+    if warned <> [] then warn t (said_of warned)
+  | Compiled { wrong; warned; _ } -> fail t (said_of (wrong @ warned))
+  | Served { wrong = _ :: _ as wrong; _ } -> fail t (said_of wrong)
+  | Served { what; wrong = []; ms } -> on_served t live what ms
+  | Tested tested -> on_tested t tested
+  | Started pid ->
+    t.server <- Some pid;
+    t.started <- now ();
+    t.again <- None;
+    t.words <- [];
+    t.record_pids ~dune:(Option.map Dune_build.pid t.build) ~server:t.server
+  | Line line -> on_line t live line
+  | Ended status -> on_end t status
+  | Broken why ->
+    Ui.notice t.ui Error ("the packages could not be loaded: " ^ why);
+    t.server <- None;
+    tell_down t { ending = "could not load its packages"; said = String.split_on_char '\n' why }
+
+(* ---- dune ---- *)
+
+let start_dune t ~is_quiet =
+  let build = Dune_build.start ~root:t.app.root ~is_quiet [ App.dev t.app ] in
+  t.build <- Some build;
+  t.is_out_of_date <- false;
+  t.record_pids ~dune:(Some (Dune_build.pid build)) ~server:t.server
+
+let ask t targets =
+  let said = Command.run ~env:(Build_dir.describe_env ~root:t.app.root) ([ "dune"; "rules" ] @ Build_dir.profile_flag () @ targets) in
+  if Command.succeeded said then said.out else failwith (String.trim said.err)
+
+(* All of it from what dune has built. An older one serves until the new one does. *)
+let go_live t =
+  let before = t.live in
+  let made = try Live.create t.places ~ask:(ask t) ~settings:(settings t) ~tell:(ping t.control) ?instead_of:before () with Failure why -> Error why in
+  Command.while_waiting ignore;
+  match made with
+  | Error why -> fail t ~files:t.unbuilt ("fennec cannot work on this app: " ^ why)
+  | Ok live ->
+    t.live <- Some live;
+    t.is_blocked <- false;
+    t.ports <- ports_of_app t;
+    open_ports t live;
+    if not t.is_blocked then Live.start live;
+    if before <> None then begin
+      Ui.rebuilt t.ui ~trigger:t.unbuilt ~ms:(Some ((now () -. t.since) *. 1000.));
+      on_untold t (fun untold -> Untold.(served (saved (Some untold) ~now:(since untold) []) Backend_restart))
+    end
+
+let on_good_build t said =
+  t.was_wrong <- false;
+  let is_wanted = t.is_wanted and files = t.unbuilt in
+  t.is_wanted <- false;
+  if is_wanted || t.live = None then warn t said;
+  (match t.live with
+   | None -> go_live t
+   | Some live -> (
+     match Live.dune_has_built live with
+     | `Anew -> go_live t
+     | `Same -> if t.untold = None then Ui.resolved t.ui ~ms:None
+     | `Otherwise others ->
+       if not is_wanted then begin
+         on_untold t (fun _ -> Untold.saved None ~now:(now ()) files);
+         Ui.notice t.ui Warn (Printf.sprintf "dune has made %s otherwise than fennec had, and dune's counts now" (match others with [ one ] -> one | _ -> Printf.sprintf "%d files" (List.length others)))
+       end));
+  t.unbuilt <- []
+
+let on_build t (ended : Dune_build.ended) =
+  t.build <- None;
+  Dune_progress.close t.progress;
+  t.record_pids ~dune:None ~server:t.server;
+  if t.is_out_of_date then ()
+  else if Dune_build.is_locked_out ended then t.not_before <- now () +. turn
+  else if ended.is_good then on_good_build t ended.said
+  else begin
+    let files = t.unbuilt in
+    t.is_wanted <- false;
+    t.unbuilt <- [];
+    fail t ~files ended.said
+  end
+
+let look_after_dune t =
+  Option.iter (fun build -> Option.iter (on_build t) (Dune_build.ended build)) t.build;
+  if t.build = None && now () >= t.not_before then
+    if t.is_wanted then start_dune t ~is_quiet:false
+    else if t.unbuilt <> [] && (not t.was_wrong) && t.untold = None && now () -. t.since > quiet && Option.fold ~none:true ~some:(fun live -> not (Live.is_working live)) t.live then
+      start_dune t ~is_quiet:true
+
+(* ---- saves ---- *)
+
+(* [`Nothing] is built from it. [`Later] dune looks whether something is. *)
+let kind_of t file =
+  let is_there = Sys.file_exists (t.app.root / file) in
+  let own = if t.places.home = "" then Some file else Side.in_app t.places.home file in
+  match Option.map (String.split_on_char '/') own with
+  | Some [ ".env" ] -> `Settings
+  | Some ("test" :: _ | "dist" :: _) -> `Nothing
+  | _ when String.starts_with ~prefix:Journal.sync_prefix file -> if is_there then `Question else `Nothing
+  | _ when (Filename.basename file).[0] = '.' -> `Nothing
+  (* an editor's, which came and went *)
+  | _ when (not is_there) && (not (Hashtbl.mem t.seen file)) && (not (Sys.file_exists (t.places.dune / "default" / file))) && not (Sys.file_exists (t.places.own / "default" / file)) -> `Nothing
+  | Some [ name ] when Filename.extension name = ".md" -> `Later
+  | None when Filename.extension file = ".md" -> `Later
+  | _ -> `Save
+
+let on_saves t files =
+  t.since <- now ();
+  List.iter (fun file -> Hashtbl.replace t.seen file ()) files;
+  if t.untold = None then mention t ~kind:"building" "building…";
+  t.untold <- Some (Untold.saved t.untold ~now:t.since files);
+  t.unbuilt <- files @ List.filter (fun file -> not (List.mem file files)) t.unbuilt;
+  t.is_out_of_date <- true;
+  Option.iter Dune_build.stop t.build;
+  match t.live with
+  | None -> t.is_wanted <- true
+  | Some live ->
+    if List.mem (if t.places.home = "" then "server.ml" else t.places.home / "server.ml") files then wants_ports t live (ports_of_app t)
+    else if t.is_blocked then open_ports t live;
+    if Live.save live files = `Unknown then t.is_wanted <- true
+
+let on_settings t =
+  t.settings <- Dot_env.read ~home:t.app.home;
+  List.iter (Ui.notice t.ui Warn) (Dot_env.mistakes t.settings);
+  Option.iter (fun live -> Live.settings live (settings t); start_server t live; Ui.notice t.ui Info ".env has changed, and the server has it now") t.live
+
+let look_at_files t watch =
+  let files = List.map (fun file -> (file, kind_of t file)) (Watch.changed watch) in
+  let of_kind kind = List.filter_map (fun (file, its) -> if its = kind then Some file else None) files in
+  (* it is in a folder that is not looked into *)
+  let layout = Side.stamp (t.app.home / App_dune.path) in
+  let saves = of_kind `Save @ if layout = t.layout then [] else [ (if t.places.home = "" then App_dune.path else t.places.home / App_dune.path) ] in
+  t.layout <- layout;
+  if saves <> [] then on_saves t saves;
+  t.unbuilt <- t.unbuilt @ of_kind `Later;
+  if of_kind `Settings <> [] && Dot_env.has_changed t.settings then on_settings t;
+  (* An agent asks whether every save has been heard of. Each that is under way has said so, and is told of. *)
+  if of_kind `Question <> [] && t.untold = None then (mention t ~kind:"building" "building…"; mention t ~kind:"churn" "nothing is built from it")
+
+(* ---- the loop ---- *)
+
+(* what takes its time: the first start from its first moment on, anything after it once it has taken a second *)
+let work t : Ui.work option =
+  let unknown = Fun.const None and steps () = Dune_progress.steps t.progress in
+  match t.build, t.live with
+  | Some _, None -> Some { what = "building"; since = Ui.began t.ui; steps }
+  | Some _, Some _ when t.is_wanted && now () -. t.since > 1. -> Some { what = "building"; since = t.since; steps }
+  | _, Some _ when not (t.is_ready || t.is_told_down) -> Some { what = "starting the server"; since = Ui.began t.ui; steps = unknown }
+  | _, Some live when Live.is_working live && now () -. t.since > 1. -> Some { what = "compiling"; since = t.since; steps = unknown }
+  | _ -> None
+
+let step t watch =
+  look_at_files t watch;
+  look_after_dune t;
+  Option.iter (fun live ->
+      (match t.again with Some at when now () >= at && not (Live.is_working live) -> start_server t live | _ -> ());
+      List.iter (on_event t live) (Live.step live)) t.live;
+  judge t;
+  Ui.working t.ui (work t);
+  t.prompt <- (match t.prompt with Some prompt when Prompt.turn prompt = `Closed -> None | prompt -> prompt);
+  let of_dune = Option.to_list (Option.bind t.build Dune_build.waiting) and of_live = Option.fold ~none:[] ~some:Live.waiting t.live in
+  let of_prompt = Option.fold ~none:[] ~some:(fun prompt -> [ Unix.stdin; Prompt.fd prompt ]) t.prompt in
+  try ignore (Unix.select ((Watch.ready watch :: of_dune) @ of_live @ of_prompt) [] [] 0.2) with Unix.Unix_error (EINTR, _, _) -> ()
+
+let is_ours name =
+  match name with
+  | "" | "_build" | "_opam" | "node_modules" -> false
+  | ".env" -> true
+  | _ -> name.[0] <> '.' || String.starts_with ~prefix:Journal.sync_prefix name
+
+let start_esbuild socket = Unix.create_process Sys.executable_name [| Sys.executable_name; "__esbuild-worker"; socket |] Unix.stdin Unix.stderr Unix.stderr
+
+let run ~ui ?(port = 4000) ?agent_dir ?console (app : App.t) =
+  let refuse why = Ui.working ui None; prerr_endline ("fennec dev: " ^ why); exit 1 in
   let where = match Paw.Listener.of_env ~dev:true with Ok where -> where | Error why -> refuse why in
-  (* Per-profile build dir (cargo-style): export DUNE_BUILD_DIR BEFORE any dune runs, so the dev loop's
-     `fastdev` artifacts land in their own `_build/fastdev.noindex` and never invalidate `dune build`/`fennec
-     test`'s `_build/default` (and vice-versa). The server exe (+ its sibling assets dir) is re-pointed
-     to the same root. See {!Build_dir}. *)
-  let root = Sys.getcwd () in
-  (* boot phase timing (FENNEC_DEV_DEBUG=1) — answers "where do the seconds before READY go" *)
-  let boot_t = now () in
-  let boot_debug = match Sys.getenv_opt "FENNEC_DEV_DEBUG" with Some ("1" | "on" | "true" | "yes") -> true | _ -> false in
-  (* the wall clock is printed too, so an outside probe (an edit script, a browser) can line its own
-     timestamps up against the loop's phases *)
-  let mark name = if boot_debug then ef "[fennec dev:boot] %-14s +%6.0f ms  @%.3f\n%!" name ((now () -. boot_t) *. 1000.) (now ()) in
+  let root = app.root in
+  Sys.chdir root;
   Build_dir.export ~root;
-  let exe = Build_dir.retarget ~root exe in
   let debug = Build_dir.(profile () = dev_loop_profile ~debug:true) in
-  (* the dev port base: --port if given, else 4000 (the server's own default). Set FENNEC_PORT
-     explicitly so the supervisor and server agree, and so the banner can show the gateway URL. *)
-  let dev_base = Option.value port ~default:4000 in
-  (* OUR pid is on record from the start, and the file goes when everything else has: a `fennec dev` that comes after
-     this one ends it by this pid and waits for the file to be gone *)
+  (* an exception says where it was raised, unless the developer has settings of their own *)
+  if debug && Sys.getenv_opt "OCAMLRUNPARAM" = None && Sys.getenv_opt "CAMLRUNPARAM" = None then Unix.putenv "OCAMLRUNPARAM" "b";
+  (* Ours is on record from the start, and the file goes when everything else has: a [fennec dev] that comes after this one ends it by this and waits for the file to be gone. *)
   let pidfile = Pidfile.path_for ~root in
   Ending.add (fun () -> Sys.remove pidfile);
   Ending.add Command.stop_all;
-  let agent = Option.map (fun dir -> Fennec_fastlane.Journal.start ~dir ~port:dev_base ~root ()) agent_dir in
-
-  (* ═══════════ boot: children (esbuild + warm test worker), dune --watch, backend, agent journal ═══════════ *)
-
-  (* the warm esbuild BEFORE dune, so even the first build delegates to it. Nothing waits for it: a bundle that is
-     built before it answers is built without, and the next one is warm *)
-  let worker_socket = tmp_socket "fennec-esb" in
-  let worker_pid = start_esbuild_worker worker_socket in
-  Ending.add (fun () -> kill worker_pid; Sys.remove worker_socket);
-  Pidfile.record pidfile [ Unix.getpid (); worker_pid ];
-  Unix.putenv Dev_proto.env_esbuild_worker worker_socket;
-  mark "esbuild-worker";
-
-  (* the tests that stand in the app's code *)
-  let watch_roots =
-    let root_of_target target =
-      if String.length target > 1 && target.[0] = '@' then
-        let body = String.sub target 1 (String.length target - 1) in
-        match String.split_on_char '/' body with
-        | [] | [ "" ] -> None
-        | [ one ] -> Some one
-        | parts -> Some (String.concat "/" (List.rev (List.tl (List.rev parts))))
-      else Some (Filename.dirname target)
-    in
-    targets |> List.filter_map root_of_target |> List.filter (fun s -> s <> "." && s <> "")
-  in
-  (* by name, for the developer: the app's folder, or the project where that is the app *)
-  let watched = match watch_roots with [] -> Filename.basename root | app :: _ -> app in
-  let dev_tests = Dev_tests.create ~root:(Sys.getcwd ()) ~watch_roots () in
-  let read_settings () = Dot_env.read ~home:(match watch_roots with [] -> "." | app :: _ -> app) in
-  let own_settings = ref (read_settings ()) in
-  let tell_of_settings () = List.iter (Ui.notice ui Ui.Warn) (Dot_env.mistakes !own_settings) in
-
-  (* The WARM TEST WORKER: a resident bytecode process that Dynlinks the freshly compiled app objects
-     per edit instead of cold-launching a relinked native test exe. It inherits CAML_LD_LIBRARY_PATH for
-     its C stubs. Without its program the tests run cold; nobody waits for it but the first run. *)
-  let test_worker = ref None in
-  let use_worker worker =
-    Option.iter Test_worker.shutdown !test_worker;
-    test_worker := worker;
-    Dev_tests.set_worker dev_tests worker
-  in
-  let start_test_worker () =
-    use_worker None;
-    Stublibs.ensure ();
-    use_worker (Test_worker.spawn ~root:(Sys.getcwd ()) ())
-  in
-  Ending.add (fun () -> use_worker None);
-  (* in Fennec's own repository it is a program of the workspace, and has to be linked anew when the framework changes *)
-  let own_worker = if Sys.file_exists "cli/dev/worker/fennec_test_worker.ml" then [ "cli/dev/worker/fennec_test_worker.bc" ] else [] in
-  (* Build the worker in the dev profile NOW — lock-free, before the watch below takes the build lock —
-     so its preloaded framework matches, CRC-wise, the app .cma's the watch builds in the SAME profile.
-     A profile skew is exactly what makes the worker's Dynlink reject with "interface mismatch on …".
-     Best-effort + repo-only: downstream uses the installed worker, and a mismatch there just
-     falls back to cold via the worker's load-failed sentinel. (Same default as Dune_watch's profile.) *)
-  let described = Dev_tests.start_describe dev_tests in
+  let journal = Option.map (fun dir -> Journal.start ~dir ~port ~root ()) agent_dir in
+  let temporary name = Fennec_console.Paths.temporary (Printf.sprintf "%s-%d.sock" name (Unix.getpid ())) in
+  (* The rules of dune that make a script or a sheet hand it to this one. Nobody waits for it: what is made before it answers is made without. *)
+  let esbuild = temporary "fennec-esb" in
+  let esbuild_pid = start_esbuild esbuild in
+  Ending.add (fun () -> (try Unix.kill esbuild_pid Sys.sigterm with Unix.Unix_error _ -> ()); Sys.remove esbuild);
+  Unix.putenv Wire.env_esbuild_worker esbuild;
+  let record_pids ~dune ~server = Pidfile.record pidfile ([ Unix.getpid (); esbuild_pid ] @ Option.to_list dune @ Option.to_list server) in
+  record_pids ~dune:None ~server:None;
+  (* before anything is read: a save from here on is heard of *)
+  let watch = Watch.start ~root ~is_ours in
+  let settings = Dot_env.read ~home:app.home in
+  List.iter (Ui.notice ui Warn) (Dot_env.mistakes settings);
+  Dev_db.said_by (Dot_env.for_app settings);
+  Dev_db.ensure_dev ~root ~base_port:port ();
+  Dev_secret.ensure ~root ();
+  if Version_skew.concerns ~root ~dirs:[ app.folder ] () then Option.iter (Ui.notice ui Warn) (Version_skew.check ~root ());
   Ui.meanwhile ui "building";
-  if Dune_watch.distrust () then Ui.notice ui Ui.Info "dune was killed before it had saved what it built — building everything again";
-  if own_worker <> [] then ignore (Command.run ([ "dune"; "build" ] @ Build_dir.profile_flag () @ own_worker));
-  mark "worker-build";
-  (* before the watch takes the lock: a source dune once copied wrongly would be served wrongly forever *)
-  (match Stale_copies.heal ~flags:(Build_dir.profile_flag ()) ~root ~context:(Build_dir.context_dir ~root) (if watch_roots = [] then [ "." ] else watch_roots) with
+  if Dune_build.distrust ~root then Ui.notice ui Info "dune was killed before it had saved what it built — building everything again";
+  (match Stale_copies.heal ~flags:(Build_dir.profile_flag ()) ~root ~context:(Build_dir.context_dir ~root) [ app.folder ] with
    | [] -> ()
-   | healed -> Ui.notice ui Ui.Warn (Stale_copies.notice healed));
-  mark "stale-copies";
-  start_test_worker ();
-  mark "worker-spawn";
-  (* `dune describe` is read now, so the first edit's tests derive their warm chains at once; it ran beside
-     the worker's build, in a build dir of its own. Best-effort. *)
-  described ();
-  mark "describe";
-  (* plan the test targets only now: what a runner needs built depends on the worker (warm ⇒ just the
-     bytecode objects it loads, never the native runner exe) and on the describe just primed *)
-  let watched_tests = ref (Dev_tests.targets dev_tests) in
-  Dev_tests.prime dev_tests;
-  let watch () = Dune_watch.start (targets @ own_worker @ !watched_tests) in
-  let dw = ref (watch ()) in
-  (* WAIT for dune --watch to actually exit, don't just signal it: dune holds the build-dir lock and
-     only releases it (and leaves a CONSISTENT build dir) once it finishes its current action and
-     shuts down. Exiting while it is still winding down would hand the next `fennec dev` a held lock
-     and a half-written build dir. [Dune_watch.stop] is SIGTERM → wait → SIGKILL. *)
-  Ending.add (fun () -> ignore (Dune_watch.stop !dw));
-  let dune = Dune_progress.of_build_dir (Filename.dirname (Build_dir.context_dir ~root)) in
-  mark "watch-start";
-  let control_path = tmp_socket "fennec-lr" in
-  Ending.add (fun () -> Sys.remove control_path);
-  tell_of_settings ();
-  Dev_db.said_by (Dot_env.for_app !own_settings);
-  Dev_db.ensure_dev ~root:(Sys.getcwd ()) ~base_port:dev_base ();
-  mark "mongo-backend";
-  Dev_secret.ensure ~root:(Sys.getcwd ()) ();
-  if Version_skew.concerns ~root ~dirs:watch_roots () then Option.iter (Ui.notice ui Ui.Warn) (Version_skew.check ~root ());
-  (* the supervisor owns [Verdict] (shared with the human UI); encode it into the fastlane's generic
-     scalar event so the fastlane lib stays free of the verdict type. *)
-  (* who broke what: attributed here, in the journal's one writer, from the sessions' pre-edit marks *)
-  let ownership = Option.map (fun a -> Fennec_fastlane.Ownership.create ~dir:(Fennec_fastlane.Journal.dir a) ~root) agent in
-  (* the module graph dune recorded (its ocamldep [.d] files) — read afresh for a verdict, and only when
-     a question needs it: which session's edit an error depends on, which pages an edit reaches *)
-  let graph () = lazy (Depgraph.load ~context:(Build_dir.context_dir ~root) ~roots:watch_roots) in
-  (* dune names only a burst's first change ("x changed, and 2 more changes"); the sessions' marks
-     name every file they wrote since the last verdict *)
-  let written () = match ownership with Some o -> Fennec_fastlane.Ownership.pending_files o | None -> [] in
-  let classify ?backend triggers =
-    let g = graph () in
-    Affected.classify ?backend ~dependents:(fun p -> Depgraph.dependents (Lazy.force g) p) (triggers @ List.map (fun f -> f ^ " changed") (written ()))
+   | healed -> Ui.notice ui Warn (Stale_copies.notice healed));
+  Command.while_waiting ignore;
+  let control = temporary "fennec-lr" in
+  Ending.add (fun () -> Sys.remove control);
+  let dune = Filename.dirname (Build_dir.context_dir ~root) in
+  let home = if app.folder = "." then "" else app.folder in
+  let places : Side.places = { root; home; dune; own = root / "_build" / (if debug then "loop-debug.noindex" else "loop.noindex"); rules = Build_dir.describe_dir ~root; fennec = Sys.executable_name } in
+  let t =
+    { ui; app; port; where; places; control; gateway = Printf.sprintf "http://%s:%d" (Paw.Listener.host where) port; watched = (if home = "" then Filename.basename root else home); journal;
+      ownership = Option.map (fun journal -> Ownership.create ~dir:(Journal.dir journal) ~root) journal;
+      tell_of_debug = lazy (if not debug then Ui.notice ui Info "`fennec dev --debug` says where an exception was raised");
+      record_pids; progress = Dune_progress.of_build_dir dune; limiter = Crash_limiter.create (); live = None; settings; layout = Side.stamp (app.home / App_dune.path);
+      prompt = Option.bind console (Prompt.start ui ~root ~settings:(Dot_env.for_app settings)); build = None; is_out_of_date = false; seen = Hashtbl.create 16; unbuilt = []; is_wanted = true; not_before = 0.; was_wrong = false;
+      untold = None; since = now (); ports = []; have = []; is_blocked = false; server = None; started = 0.; is_ready = false; is_told_down = false; again = None; words = []; heard = [] }
   in
-  let is_dir p = try Sys.is_directory (Filename.concat root p) with _ -> false in
-  let emit_verdict verdict =
-    match agent with
-    | None -> ()
-    | Some a ->
-      (* the verdict names what the sessions wrote; read before attribution below consumes the pending writes *)
-      let kind, summary, trigger, ms, fields = Verdict.agent_event (Verdict.with_written ~is_dir ~written:(written ()) verdict) in
-      (* a cycle no edit stands behind (listing-only, nothing served, no tests) is tagged, so the
-         post-edit hook never mistakes it for an edit's verdict — see {!Verdict.is_churn}; judged on
-         dune's own triggers *)
-      let kind = if Verdict.is_churn ~is_dir verdict then "churn" else kind in
-      let trigger = match trigger with [] -> None | xs -> Some xs in
-      (* only a real build verdict attributes (and consumes the writes since the last one): a churn
-         cycle, a restart or a crash says nothing about whose edit broke what *)
-      let findings =
-        match verdict, ownership with
-        | (Verdict.Build_ok _ | Verdict.Build_failed _), Some o when kind <> "churn" ->
-          let g = graph () in
-          Fennec_fastlane.Ownership.attribute ~reads:(fun f -> Depgraph.reads (Lazy.force g) f) o (Verdict.findings verdict)
-        | _ -> []
-      in
-      (match ms with
-       | None -> Fennec_fastlane.Journal.emit a ~kind ~summary ?trigger ~fields ~findings ()
-       | Some m -> Fennec_fastlane.Journal.emit a ~kind ~summary ?trigger ~ms:(Some m) ~fields ~findings ())
-  in
-  (* a lightweight "the watcher started rebuilding" marker — agent journal ONLY (never a [Verdict], so
-     the human UI is untouched). The post-edit hook uses it to tell a real (possibly slow) build from an
-     INERT edit: a building marker ⇒ wait the full timeout for the settle (no one-edit lag); none within
-     the grace window ⇒ the edit changed nothing the watcher rebuilds, so the hook returns fast + quiet. *)
-  let emit_building () =
-    match agent with None -> () | Some a -> (try Fennec_fastlane.Journal.emit a ~kind:"building" ~summary:"building…" () with _ -> ())
-  in
-  Ending.add (fun () -> emit_verdict Verdict.Stopped);
-  let is_ready = ref false in
-  let standing = ref Serves in
-  let untold = ref None in
-  let verdict_of (news : Untold.t) = Untold.verdict news ~affected:(classify ~backend:(news.served = Verdict.Backend_restart) news.trigger) in
-  (* the verdict that waits for its server is told with the next one *)
-  let take_back () = match !standing with On_trial (news, _) -> untold := Some news; standing := Serves | Serves | Told_down -> () in
-  let gateway_url = Printf.sprintf "http://%s:%d" (Paw.Listener.host where) dev_base in
-  (* FENNEC_DEV_PARENT lets the server watch THIS supervisor and self-exit if we die (even on
-     SIGKILL), so it can never be left holding the dev port. FENNEC_DEV_UI asks the server to
-     report its named dev URLs (a [fennec:urls] line) so the supervisor owns the clickable URLs. *)
-  let dev_env =
-    Array.append
-      [| Dev_proto.env_mode ^ "=development";
-         Dev_proto.env_livereload ^ "=" ^ control_path;
-         Dev_proto.env_dev_parent ^ "=" ^ string_of_int (Unix.getpid ());
-         Dev_proto.env_dev_ui ^ "=1";
-         Dev_proto.env_port ^ "=" ^ string_of_int dev_base |]
-      (* with --debug an exception says where it was raised; settings of the developer's own stay as they are *)
-      (if debug && Sys.getenv_opt "OCAMLRUNPARAM" = None && Sys.getenv_opt "CAMLRUNPARAM" = None then [| "OCAMLRUNPARAM=b" |] else [||])
-  in
-  let server = ref Down in
-  (* the dev ports, held across restarts once the server has reported them (see {!Held_ports}) *)
-  let held = Held_ports.create where in
-  Ending.add (fun () -> Held_ports.release_all held);
-  Ending.add (fun () -> match !server with Up up -> Server_proc.stop up.proc | Down -> ());
-  let known_ports = ref [] in
-  (* the overlap restart: the server binary is linked well before the client bundles finish, so the
-     new server starts the moment it is whole — mid-build — and boots while the bundles compile. It
-     answers at once but holds its livereload greeting ({!Dev_proto.env_hold_reload}); the settle
-     releases it, so a browser reloads only onto finished bundles. [early]: the running server was
-     started so and is still held. [booted]: it has reported its urls (its control socket listens).
-     [release_on_boot]: the build settled before it booted — release it the moment it does. *)
-  let early = ref false and booted = ref false and release_on_boot = ref false in
-  (* what a server said before it ended: the next try says it again, and it is shown once *)
-  let heard = ref [] in
-  (* told once: only a server built with -g knows the place *)
-  let tell_of_debug =
-    let told = ref debug in
-    fun () ->
-      if not !told then begin
-        told := true;
-        Ui.notice ui Ui.Info "`fennec dev --debug` says where an exception was raised"
-      end
-  in
-  let assets = Assets.create ~dir:(Fennec_host.Built.web_root ~name:assets exe) in
-  let limiter = Crash_limiter.create () in
-  (* set once the developer was told to save: the server is down, and starts again also with a save that changes nothing *)
-  let awaited = ref None in
-  let await_save () = awaited := Some (Saves.since_now (if watch_roots = [] then [ "." ] else watch_roots)) in
-  let dune_exits = ref 0 in
-  (* reset to 0 on every good build *)
-  (* record OUR pid too, not just the children: a previous `fennec dev` that wasn't shut down
-     cleanly would otherwise keep supervising (respawning a server that fights for the port).
-     The next run kills it via this pid, and its server then self-exits (getppid), freeing the
-     port — so two `fennec dev`s can't coexist and serve a stale build. *)
-  let record_pids () =
-    let server_pid = match !server with Up up -> [ Server_proc.pid up.proc ] | Down -> [] in
-    let test_worker_pid = match !test_worker with Some w -> [ Test_worker.pid w ] | None -> [] in
-    Pidfile.record pidfile
-      ([ Unix.getpid (); Dune_watch.pid !dw; worker_pid ] @ test_worker_pid @ server_pid)
-  in
-  (* what has changed in builds that nothing was done with: a newer one was there already *)
-  let changes = ref [] in
-  let changed_too triggers = changes := !changes @ List.filter (fun file -> not (List.mem file !changes)) triggers in
-  (* What the tests need may be other targets than the watch has: a library was added, a runner cannot run warm any more. A dune that
-     watches is asked for nothing else than its own targets (3.23): an edit saved while it builds something for `dune rpc build` is
-     built by nobody, and when it builds already that request is never answered, nor any other after it. So it is started anew, and
-     what waits for these targets waits for its first build. *)
-  let replan_watch () =
-    let fresh = Dev_tests.targets dev_tests in
-    fresh <> !watched_tests
-    && begin
-      changed_too (Dune_watch.stop !dw);
-      watched_tests := fresh;
-      dw := watch ();
-      record_pids ();
-      true
-    end
-  in
-  let serving () = match !server with Up _ -> true | Down -> false in
-
-  (* ═══════════ reacting to the server child's output ═══════════ *)
-
-  (* the EFFECT of each classified server line ({!Server_proc} does the pure parsing): the dev-URL
-     report drives the ready banner; a port-busy line is remembered ON THE INSTANCE so the crash
-     handler can reclaim/name the holder; chatter is dropped; anything else is the user's app log. *)
-  let on_line : Server_proc.parsed -> unit = function
-    | Server_proc.Urls urls ->
-      mark "READY (server bound)";
-      booted := true;
-      if !release_on_boot then (release_on_boot := false; early := false; ping control_path Dev_proto.release_frame);
-      known_ports := dev_base :: List.filter_map (fun (_, url) -> Held_ports.port_of_url url) urls;
-      (match !server with Up up -> up.busy_port <- None (* it bound — any earlier "port busy" is stale *) | Down -> ());
-      Ui.ready ui ~urls ~gateway:gateway_url ~backend:(Dev_db.summary ()) ~dir:watched;
-      heard := [];
-      if not !is_ready then begin
-        is_ready := true;
-        standing := Serves;
-        emit_verdict (Verdict.Ready { url = gateway_url; dir = watched })
-      end
-      else if !standing = Told_down then begin
-        standing := Serves;
-        Ui.notice ui Ui.Info "the server is up again";
-        emit_verdict Verdict.Server_restart
-      end
-    | Server_proc.Port_busy p -> ( match !server with Up up -> up.busy_port <- Some p | Down -> ())
-    | Server_proc.Http access ->
-      Ui.http ui access;
-      if access.status = 500 && access.error <> None then tell_of_debug ();
-      (* failures ALSO go to the agent's separate runtime-error stream (never events.jsonl) *)
-      if Paw.Access.is_error access then (match agent with Some a -> (try Fennec_fastlane.Journal.emit_error a access with _ -> ()) | None -> ())
-    | Server_proc.Chatter -> ()
-    | Server_proc.App_log line -> (
-      match !heard with
-      | same :: rest when same = line -> heard := rest
-      | _ -> heard := []; Ui.app ui line)
-  in
-  let drain_server () = match !server with Up up -> Server_proc.drain up.proc ~on_line | Down -> () in
-
-  (* a held dev port is resolved via {!Port}: reclaim a leftover of OUR server (SIGKILL), or name a
-     foreign holder. The "is it ours" gate is pure + anchored + unit-tested there (it's a kill). *)
-  let reclaim_port port = Port.reclaim ~exe port in
-  let foreign_holder port = Port.foreign_holder ~exe port in
-
-  (* ═══════════ server lifecycle: (re)start, then graceful shutdown ═══════════ *)
-
-  let start_or_restart ?(hold = false) label =
-    (* don't disturb the running server while the artifact is mid-write; the next settle restarts *)
-    if not (Artifact.bytecode_ready exe) then ()
-    else (
-      (* from the first restart on, the supervisor holds the ports the server reported, so the next
-         server ADOPTS them: a reload fired during the restart waits in the backlog, never refused.
-         Held BEFORE the stop: the first server bound its ports itself, and the hold joins them (see
-         {!Held_ports}) so nothing arriving while it stops is refused; again after, for a platform
-         where only a free port can be bound. *)
-      if !known_ports <> [] then Held_ports.hold held !known_ports;
-      (match !server with Up up -> Server_proc.stop up.proc | Down -> ());
-      server := Down;
-      if !known_ports <> [] then Held_ports.hold held !known_ports;
-      (* what is ours comes last, and so it counts *)
-      let dev_env = Array.append (Array.of_list (List.map (fun (name, value) -> name ^ "=" ^ value) (Dot_env.for_app !own_settings))) dev_env in
-      let env =
-        if Held_ports.ports held = [] then dev_env
-        else Array.append dev_env [| Dev_proto.env_listen_fds ^ "=" ^ Held_ports.env_value held |]
-      in
-      let env = if hold then Array.append env [| Dev_proto.env_hold_reload ^ "=1" |] else env in
-      early := hold;
-      booted := false;
-      release_on_boot := false;
-      (* re-verify after teardown — a new build can begin during [stop] and start rewriting the
-         artifact; if so, skip the exec and let the next settle restart on a whole image *)
-      if Artifact.bytecode_ready exe then
-        match Held_ports.inheritable held (fun () -> Server_proc.start ~exe ~env) with
-        | Some proc ->
-          mark "server-spawned";
-          awaited := None;
-          server := Up { proc; since = now (); busy_port = None; last_exe = mtime exe };
-          Assets.seed assets;
-          (* re-record so the pidfile lists the NEW server pid, not the dead old one we just killed
-             — otherwise the next run would SIGKILL whatever now owns that recycled pid *)
-          record_pids ();
-          label ()
-        | None -> Ui.notice ui Ui.Error (Printf.sprintf "could not start the server (%s missing?)" exe); record_pids ())
-  in
-
-  (* ═══════════ dev --console: the prompt of the app's console as the bottom line of the feed ═══════════
-     The console is its OWN process (the `console` byte target, which links the engine). Defined here, before
-     anything ends, for the terminal is given back first. *)
-  let console = ref None in
-  let teardown_console () =
-    let open_one = !console in
-    console := None;
-    Option.iter
-      (fun { client; app; keyboard; _ } ->
-        Option.iter (fun was -> try Unix.tcsetattr Unix.stdin Unix.TCSANOW was with Unix.Unix_error _ -> ()) keyboard;
-        Ui.commit_prompt ui (* drop the prompt line from the live UI *);
-        Fennec_console.Console_client.close client;
-        Option.iter Console_app.stop app)
-      open_one
-  in
-  (* it keeps the code it was started with; that is said once *)
-  let tell_old_console () =
-    match !console with
-    | Some ({ is_old = false; _ } as console) ->
-      console.is_old <- true;
-      Ui.notice ui Ui.Info "the console still has the code from before this change (Ctrl-D closes it, and `fennec console` opens one with the new code)"
-    | Some _ | None -> ()
-  in
-  Ending.add teardown_console (* restore the terminal (raw → cooked) before anything prints *);
+  (* the last thing that is started is the first to end *)
+  Ending.add (fun () -> Option.iter Live.close t.live);
+  let rec finish build = if Dune_build.ended build = None then (Unix.sleepf 0.005; finish build) in
+  Ending.add (fun () -> Option.iter (fun build -> Dune_build.stop build; finish build) t.build);
+  Ending.add (fun () -> emit t Stopped);
   Ending.add (fun () -> Ui.working ui (Some { what = "stopping"; since = now (); steps = Fun.const None }));
-  record_pids ();
-
-  (* ═══════════ build outcomes: a green settle (restart / reload / css / tests) or a failure ═══════════ *)
-
-  (* the settle that ends a cycle in which the server was started early: browsers may reload now *)
-  let release_early () =
-    if !early then if !booted then (early := false; ping control_path Dev_proto.release_frame) else release_on_boot := true
-  in
-  (* mid-build: the server binary was relinked and is whole — start it now (held), overlapping its
-     boot with the rest of the build. A burst may relink it again; each whole image restarts once. *)
-  let start_early () =
-    match !server with
-    | Up up when Dune_watch.is_building !dw && mtime exe > up.last_exe && Artifact.bytecode_ready exe ->
-      mark "early-restart";
-      start_or_restart ~hold:true (fun () -> ())
-    | _ -> ()
-  in
-
-  let has_settled = ref false in
-  (* when the server binary was linked that the last green build was judged with *)
-  let judged = ref 0. in
-  (* what the compilers said of files that they accepted, and nobody has been told *)
-  let warned = ref [] in
-  (* a [dune] file has changed since the last green build: maybe there is a new C-stub library, or one with tests *)
-  let has_new_stanzas = ref false in
-
-  (* a build is done that comes after the one that was handled last. A hook that asks whether dune has heard of everything writes a file into
-     the project's folder, and that is none *)
-  let is_overtaken () =
-    List.exists
-      (function Dune_watch.Settled_build { triggers; _ } -> triggers <> [ ". changed" ] | Exited -> true | Build_started -> false)
-      (Dune_watch.news !dw)
-  in
-  (* Told at once, or when the server that it has started serves. Not while a newer build runs: whoever waits for that one's verdict would
-     take this for it *)
-  let tell tests =
-    let tell (news : Untold.t) =
-      let news = Untold.after (Some news) { news with tests } in
-      untold := None;
-      if news.served <> Verdict.No_served_change then standing := On_trial (news, now ())
-      else if is_overtaken () || Dune_watch.is_building !dw then untold := Some news
-      else emit_verdict (Verdict.Build_ok (verdict_of news))
-    in
-    Option.iter tell !untold
-  in
-  (* how many more to try: when two in a row have ended before they ran a single test, so will the next one *)
-  let workers_left = ref 2 in
-  (* The tests that a build concerns, once the server and the browsers have it. A newer one ends them: they run with that *)
-  let rec test () =
-    if not (replan_watch ()) then
-      match Dev_tests.run_changed ~unless:is_overtaken dev_tests with
-      | Nothing_changed -> tell None
-      | Ran tests ->
-        Ui.tested ui ~passed:tests.total_passed ~failed:tests.total_failed ~libs:(List.length tests.results) ~ms:tests.ms;
-        List.iter
-          (fun (r : Dev_tests.result) -> if r.failed > 0 then Ui.notice ui Ui.Warn (Printf.sprintf "test failures in %s:\n%s" r.lib (String.trim r.output)))
-          tests.results;
-        tell (Some tests)
-      | Unwanted -> ()
-      | Not_loaded (runner, why) ->
-        (* while dune builds, its files are of two builds *)
-        if not (is_overtaken () || Dune_watch.is_building !dw) then (Dev_tests.not_loaded dev_tests runner why; test ())
-      | Worker_ended ->
-        if Option.fold ~none:false ~some:Test_worker.has_answered !test_worker then workers_left := 2;
-        decr workers_left;
-        if !workers_left > 0 then start_test_worker () else use_worker None;
-        test ()
-  in
-
-  let on_build_ok triggers dur messages =
-    let warnings = Diagnostics.parse messages in
-    Ui.warned ui warnings;
-    if !is_ready then warned := !warned @ warnings;
-    mark "build-settled";
-    (* no server runs yet and this build has whatever changed before it, or there are new stanzas: maybe a
-       new C-stub library, so the next spawn looks for stub dirs again *)
-    if !server = Down || !has_new_stanzas then Stublibs.invalidate ();
-    Crash_limiter.reset limiter;
-    dune_exits := 0;
-    let news served =
-      untold := Some (Untold.after !untold { trigger = triggers; served; build_ms = dur; warnings = !warned; tests = None });
-      warned := []
-    in
-    let restarted () =
-      (* whatever was told of the server before this one is out of date; the verdict below tells of this one *)
-      standing := Serves;
-      Ui.rebuilt ui ~trigger:triggers ~ms:dur;
-      tell_old_console ();
-      news Verdict.Backend_restart
-    in
-    (* dune already rolling another build (a still-running edit burst): its artifact is being
-       rewritten. Do nothing — the next settle restarts once, on a stable image. Coalesces the
-       storm AND dodges a half-written load, with no wait: it's a state check, not a debounce. *)
-    let stable = not (Dune_watch.is_building !dw) and before = !judged in
-    if stable then judged := mtime exe;
-    if not stable then changed_too triggers
-    else if !server = Down && not !is_ready then
-      (* the first start: the URL banner ([Ui.ready]) tells of it, when the server reports its ports *)
-      if Sys.file_exists exe then start_or_restart (fun () -> ()) else Ui.notice ui Ui.Info "built — waiting for the server binary…"
-    else begin
-      take_back ();
-      (match !server with
-      | Down -> start_or_restart restarted (* it had crashed *)
-      | Up up ->
-        if mtime exe > up.last_exe then start_or_restart restarted
-        else if up.last_exe > before then begin
-          (* it runs on this build's binary already: started mid-build, or by a try after a crash. The bundles are
-             finished now — let browsers in, and take the settled assets as the baseline for the next cycle's CSS/JS diff *)
-          release_early ();
-          Assets.seed assets;
-          restarted ()
-        end
-        else (
-          match Assets.poll assets with
-          | Assets.Reload ->
-            ping control_path "reload";
-            Ui.reloaded ui ~trigger:triggers ~ms:dur;
-            news Verdict.Full_reload
-          | Assets.Css_only ->
-            ping control_path "css";
-            Ui.restyled ui ~trigger:triggers ~ms:dur;
-            news Verdict.Css_only
-          (* nothing the server cares about changed — but if this green build FIXED a prior error
-             (a revert to identical bytes), clear the stuck panel; otherwise stay silent *)
-          | Assets.Nothing ->
-            Ui.resolved ui ~ms:dur;
-            news Verdict.No_served_change));
-      if !has_new_stanzas then (has_new_stanzas := false; ignore (Dev_tests.refresh dev_tests));
-      (match !test_worker with Some worker when not (Test_worker.is_current worker) -> start_test_worker () | Some _ | None -> ());
-      (* nothing to tell: the server binary is being written, and the build that does so is going to be told *)
-      if !untold <> None then test ()
-    end
-  in
-
-  let on_build_failed _n triggers messages =
-    take_back ();
-    (* a library the watch still builds for a test was deleted (or renamed): dune can't build the
-       target the plan names, and every edit would fail the same way until a restart. That is not the
-       app's error: re-read the library graph and re-plan — the restarted watch's first build is the
-       edit's real verdict. *)
-    if Dune_watch.find_sub messages "Don't know how to build" <> None
-       && (ignore (Dev_tests.refresh dev_tests); replan_watch ())
-    then (changed_too triggers; Ui.notice ui Ui.Info "the library graph changed — re-planned the watch")
-    else begin
-    Ui.failed ui ~raw:messages ~trigger:triggers ~serving:(serving ());
-    emit_verdict
-      (Verdict.Build_failed
-         { trigger = triggers;
-           diagnostics = Diagnostics.parse messages;
-           raw = messages;
-           last_good_serving = serving ();
-           affected = classify triggers })
-    end
-  in
-
-  (* ═══════════ failure recovery: watcher exit, code crash, a held dev port ═══════════ *)
-
-  let why_dune_ended = ref [] in
-  let on_dune_exit () =
-    incr dune_exits;
-    let said = Dune_watch.last_words !dw in
-    let because = if said = [] then "" else ":\n" ^ String.concat "\n" said in
-    let is_news = said <> !why_dune_ended in
-    why_dune_ended := said;
-    (* a healthy dune --watch never exits on its own; if it keeps dying, the build environment is
-       broken and respawning every 0.5s would just spin and spam. Give up cleanly after a few. *)
-    if !dune_exits > 5 then (
-      Ui.notice ui Ui.Error ("dune --watch keeps exiting — fix the build environment, then restart `fennec dev`" ^ because);
-      emit_verdict (Verdict.Watcher_exit said);
-      Ending.now ~code:1 ())
-    else (
-      Ui.notice ui Ui.Warn ("dune watcher exited — restarting" ^ if is_news then because else "");
-      emit_verdict (Verdict.Watcher_restart said);
-      Command.sleep 0.5;
-      changed_too (Dune_watch.stop !dw);
-      watched_tests := Dev_tests.targets dev_tests;
-      dw := watch ();
-      record_pids ())
-  in
-
-  let tell_down crash =
-    (match !standing with
-     | On_trial (news, _) -> emit_verdict (Verdict.Build_ok { (verdict_of news) with served = Backend_crash crash })
-     | Serves -> emit_verdict (Verdict.Server_crash crash)
-     | Told_down -> ());
-    standing := Told_down
-  in
-  (* a code crash (not a port conflict): rate-limit restarts so a crash-loop doesn't spin *)
-  let on_code_crash proc status =
-    heard := Server_proc.said proc;
-    (* started before its build was done: the settle starts it again, and knows whose edit it was *)
-    if !booted || not (Dune_watch.is_building !dw) then begin
-      let ending = Server_proc.ending status in
-      let news = !standing <> Told_down in
-      tell_down { Verdict.ending; said = !heard };
-      match Crash_limiter.record limiter ~now:(now ()) () with
-      | Crash_limiter.Give_up ->
-        Ui.notice ui Ui.Error "the server does not stay up — fix the error and save to start it again";
-        await_save ()
-      | Crash_limiter.Retry backoff ->
-        if news then begin
-          Ui.notice ui Ui.Warn (Printf.sprintf "the server %s — trying again" ending);
-          if List.exists (String.starts_with ~prefix:"Fatal error: exception") !heard then tell_of_debug ()
-        end;
-        Command.sleep backoff;
-        start_or_restart (fun () -> ())
-    end
-  in
-  let on_server_crash up status =
-    let port_busy = status = Unix.WEXITED Dev_proto.port_in_use_exit in
-    (* the crashed child was already reaped by [Server_proc.reap] in [check_server] (it returned this
-       [status]); just close its pipe and drop to [Down] — no second waitpid on an already-reaped
-       pid. We read [up.busy_port] from the crashed instance we were handed, so it can't be stale. *)
-    Server_proc.close up.proc;
-    server := Down;
-    if not port_busy then on_code_crash up.proc status
-    else
-      (* a held dev port: resolve it DECISIVELY on the FIRST failure. (A rate-limited retry loop
-         is wrong here — it's slow, and under load the crashes can span the limiter's window so it
-         never gives up, leaving the dev with a silent forever-retry instead of an answer.) *)
-      match up.busy_port with
-      | None -> on_code_crash up.proc status (* never parsed the port — treat as a generic crash *)
-      | Some p ->
-        if reclaim_port p then (
-          (* it was a LEFTOVER of our own server — killed it, take the port now *)
-          Command.sleep 0.15;
-          start_or_restart (fun () -> Ui.notice ui Ui.Warn (Printf.sprintf "cleared a leftover dev server on :%d — restarted" p)))
-        else (
-          match foreign_holder p with
-          | Some (pid, cmd) ->
-            (* held by something that isn't ours: retrying can't help — name it + a one-command fix *)
-            let short = if String.length cmd > 60 then String.sub cmd 0 57 ^ "…" else cmd in
-            Ui.notice ui Ui.Error (Printf.sprintf "port %d is held by another process — pid %d: %s" p pid short);
-            Ui.notice ui Ui.Error (Printf.sprintf "free it with:  kill %d   (then save any file to retry)" pid);
-            await_save ();
-            tell_down { ending = Printf.sprintf "found port %d held by another process (pid %d: %s)" p pid short; said = [] }
-          | None ->
-            (* nobody's holding it this instant (a transient blip): a rate-limited retry is right *)
-            (match Crash_limiter.record limiter ~now:(now ()) ~flat:true () with
-            | Crash_limiter.Give_up ->
-              Ui.notice ui Ui.Error "the dev port is in use — free it and save any file to retry";
-              await_save ()
-            | Crash_limiter.Retry backoff -> Command.sleep backoff; start_or_restart (fun () -> Ui.notice ui Ui.Warn "port freed — restarted")))
-  in
-
-  (* ═══════════ the loop: drain → check the child → poll the watcher → handle (total) ═══════════ *)
-
-  let dispatch_settle outcome triggers duration_ms messages =
-    has_settled := true;
-    Dune_progress.close dune;
-    (* the saves up to now are in this build *)
-    if !awaited <> None then await_save ();
-    let is_dune file = Filename.basename file = "dune" in
-    (* of many changes dune names one, and of a new file its folder *)
-    let is_vague trigger = let path = Verdict.trigger_path trigger in trigger <> path ^ " changed" || is_dir path in
-    if List.exists is_dune (List.map Verdict.trigger_path triggers @ written ()) || (List.exists is_vague triggers && Dev_tests.has_new_stanzas dev_tests)
-    then has_new_stanzas := true;
-    match outcome with
-    | Dune_watch.Ok -> on_build_ok triggers duration_ms messages
-    | Dune_watch.Errors n -> on_build_failed n triggers messages
-  in
-  let handle = function
-    | Dune_watch.Build_started -> heard := []; emit_building ()
-    | Dune_watch.Settled_build { outcome; triggers; duration_ms; messages } ->
-      changed_too triggers;
-      let triggers = !changes in
-      changes := [];
-      dispatch_settle outcome triggers duration_ms messages
-    | Dune_watch.Exited -> on_dune_exit ()
-  in
-  (* collapse to the NEWEST buffered event (zero wait): a burst yields many settles; act on the
-     latest only, restarting once on the final state instead of racing dune's in-flight builds.
-     STOP at Exited — once the watcher is dead, poll returns Exited on every call (eof is sticky),
-     so draining without this guard spins forever at 100% CPU. *)
-  let rec newest ev = match ev with
-    | Dune_watch.Exited -> ev (* nothing newer than death *)
-    | _ ->
-      match (try Dune_watch.poll !dw ~timeout:0. with _ -> None) with
-      | None -> ev
-      | Some next -> (match ev with Settled_build { triggers; _ } -> changed_too triggers | Build_started | Exited -> ()); newest next in
-  (* did the server exit on its own? reap it (WNOHANG) and report a crash on the instance. *)
-  let check_server () =
-    match !server with
-    | Down -> ()
-    | Up up -> ( match Server_proc.reap up.proc with Some status -> on_server_crash up status | None -> ())
-  in
-  let open_console app sock =
-    match Fennec_console.Console_client.connect sock with
-    | exception Unix.Unix_error _ ->
-      Ui.notice ui Ui.Warn "--console: could not connect to the app's console";
-      Option.iter Console_app.stop app
-    | client ->
-      let keyboard = try Some (Unix.tcgetattr Unix.stdin) with Unix.Unix_error _ -> None in
-      Option.iter
-        (fun (was : Unix.terminal_io) ->
-          Unix.tcsetattr Unix.stdin Unix.TCSANOW
-            { was with c_icanon = false; c_echo = false; c_isig = false; c_icrnl = false; c_ixon = false; c_vmin = 1; c_vtime = 0 })
-        keyboard;
-      let sink : Fennec_console.Repl.sink =
-        { banner = (fun banner -> Ui.notice ui Ui.Info ("console ready · open " ^ String.concat " " banner.opened));
-          output = (fun ~is_error:_ text -> List.iter (fun l -> if String.trim l <> "" then Ui.app ui ("  " ^ l)) (String.split_on_char '\n' text));
-          prompt = (fun line ~cursor -> Ui.set_prompt ui line ~cursor);
-          commit = (fun () -> Ui.commit_prompt ui);
-          notice = (fun m -> Ui.notice ui Ui.Info m) }
-      in
-      let session = Fennec_console.Repl.create ~client ~sink () in
-      Fennec_console.Console_client.send client (Console_protocol.Hello { cols = 80 });
-      Fennec_console.Repl.render_prompt session;
-      console := Some { client; session; app; keyboard; is_old = false }
-  in
-  (* the console shares the dev server's data on disk, and leaves the endpoint for mongosh to the server *)
-  let start_console program =
-    let database = Option.map Fennec_console.Paths.without_endpoint (Sys.getenv_opt "MONGO_URL") in
-    let sock = Fennec_console.Paths.socket ~root ~db:(Option.value database ~default:"") in
-    if Console_app.answers sock then open_console None sock (* a `fennec console` on the same data runs already *)
-    else match Console_app.start ?database ~settings:(Dot_env.for_app !own_settings) program ~socket:sock with
-      | Ok app -> open_console (Some app) sock
-      | Error said ->
-        Ui.notice ui Ui.Warn "--console: the app's console did not start";
-        List.iter (Ui.app ui) (String.split_on_char '\n' said)
-  in
-  Option.iter start_console console_program;
-
-  (* when the console is active, wait on stdin + its socket so keystrokes are responsive, then poll
-     dune non-blockingly; with no console, the original 0.2s dune-driven wait. *)
-  let pump_console ~wait =
-    match !console with
-    | None -> false
-    | Some { session; _ } ->
-      (match Fennec_console.Repl.turn session ~wait with
-       | `Ok -> ()
-       | `Interrupt -> Ending.now ()
-       | `Quit -> teardown_console (); Ui.notice ui Ui.Info "the console is closed (Ctrl-C ends fennec dev)"
-       | `Closed -> teardown_console (); Ui.notice ui Ui.Warn "the console has ended");
-      true
-  in
-  (* what is being done and takes its time: the first start from its first moment on, anything after it once it has taken
-     a second *)
-  let work () =
-    let first what steps = Some { Ui.what; since = Ui.began ui; steps } in
-    let later what since steps = if now () -. since > 1. then Some { Ui.what; since; steps } else None in
-    let of_dune () = Dune_progress.steps dune and unknown = Fun.const None in
-    match Dune_watch.since !dw, !server with
-    | Some _, _ when not !has_settled -> first "building" of_dune
-    | Some since, _ -> later "building" since of_dune
-    | None, Up _ when not !is_ready -> first "starting the server" unknown
-    | None, Up up when not !booted -> later "starting the server" up.since unknown
-    | None, _ -> Option.bind (Dev_tests.running dev_tests) (fun (lib, since) -> later ("testing " ^ lib) since unknown)
-  in
-  let judge () =
-    match !standing with
-    | On_trial (news, _) when !booted ->
-      (* not while the next build runs: see [tell] *)
-      if not (Dune_watch.is_building !dw) then (standing := Serves; emit_verdict (Verdict.Build_ok (verdict_of news)))
-    | On_trial (news, since) when now () -. since > trial ->
-      standing := Told_down;
-      emit_verdict (Verdict.Build_ok { (verdict_of news) with served = Backend_slow })
-    | Serves | On_trial _ | Told_down -> ()
-  in
-  let look_after () = drain_server (); judge (); Ui.working ui (work ()) in
-  (* tests that run keep no request, no banner and no key waiting *)
-  Command.while_waiting (fun () -> look_after (); ignore (pump_console ~wait:0.));
-  let heed_saves () =
-    match !awaited with
-    | Some saves when (not (Dune_watch.is_building !dw)) && Saves.again saves -> start_or_restart (fun () -> ())
-    | Some _ | None -> ()
-  in
-  let heed_settings () =
-    (* dune sees that file, too, and builds: that is over in a moment *)
-    if (not (Dune_watch.is_building !dw)) && Dot_env.has_changed !own_settings then begin
-      own_settings := read_settings ();
-      tell_of_settings ();
-      start_or_restart (fun () -> Ui.notice ui Ui.Info ".env has changed, and the server has it now")
-    end
-  in
-  let step () =
-    (* drain the server's output BEFORE checking for its exit, so an EADDRINUSE message ("port N
-       in use") is parsed into [busy_port] before [on_server_crash] runs and wants it. *)
-    look_after (); (* fold in the server's port report + relay its app logs *)
-    (* check the server EVERY iteration, not only when the dune poll times out — otherwise a
-       server that crashed on boot during an edit burst (steady stream of settles) wouldn't be
-       noticed until the burst quieted. *)
-    check_server ();
-    heed_saves ();
-    heed_settings ();
-    if pump_console ~wait:0.15 then (match Dune_watch.poll !dw ~timeout:0.0 with Some ev -> handle (newest ev) | None -> ())
-    else begin
-      (* wait on dune AND the server together: a server line (its "bound" report, a request) is read
-         the moment it is printed, not after the next dune event or the 0.2s tick *)
-      let server_fd = match !server with Up up -> Server_proc.output_fd up.proc | Down -> None in
-      (* while dune builds, look at the server binary every few ms: it is linked long before the build
-         settles, and starting it then overlaps its boot with the client bundles (see [start_early]) *)
-      let wait = if Dune_watch.is_building !dw then 0.005 else 0.2 in
-      ignore (try Unix.select (Dune_watch.fd !dw :: Option.to_list server_fd) [] [] wait with Unix.Unix_error _ -> ([], [], []));
-      drain_server ();
-      (match Dune_watch.poll !dw ~timeout:0.0 with Some ev -> handle (newest ev) | None -> ());
-      start_early ()
-    end
-  in
   let rec loop () =
-    (try step () with e -> ef "fennec dev: internal error (continuing): %s\n%!" (Printexc.to_string e); Unix.sleepf 0.1);
+    (try step t watch with
+     | (Failure _ | Invalid_argument _ | Not_found | Sys_error _ | Unix.Unix_error _) as wrong -> Ui.notice ui Error ("fennec dev: " ^ Printexc.to_string wrong); Unix.sleepf 0.1);
     loop ()
   in
   loop ()

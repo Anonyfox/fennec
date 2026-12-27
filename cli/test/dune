@@ -21,16 +21,6 @@
  (action
   (run %{test} %{exe:../fennec.exe})))
 
-; The PRIMARY proof for the warm test worker: a direct socket drive (no dev server). It spawns the
-; worker and runs the example's COMPONENT inline-test chain + the wwfix fixtures, asserting the
-; component tests run scoped + at low ms, a cross-file chain, changed-module reload across one worker,
-; and what becomes of runs that never end and of workers that have gone. Its own executable (it takes %{workspace_root} as an arg and needs
-; explicit artifact deps), driven by the rule below so `dune runtest` exercises it.
-(executable
- (name test_warm_worker)
- (modules test_warm_worker)
- (libraries fennec_dev unix))
-
 ; The transparent transaction over REAL replica-set Mongo (the libmongoc client-session path). Its own
 ; executable — NOT in the runtest alias — because it spins up a managed mongod (slow, and opt-in like the
 ; other --mongo paths); it SKIPS cleanly when no mongod is installed. Run it directly to verify the
@@ -41,33 +31,3 @@
  (libraries fennec_dev fennec.data fennec.bson burrow.core eio_main eio unix)
  (flags
   (:standard -open Fennec_bson)))
-
-; the worker is the server's: in the browser's context there are no tests for it to run
-(rule
- (alias runtest)
- (enabled_if
-  (= %{context_name} default))
- (deps
-  ; the worker binary the client spawns
-  %{project_root}/cli/dev/worker/fennec_test_worker.bc
-  ; the library of the example's components, and what dune makes to run the tests that stand in it
-  %{project_root}/examples/site/app.cma
-  %{project_root}/examples/site/.app.inline-tests/inline-test-runner.exe
-  %{project_root}/examples/site/.app.inline-tests/.t.eobjs/byte/dune__exe__Main.cmo
-  ; the reload + cross-file fixtures, and the installed-archive fixture (uses str, which the worker
-  ; does not link)
-  wwfix/dep/wwfix_dep.cma
-  wwfix/v1/wwfix_v1.cma
-  wwfix/v2/wwfix_v2.cma
-  wwfix/ext/wwfix_ext.cma
-  wwfix/endless/wwfix_endless.cma
-  test_warm_worker.exe)
- (action
-  ; the REAL install paths of an archive the worker lacks (str) and one it links (unix)
-  (setenv
-   WWFIX_STR_CMA
-   %{lib:str:str.cma}
-   (setenv
-    WWFIX_UNIX_CMA
-    %{lib:unix:unix.cma}
-    (run %{exe:test_warm_worker.exe})))))

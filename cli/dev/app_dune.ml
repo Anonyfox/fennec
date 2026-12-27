@@ -18,22 +18,12 @@ let translated name condition command library =
     \ (library (name fennec_translated) (modules fennec_translated) %s (libraries %s) (library_flags (-linkall))))"
     name condition command condition library
 
-(* what of Fennec an app has on the server. The test worker ({!Test_worker}) has the same in it *)
+(* what of Fennec an app has on the server *)
 let framework =
   [ "fennec"; "fennec.fur"; "fennec.fur.form"; "fennec.fur.handler"; "fennec.names"; "fennec.bson"; "fennec.pulse.sift"; "fennec.pulse.live";
     "fennec.pulse.live.client"; "fennec.pulse.method"; "fennec.pulse.workflow"; "fennec.accounts"; "fennec.accounts.client"; "fur.server" ]
 
 let of_server = String.concat " " ("packages" :: "fennec_private" :: "fennec_translated" :: framework)
-
-let%test "the test worker has all of it, and nothing that an app would load a second time" =
-  let rec listed = function
-    | [] -> []
-    | word :: _ when String.ends_with ~suffix:"))" word -> [ String.sub word 0 (String.length word - 2) ]
-    | word :: rest -> word :: listed rest
-  in
-  let rec of_worker = function "(libraries" :: rest -> listed rest | _ :: rest -> of_worker rest | [] -> [] in
-  let words = In_channel.with_open_bin "worker/dune" In_channel.input_all |> String.map (function '\n' -> ' ' | c -> c) |> String.split_on_char ' ' in
-  List.sort compare (of_worker (List.filter (( <> ) "") words)) = List.sort compare ([ "unix"; "dynlink"; "fennec.pulse.live.client.native" ] @ framework)
 
 let of_browser =
   "packages fennec_translated fennec.fur fennec.fur.form fennec.fur.handler fennec.names fennec.bson fennec.pulse.sift fennec.pulse.live.client fennec.pulse.method \

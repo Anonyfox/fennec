@@ -710,8 +710,10 @@ let%test_unit "runtime errors do NOT enter the edit->verdict journal [budget 500
       | Error _ -> () (* good: the error never materialised as an edit event *)
       | Ok (_, s) -> chk ("an error leaked into events.jsonl: " ^ s) false)
 
+let sync_prefix = ".fennec-sync-"
+
 (* How long the watcher gets to react to an edit on its own before the hook asks it to (the sync
-   cookie, below). dune's watcher starts a cycle ~13 ms after a relevant change; this bounds only how
+   cookie, below). It says that it has begun within a millisecond; this bounds only how
    soon an INERT edit (a doc, a file nothing builds from) is recognized — never correctness. *)
 let react_window = 0.06
 
@@ -722,7 +724,7 @@ let status_root ~dir =
 
 (* One journal line past [after], classified for the wait: the watcher started a cycle; a CHURN settle
    (a cycle no edit stands behind: listing-only triggers, nothing served, no tests — see
-   {!Fennec_dev.Verdict.is_churn}); or a real verdict. Startup lines are neither. *)
+   {!sync_prefix}); or a real verdict. Startup lines are neither. *)
 let classify ~after line =
   match event_id line with
   | Some id when id > after -> (
@@ -765,7 +767,7 @@ let wait_settle ?(sync_allowed = true) ~after ~dir ~timeout () =
       match status_root ~dir with
       | None -> false
       | Some root -> (
-        let path = Filename.concat root (Printf.sprintf ".fennec-sync-%d" (Unix.getpid ())) in
+        let path = Filename.concat root (sync_prefix ^ string_of_int (Unix.getpid ())) in
         match close_out (open_out path) with () -> cookie := Some path; true | exception Sys_error _ -> false)
     end
   in

@@ -22,8 +22,28 @@ type problem = {
   related : string list; (* secondary locations/hints belonging to this same problem *)
 }
 
-let strip_ansi = Dune_watch.strip_ansi (* reuse the one scanner *)
-let find_sub = Dune_watch.find_sub
+let find_sub (hay : string) (needle : string) : int option =
+  let lh = String.length hay and ln = String.length needle in
+  if ln = 0 then Some 0
+  else
+    let rec go i = if i + ln > lh then None else if String.sub hay i ln = needle then Some i else go (i + 1) in
+    go 0
+
+(* Without the colours that something around dune may force on it, also where it writes into a pipe. *)
+let strip_ansi (s : string) : string =
+  if not (String.contains s '\027') then s
+  else begin
+    let b = Buffer.create (String.length s) and n = String.length s and i = ref 0 in
+    while !i < n do
+      if s.[!i] = '\027' && !i + 1 < n && s.[!i + 1] = '[' then begin
+        i := !i + 2;
+        while !i < n && not (s.[!i] >= '@' && s.[!i] <= '~') do incr i done; (* CSI params … *)
+        if !i < n then incr i (* … then the final byte *)
+      end
+      else (Buffer.add_char b s.[!i]; incr i)
+    done;
+    Buffer.contents b
+  end
 
 let starts_with s pfx =
   let lp = String.length pfx in

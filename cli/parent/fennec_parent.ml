@@ -15,6 +15,8 @@ let said_already = ref ""
 let forks : (int, int) Hashtbl.t = Hashtbl.create 4
 let sockets_held : ((Unix.sockaddr * bool) * Unix.file_descr) list ref = ref []
 
+let answers : string option ref = ref None
+
 (* the parts of OCaml itself that this program is linked with *)
 let is_here file = List.mem (Filename.basename file) [ "stdlib.cma"; "unix.cma"; "threads.cma"; "dynlink.cma" ]
 
@@ -119,6 +121,25 @@ let fork (asked : fork) =
   | 0 -> (try run ~parent_is asked with Unix.Unix_error (why, call, about) -> fail does_not_fit (Printf.sprintf "%s %s: %s\n" call about (Unix.error_message why)))
   | pid -> Hashtbl.replace forks pid asked.number; say !line (Began { number = asked.number; pid })
 
+(* A copy speaks with him: he may take his time, or have called without wanting anything. *)
+let receive text listens =
+  match Unix.accept ~cloexec:true listens with
+  | exception Unix.Unix_error _ -> ()
+  | visitor, _ ->
+    if copy () = 0 then begin
+      (try
+         Unix.setsockopt_float visitor SO_RCVTIMEO 5.;
+         let piece = Bytes.create 4096 in
+         let is_all said = let n = String.length said in n >= 4 && String.sub said (n - 4) 4 = "\r\n\r\n" in
+         let rec hear said = if not (is_all said || String.length said > 65536) then match Unix.read visitor piece 0 4096 with 0 -> () | n -> hear (said ^ Bytes.sub_string piece 0 n) in
+         hear "";
+         ignore (Unix.write_substring visitor text 0 (String.length text));
+         Unix.shutdown visitor SHUTDOWN_SEND
+       with Unix.Unix_error _ -> ());
+      Unix._exit 0
+    end;
+    Unix.close visitor
+
 let rec reap () =
   match Unix.waitpid [ WNOHANG ] (-1) with
   | 0, _ | (exception Unix.Unix_error (ECHILD, _, _)) -> ()
@@ -130,15 +151,17 @@ let rec reap () =
 (* what lacks a part is of no use to anybody *)
 let load_or_end files = let wrong = load files in say !line (Loaded wrong); if wrong <> None then exit 1
 
-let answer = function Load files -> load_or_end files | Listen places -> listen places | Fork asked -> fork asked
+let answer = function Load files -> load_or_end files | Listen places -> listen places | Answer text -> answers := text | Fork asked -> fork asked
   | Further { address; folder; settings; files } -> if copy () = 0 then become_a_parent ~at:address ~folder ~settings files
 
 let rec attend () =
-  (match Unix.select [ !line; ended ] [] [] (-1.) with
+  let listening = if !answers = None then [] else List.map snd !sockets_held in
+  (match Unix.select (!line :: ended :: listening) [] [] (-1.) with
    | exception Unix.Unix_error (EINTR, _, _) -> ()
    | ready, _, _ ->
      if List.mem ended ready then (ignore (Unix.read ended (Bytes.create 64) 0 64); reap ());
-     if List.mem !line ready then answer (hear !line));
+     if List.mem !line ready then answer (hear !line)
+     else Option.iter (fun text -> List.iter (fun socket -> if List.mem socket ready then receive text socket) listening) !answers);
   attend ()
 
 let () =

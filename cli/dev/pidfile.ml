@@ -63,7 +63,7 @@ let is_fennec_proc pid = match proc_comm pid with None -> false | Some name -> c
 (* A fennec-COMMAND process: the dev supervisor, or an internal worker that shares the command name
    (today only `fennec __esbuild-worker`). These are the ones we SIGTERM for a GRACEFUL takedown — the
    supervisor's own signal handler then stops its server (frees the port), its dune --watch (releases
-   the build lock + leaves a CONSISTENT build dir, NOT a half-written one), its test worker and mongo,
+   the build lock + leaves a CONSISTENT build dir, NOT a half-written one), the parent of its servers and mongo,
    and removes this pidfile. The esbuild worker isn't auto-restarted, so signalling it directly is
    safe; we must NOT signal dune/server directly, as a still-live supervisor would just respawn them. *)
 let comm_is_fennec (comm : string) : bool = starts_with (Filename.basename comm) "fennec"

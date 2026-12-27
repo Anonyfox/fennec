@@ -26,13 +26,7 @@ let replaced ~by what text =
   | _ -> failwith (Printf.sprintf "%S does not stand there once" what)
 
 let%system "the code in the README of a new project builds and serves, in a folder of any name" = fun sb ->
-  ignore (S.succeed sb ~cwd:(E2e.root ()) ~timeout:600. [ "dune"; "build"; "@install" ]);
-  let installed = E2e.root () / "_build/install/default" in
-  (* what an opam switch does for the libraries that are installed in it *)
-  let env =
-    [ ("OCAMLPATH", installed / "lib"); ("CAML_LD_LIBRARY_PATH", installed / "lib/stublibs"); ("PATH", (installed / "bin") ^ ":" ^ Sys.getenv "PATH") ]
-  in
-  let fennec = installed / "bin/fennec" in
+  let { Installed.fennec; env } = Installed.here sb in
   let home = "my foxes 100%?" in
   let project = S.dir sb / home / "hare" in
   Sys.mkdir (S.dir sb / home) 0o755;

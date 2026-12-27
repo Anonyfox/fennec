@@ -7,16 +7,17 @@ does what, what they tell each other, and why it is like that.
 
 | | Where | |
 | --- | --- | --- |
-| **dune** | | Owns the build and is the only one that watches the sources. |
+| **dune** | | Owns the build: what it makes is the app, and it has the last word. |
 | **`fennec`** | `cli/` | Is called by dune's rules for what is made of an app's files, scripts, styles and pictures. Runs dune and the server for whoever works on the app: `dev`, `test`, `console`, `release`. |
 | **`fur`** | [a repository of its own](https://github.com/fennec-ml/fur) | Reads a `.mlx`, for dune and for the editor. It runs for each file, so it is small and starts in milliseconds. |
 | **the framework** | `fennec/` | Runs in the server and in the browser. It watches nothing. |
 | **the app** | `examples/…` | Its files, each in the folder that says what it is, and one line in its `dune`. |
 
-**dune watches sources, and everybody else reacts to what it has built.** Two watchers would build different states of the same edit.
+**Whatever dune can build, it builds, and `fennec dev` is faster at the same.** dune looks at the whole project before it does anything, and links whole programs: in an app of a thousand modules that is a second
+and more for one changed line. So `fennec dev` watches the files itself, starts the compiler with the commands that dune has for them (`dune rules`), and runs what comes of it. When nobody waits any more dune builds,
+each file is compared, and dune's counts. That both make the same is tested with random saves (`test/scale/same.exe`).
 
-Without `fennec dev` the project still builds and runs: `dune build --watch` and `dune exec ./server.exe`. What is missing then is the restart and the
-exchange of styles in the open page.
+Without `fennec dev` the project builds and runs: `dune build` and `dune exec ./server.exe`.
 
 ## What dune is told
 
@@ -47,14 +48,14 @@ One module knows them: `Fennec_dev.Build_dir`.
 Each has its own folder, so none throws away what another has built, and `fennec test` runs while `fennec dev` does: dune locks a folder, not a project.
 The ending keeps Spotlight from reading every file that is written there. dune wants such a folder as an absolute path.
 
-Whoever asks dune about the project (`dune describe`) does so in a further one. In the folder of the loop it would wait for the watch.
+Whoever asks dune about the project (`dune describe`) does so in a further one. In the folder of the loop it would wait for a build.
 
 ## What the server is told
 
 All of it is in `Fennec_host.Dev_proto`, which both sides use.
 
 - **By its environment**: the port and the address, whether this is development, the process that has started it (it ends when that one is gone), the
-  sockets that `fennec dev` keeps open while it restarts the server, and where to listen for news of the build.
+  sockets that stay open from one server to the next, and where to listen for news of the build.
 - **By a socket, while it runs**: one line, `css` or `reload`, which it hands to the open pages.
 - **It answers on stderr**: its addresses, each request, and a port that somebody else has.
 

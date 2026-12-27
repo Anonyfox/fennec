@@ -30,6 +30,7 @@ type t = {
   seen : (string, float * int) Hashtbl.t; (* dune's files as they were looked at last *)
   mutable turn : int;
   mutable is_renamed : bool;
+  accepted : (string, string) Hashtbl.t; (* what was said of files that are fine, by the file *)
 }
 
 type wrong = { file : string; said : string }
@@ -196,9 +197,9 @@ let sources (about : Modules.about) = about.source :: Option.to_list about.inter
 
 (* the folder where the makers run: it has the folders of the app in it, and what they make stays there until it is looked at *)
 let makers_folder t = t.places.own / "made" / t.context / t.places.home
-let makers t = List.filter (fun (maker : Shape.maker) -> maker.on = t.context) Shape.makers
+let makers t = if t.libraries = [] then [] else List.filter (fun (maker : Shape.maker) -> maker.on = t.context) Shape.makers
 
-(* dune has a copy of each source, which is linked, for the makers read all of them *)
+(* dune has a copy of each source, which is linked, for the makers read all of them, and a stylesheet names others *)
 let mirror t =
   let rec below path =
     let from = t.places.root / path in
@@ -218,7 +219,7 @@ let mirror t =
       Unix.symlink (there t (at t.places.home name)) shown)
     ("server.ml" :: Shape.read_by_makers)
 
-let create places ~context ~ask ~pool =
+let create places ~context ~is_there ~ask ~pool =
   let modules = Modules.create () in
   let own = places.own / context in
   let looks id = let about = Modules.about modules id in try Some (Digest.file (own / about.objects / (about.name ^ ".cmi"))) with Sys_error _ -> None in
@@ -227,11 +228,11 @@ let create places ~context ~ask ~pool =
   let map = "BUILD_PATH_PREFIX_MAP" in
   let others = List.filter (fun set -> not (String.starts_with ~prefix:(map ^ "=") set)) (Array.to_list (Unix.environment ())) in
   let env = Array.of_list ((map ^ "=/workspace_root=" ^ own) :: others) in
-  let is_here (library : Shape.library) = ((not library.server_only) || context = "default") && Sys.file_exists (places.dune / context / at places.home library.objects) in
+  let is_here (library : Shape.library) = is_there && ((not library.server_only) || context = "default") && Sys.file_exists (places.dune / context / at places.home library.objects) in
   let libraries = List.filter_map (fun (library : Shape.library) -> if is_here library then Some (at places.home library.objects) else None) Shape.libraries in
   let t =
     { places; context; pool; env; libraries; modules; work = Work.create ~looks modules; recipes = table (); steps = table (); keys = table (); kept = Queue.create (); prepared = table (); making = table (); not_made = table (); signatures = table (); touched = table ();
-      made = []; seen = table (); turn = 0; is_renamed = false }
+      made = []; seen = table (); turn = 0; is_renamed = false; accepted = table () }
   in
   List.iter (fun folder -> make_folder (there t folder)) [ "new"; "kept" ];
   Array.iter (fun file -> remove (there t ("kept" / file))) (names_in (there t "kept"));
@@ -245,7 +246,7 @@ let create places ~context ~ask ~pool =
   List.iter (take t) libraries;
   sync t;
   let all = List.map (Modules.about modules) (Modules.all modules) in
-  if all = [] then failwith "dune has made no modules yet";
+  if is_there && all = [] then failwith "dune has made no modules yet";
   (* one of each kind stands for all *)
   let kinds = Hashtbl.create 8 in
   List.iter (fun about -> List.iter (fun file -> if not (Hashtbl.mem kinds (key about file)) then Hashtbl.replace kinds (key about file) (about, file)) (sources about)) all;
@@ -291,6 +292,7 @@ let is_interface file = Filename.extension file = ".mli"
 let knows t (file, text) =
   match about_of t.places.home file with
   | None -> false
+  | Some _ when t.libraries = [] -> true
   (* the other side has it *)
   | Some about when not (List.mem about.objects t.libraries) -> List.exists (fun (library : Shape.library) -> library.server_only && at t.places.home library.objects = about.objects) Shape.libraries && t.context <> "default"
   | Some about -> (
@@ -373,6 +375,17 @@ let fill (about : Modules.about) source folders ?(objects = about.objects) words
 let names_file t file = there t (Recipe.prepared file ^ ".names")
 let recipe t about file = Hashtbl.find t.recipes (key about file)
 
+(* a module that is compiled again though nobody has written in it: what the compiler is given is dune's *)
+let fetch t file =
+  let prepared = Recipe.prepared file in
+  if not (Sys.file_exists (there t prepared)) then begin
+    make_folder (Filename.dirname (there t prepared));
+    link (of_dune t prepared) (there t prepared);
+    Hashtbl.replace t.prepared (there t prepared) ()
+  end;
+  (* an error shows the line *)
+  if (not (Sys.file_exists (there t file))) && Sys.file_exists (of_dune t file) then link (of_dune t file) (there t file)
+
 let prepare t (job : Work.job) (about : Modules.about) =
   let steps file =
     let { recipe; folders } = recipe t about file in
@@ -382,6 +395,8 @@ let prepare t (job : Work.job) (about : Modules.about) =
     let fill words = fill about file folders words in
     let compiler = match recipe.compile with Word program :: _ -> program | _ -> "ocamlc" in
     match recipe.ppx with
+    (* the interface of a program, which dune writes: it has nothing in it *)
+    | None when not about.is_folder -> fetch t file; []
     | None -> write prepared (Shape.folder_text { about with objects = Option.get (in_app t.places.home about.objects) } (folder_modules t ~objects:about.objects about.within)); []
     | Some ppx ->
       Option.fold ~none:[] ~some:(fun pre -> let made = there t (Option.get (Recipe.made file)) in remove made; [ { words = fill pre; output = Some made } ]) recipe.pre
@@ -408,17 +423,6 @@ let signature_in text name =
   match find text mark with Some at when at + String.length mark + 16 <= String.length text -> Some (String.sub text (at + String.length mark) 16) | _ -> None
 
 let looks t id = let about = Modules.about t.modules id in try Digest.to_hex (Digest.file (there t (about.objects / (about.name ^ ".cmi")))) with Sys_error _ -> "none"
-
-(* a module that is compiled again though nobody has written in it: what the compiler is given is dune's *)
-let fetch t file =
-  let prepared = Recipe.prepared file in
-  if not (Sys.file_exists (there t prepared)) then begin
-    make_folder (Filename.dirname (there t prepared));
-    link (of_dune t prepared) (there t prepared);
-    Hashtbl.replace t.prepared (there t prepared) ()
-  end;
-  (* an error shows the line *)
-  if (not (Sys.file_exists (there t file))) && Sys.file_exists (of_dune t file) then link (of_dune t file) (there t file)
 
 let compile t (job : Work.job) (about : Modules.about) =
   List.iter (fetch t) (sources about);
@@ -470,10 +474,12 @@ let finish_compile t (job : Work.job) (about : Modules.about) from =
   let text = read (from ".cmi") in
   let before = Hashtbl.find_opt t.signatures job.id in
   let now = signature_in text about.name in
+  (* A comment, or what somebody has taken back: the server that runs has just this one *)
+  let is_same ending = from ending <> place ending && (try read (from ending) = read (place ending) with Sys_error _ -> false) in
+  if not (is_same ".cmi" && is_same ".cmo") then t.made <- job.id :: List.filter (( <> ) job.id) t.made;
   if from ".cmi" <> place ".cmi" then List.iter (fun ending -> link (from ending) (place ending)) [ ".cmi"; ".cmo" ];
   Option.iter (Hashtbl.replace t.signatures job.id) now;
   let expected = match (before, now) with Some was, Some is when was <> is -> expected t job.id ~was ~is | _ -> [] in
-  t.made <- job.id :: List.filter (( <> ) job.id) t.made;
   forget t job;
   Work.compiled t.work job (Ok { looks = Digest.string text; expected })
 
@@ -493,6 +499,7 @@ let go_on t (job : Work.job) about =
     finish_compile t job about made
 
 let heard_of_module t (job : Work.job) (ending : Pool.ending) =
+  if ending.ok && String.trim ending.said <> "" then Hashtbl.replace t.accepted (Modules.about t.modules job.id).source ending.said;
   if Work.is_wanted t.work job then begin
     let about = Modules.about t.modules job.id in
     match (Hashtbl.find_opt t.steps job.turn, job.what) with
@@ -572,6 +579,7 @@ let wrong t =
   @ List.map (fun (id, said) -> { file = (Modules.about t.modules id).source; said }) (Work.wrong t.work)
 
 let made t = let made = List.filter (Modules.is_there t.modules) t.made in t.made <- []; List.rev_map (Modules.about t.modules) made
+let warned t = let all = Hashtbl.fold (fun file said all -> { file; said } :: all) t.accepted [] in Hashtbl.reset t.accepted; List.sort compare all
 let modules t = t.modules
 let is_renamed t = let is = t.is_renamed in t.is_renamed <- false; is
 let compiled t (about : Modules.about) = there t (about.objects / (about.name ^ ".cmo"))

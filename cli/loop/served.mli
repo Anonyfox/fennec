@@ -5,6 +5,9 @@ type t
 val create : Side.places -> ask:(string list -> string) -> browser:Side.t -> t
 (** From what lies in dune's folder after a build. [ask] is [dune rules] for some targets, and [browser] compiles the modules. *)
 
+val scripts_there : Side.places -> string list
+(** The scripts that dune has made: one of each app, of each page that has its own, and of the islands. An app that has none is made on the server only. *)
+
 val questions : Side.places -> string list
 (** What {!create} asks dune for. *)
 
@@ -41,4 +44,7 @@ val step : t -> answer option
 val is_working : t -> bool
 
 val agrees : t -> (string * bool) list
-(** Dune has built it all: each file that was made here, and whether its own says the same. From then on its own count. *)
+(** Dune has built it all: each file that was made here or that dune has made anew, and whether both say the same. From then on dune's count. *)
+
+val is_same_script : string -> string -> bool
+(** Whether two scripts do the same: one may have modules that nothing uses any more, and lines are counted otherwise. *)

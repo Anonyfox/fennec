@@ -39,9 +39,6 @@ val dune_build_dir : root:string -> string option
     [<root>/_build/default] or [<root>/_build/fastdev.noindex/default]. *)
 val context_dir : root:string -> string
 
-(** The folder of the project whose code this file was built from, ["."] for the project itself. *)
-val source_folder : root:string -> string -> string
-
 (** The workspace that [dir] is in, as dune finds it: the outermost folder above it with a [dune-project] or a
     [dune-workspace]. Its [_build] is the one that is built into, also for a project inside of another. *)
 val workspace_root : string -> string option
@@ -53,7 +50,7 @@ val here : unit -> (string, string) result
 (** Where dune keeps what it has built in the active build root. *)
 val dune_record : root:string -> string
 
-(** The file that is there from the start of a [dune build --watch] until that dune has ended in order ({!Lifeline}). *)
+(** The file that is there from the start of a dune of the dev loop until that dune has ended in order ({!Lifeline}). *)
 val watching : root:string -> string
 
 (** Run a dune that builds in this context once no other one builds in its folder, and say that it waits: for every fennec before this
@@ -86,6 +83,9 @@ val describe : string list -> string list
     never waits on the lock the live [dune build --watch] holds. *)
 val describe_env : root:string -> (string * string) list
 
+val describe_dir : root:string -> string
+(** That build dir. *)
+
 (** The answer to {!describe}, asked in that folder once no other fennec asks there. *)
 val ask : root:string -> string list -> Command.ended
 
@@ -99,7 +99,3 @@ val describe_prefix : root:string -> string
     Isolated roots are named [<profile>.noindex]: the one directory exclusion Spotlight honours, so
     the dev loop's per-edit rewrites are not re-indexed (~0.65 CPU-s per rebuild, measured). *)
 val export : root:string -> unit
-
-(** Re-point a [_build/…]-relative path (the server exe a user passed, or discover found) at the active
-    build root. Unchanged when off the default dir is not in effect, or the path isn't under [_build/]. *)
-val retarget : root:string -> string -> string

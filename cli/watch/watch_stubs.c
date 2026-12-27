@@ -20,7 +20,7 @@ enum { AT_ONCE = 256 };
 #include <limits.h>
 #include <sys/inotify.h>
 
-value fennec_watch_open(value unit) {
+value fennec_saves_open(value unit) {
   (void)unit;
   int fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
   if (fd < 0) caml_uerror("inotify_init1", Nothing);
@@ -28,7 +28,7 @@ value fennec_watch_open(value unit) {
 }
 
 /* the number that its events have, or -1 when it is not there any more */
-value fennec_watch_add(value fd, value path, value is_folder) {
+value fennec_saves_add(value fd, value path, value is_folder) {
   if (!Bool_val(is_folder)) return Val_int(-1);
   int id = inotify_add_watch(Int_val(fd), String_val(path),
                              IN_CLOSE_WRITE | IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_ONLYDIR | IN_EXCL_UNLINK);
@@ -36,13 +36,13 @@ value fennec_watch_add(value fd, value path, value is_folder) {
   return Val_int(id);
 }
 
-value fennec_watch_forget(value fd, value id) {
+value fennec_saves_forget(value fd, value id) {
   inotify_rm_watch(Int_val(fd), Int_val(id));
   return Val_unit;
 }
 
 /* (number, name of the file in that folder), and -1 for "some got lost" */
-value fennec_watch_read(value fd) {
+value fennec_saves_read(value fd) {
   CAMLparam0();
   CAMLlocal4(list, cell, event, name);
   _Alignas(struct inotify_event) char buffer[AT_ONCE * (sizeof(struct inotify_event) + 32) + NAME_MAX + 1];
@@ -78,7 +78,7 @@ value fennec_watch_read(value fd) {
 
 enum { ABOVE_SELECT = 1024, WANTED = 65536 };
 
-value fennec_watch_open(value unit) {
+value fennec_saves_open(value unit) {
   (void)unit;
   struct rlimit limit;
   if (getrlimit(RLIMIT_NOFILE, &limit) == 0 && limit.rlim_cur < WANTED) {
@@ -91,7 +91,7 @@ value fennec_watch_open(value unit) {
   return Val_int(fd);
 }
 
-value fennec_watch_add(value fd, value path, value is_folder) {
+value fennec_saves_add(value fd, value path, value is_folder) {
   (void)is_folder;
   int low = open(String_val(path), O_EVTONLY | O_CLOEXEC | O_NONBLOCK);
   if (low < 0) {
@@ -112,13 +112,13 @@ value fennec_watch_add(value fd, value path, value is_folder) {
   return Val_int(id);
 }
 
-value fennec_watch_forget(value fd, value id) {
+value fennec_saves_forget(value fd, value id) {
   (void)fd;
   close(Int_val(id));
   return Val_unit;
 }
 
-value fennec_watch_read(value fd) {
+value fennec_saves_read(value fd) {
   CAMLparam0();
   CAMLlocal4(list, cell, event, name);
   struct kevent events[AT_ONCE];

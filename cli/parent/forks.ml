@@ -123,6 +123,8 @@ let listen t sockets =
   in
   ask t (Listen (List.map place sockets))
 
+let tell_visitors t text = ask t (Answer text)
+
 let fork t ~folder ~settings files =
   t.last <- t.last + 1;
   let fork = { number = t.last; pid = None; line = None; heard = Buffer.create 256; ended = None; is_over = false; is_unwanted = false; until = None } in
@@ -286,6 +288,15 @@ let%test_unit "it is stopped, also when it does not listen, and who comes meanwh
   let early = visit () in
   let b = server "b" in
   Hunt_unit.check "who came between the two" (answer early = "b");
+  stop b;
+  until_ t (fun () -> status b <> None);
+  tell_visitors t (Some "down");
+  let asks = visit () in
+  ignore (Unix.write_substring asks "GET / HTTP/1.1\r\n\r\n" 0 18);
+  Hunt_unit.check_eq ~show:Fun.id "who comes while there is none, and it is said why" ~expected:"down" ~got:(let from = Unix.in_channel_of_descr asks in let said = In_channel.input_all from in close_in from; said);
+  tell_visitors t None;
+  let b = server "b" in
+  Hunt_unit.check "and then there is one again" (answer (visit ()) = "b");
   stop b;
   until_ t (fun () -> status b <> None);
   Unix.close port;

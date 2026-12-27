@@ -36,18 +36,29 @@ let verdict event =
   let found = match field "findings" event with `List found -> found | _ -> [] in
   let of_kind kind = List.filter (fun finding -> String.starts_with ~prefix:(kind ^ "|") (text "key" finding)) found in
   let wrong = List.map (text "file") (of_kind "build") in
-  (* test|<library>|<name> *)
+  (* test|<file>|<name> *)
   let failing = List.map (fun finding -> match String.split_on_char '|' (text "key" finding) with _ :: _ :: name -> String.concat "|" name | _ -> "") (of_kind "test") in
   { kind = text "kind" event; summary = text "summary" event; wrong; failing; passed = number "tests_passed"; failed = number "tests_failed"; build_ms = (match field "ms" event with `Int n -> Some n | _ -> None) }
 
-let told ?limit t ~after =
+(* The answer to the save before can come just after the next one, and what it says of tests is not said again. *)
+let told ?limit ?about t ~after =
+  let is_about event =
+    match about, field "trigger" event with
+    | None, _ -> true
+    | Some file, `List files -> List.exists (function `String one -> one = file || String.ends_with ~suffix:("/" ^ file) one | _ -> false) files
+    | Some _, _ -> false
+  in
+  let rec first before = function
+    | [] -> None
+    | event :: rest -> if is_about event then Some { (verdict event) with failing = before @ (verdict event).failing } else first (before @ (verdict event).failing) rest
+  in
   let found = ref None in
   let there () =
-    found := List.find_opt (fun event -> id event > after && text "kind" event <> "building") (events t);
+    found := first [] (List.filter (fun event -> id event > after && text "kind" event <> "building") (events t));
     !found <> None
   in
   ignore (until ?limit there);
-  match !found with Some event -> verdict event | None -> failwith ("nothing was told. " ^ t.output ^ " has what it printed")
+  match !found with Some told -> told | None -> failwith ("nothing was told. " ^ t.output ^ " has what it printed")
 
 let get ~port address =
   let socket = Unix.socket PF_INET SOCK_STREAM 0 in

@@ -26,6 +26,8 @@ let all ~apps ~area:i =
     save "page, text" 100 (Printf.sprintf "web/apps/%s/area%d/index.mlx" app i) (put "<h1>Area" "<h1>Now# Area") ~shown:(page, "Now");
     save "page with a form, text" 100 (Printf.sprintf "web/apps/%s/area%d/new.mlx" app i) (put ">Keep it<" ">Keep#<") ~shown:(page ^ "/new", "Keep");
     save "publication, order" 100 (Printf.sprintf "web/publications/%s/items_of%d.ml" at i) (put "value > 0" "value > #");
+    save "server, comment" 100 "server.ml" (behind "(* # *)\n");
+    save "server, wrong type" 50 "server.ml" (behind "let () = #\n") ~outcome:Wrong_types;
     save "theme" 100 "web/theme.css" (behind ":root { --more: #px }\n");
     save "new component" 100 (Printf.sprintf "web/components/%s/extra%d.mlx" at i) (behind "let make () = <p>extra #</p>\n");
     save "new page" 100 (Printf.sprintf "web/apps/%s/area%d/extra.mlx" app i) (behind "let view = <p>extra#</p>\n") ~shown:(page ^ "/extra", "extra") ]

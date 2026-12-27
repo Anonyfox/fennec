@@ -11,6 +11,8 @@ type fork = {
 type request =
   | Load of string list  (** archives that every fork has from then on *)
   | Listen of (Unix.sockaddr * bool) list  (** at these places and no others, for the servers to come; [true]: IPv6 only *)
+  | Answer of string option
+      (** to whoever comes to one of these places, as long as there is no server: this, once he has said what he wants. Without it he waits for the next server *)
   | Fork of fork
   | Further of { address : string; folder : string; settings : (string * string) list; files : string list }
       (** another parent, which has these files too. It calls at this address, and is asked and answers there *)

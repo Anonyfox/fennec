@@ -126,7 +126,7 @@ let run_unit () =
 let grep_args (o : options) = match o.grep with Some g -> [ "--grep"; g ] | None -> []
 
 (* what `fennec test` says itself: coloured for a person, plain in a pipe or a file *)
-let worded ~colour text = if colour then text else Fennec_dev.Dune_watch.strip_ansi text
+let worded ~colour text = if colour then text else Fennec_dev.Diagnostics.strip_ansi text
 
 let%test "no colour in a file" =
   let text = "\027[1m\u{25b6} http\027[0m" in

@@ -40,6 +40,9 @@ val listen : t -> Unix.file_descr list -> unit
 (** At the places of these sockets, and no others, for the servers that are forked from then on, and those of parents that are made from then on: they are not opened anew by each, so whoever comes between two of
     them waits. These here may be closed afterwards. *)
 
+val tell_visitors : t -> string option -> unit
+(** Whoever comes to one of these places gets this, once he has said what he wants, and does not wait for the next server. To be taken back before that one begins. *)
+
 type fork
 
 val fork : t -> folder:string -> settings:(string * string) list -> string list -> fork

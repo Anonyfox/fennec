@@ -52,13 +52,11 @@ let trigger_col = 28
 (* trigger files → a short "first/path +N" label, with the long head trimmed from the left so the
    filename always survives *)
 let fmt_trigger (caps : Tty.t) trig =
-  let strip s = match Dune_watch.find_sub s " changed" with Some i -> String.sub s 0 i | None -> s in
   match trig with
   | [] -> "filesystem change"
   | first :: rest ->
-    let head = strip first in
     let budget = max 16 (caps.width () - trigger_col) in
-    let head = if String.length head > budget then "…" ^ String.sub head (String.length head - budget + 1) (budget - 1) else head in
+    let head = if String.length first > budget then "…" ^ String.sub first (String.length first - budget + 1) (budget - 1) else first in
     if rest = [] then head else Printf.sprintf "%s +%d" head (List.length rest)
 
 let fmt_ms = function Some ms -> Printf.sprintf "%.0fms" ms | None -> "—"
@@ -225,25 +223,16 @@ let event t glyph color trigger ms verb =
 let healthy t = t.problems <- []; t.raw <- ""
 
 let rebuilt t ~trigger ~ms = healthy t; event t "●" green trigger ms "reload"
+let patched t ~trigger ~ms = healthy t; event t "●" green trigger ms "in place"
 let reloaded t ~trigger ~ms = healthy t; event t "↻" cyan trigger ms "reload"
 let restyled t ~trigger ~ms = healthy t; event t "↻" cyan trigger ms "css"
 
-let tested t ~passed ~failed ~libs ~ms =
-  let ms_opt = if ms > 0.0 then Some ms else None in
-  if failed = 0 then
-    log t (Printf.sprintf "  %s  tests %s  %s  %s"
-      (green t "✓")
-      (green t (string_of_int passed))
-      (dim t (Printf.sprintf "%6s" (fmt_ms ms_opt)))
-      (dim t (Printf.sprintf "%d lib%s" libs (if libs = 1 then "" else "s"))))
-  else
-    log t (Printf.sprintf "  %s  tests %s  %s  %s"
-      (red t "✗")
-      (red t (Printf.sprintf "%d passed, %d failed" passed failed))
-      (dim t (Printf.sprintf "%6s" (fmt_ms ms_opt)))
-      (dim t (Printf.sprintf "%d lib%s" libs (if libs = 1 then "" else "s"))))
+let tested t ~passed ~failed ~ms =
+  let took = dim t (Printf.sprintf "%6s" (fmt_ms (Some ms))) in
+  if failed = 0 then log t (Printf.sprintf "  %s  tests %s  %s" (green t "✓") (green t (string_of_int passed)) took)
+  else log t (Printf.sprintf "  %s  tests %s  %s" (red t "✗") (red t (Printf.sprintf "%d passed, %d failed" passed failed)) took)
 
-let failed t ~raw ~trigger:_ ~serving =
+let failed t ~raw ~serving =
   t.problems <- D.parse raw;
   t.raw <- (if t.problems = [] then String.trim raw else "");
   t.serving <- serving;
@@ -264,9 +253,9 @@ let%test_unit "interactive — live region" =
   let itake () = let s = Buffer.contents ibuf in Buffer.clear ibuf; s in
   let icaps = { Tty.plain with interactive = true } in
   let iui = create ~out:iout ~caps:icaps () in
-  failed iui ~raw:sample_ ~trigger:[] ~serving:false;
+  failed iui ~raw:sample_ ~serving:false;
   ignore (itake ());
-  rebuilt iui ~trigger:[ "index.mlx changed" ] ~ms:(Some 40.);
+  rebuilt iui ~trigger:[ "index.mlx" ] ~ms:(Some 40.);
   let s = itake () in
   chk "fixing erases the region (cursor-up + erase-below)" (contains_ s "\027[" && contains_ s "\027[J");
   chk "fixing then shows the success line" (contains_ s "reload")
@@ -290,14 +279,14 @@ let%test_unit "plain mode — code frame" =
   let ui = create ~out ~caps:Tty.plain () in
   let tmp = Filename.temp_file "fennec_cf" ".ml" in
   (let oc = open_out tmp in output_string oc "let a = 1\nlet b = (\nlet c = 3\nlet d = 4\n"; close_out oc);
-  failed ui ~raw:(Printf.sprintf "File %S, line 2, characters 8-9:\nError: Syntax error\n" tmp) ~trigger:[] ~serving:false;
+  failed ui ~raw:(Printf.sprintf "File %S, line 2, characters 8-9:\nError: Syntax error\n" tmp) ~serving:false;
   let s = take () in
   chk "code frame shows the error line read from source" (contains_ s "let b = (");
   chk "code frame includes a line of context" (contains_ s "let a = 1");
   chk "code frame draws a caret" (contains_ s "^");
   resolved ui ~ms:None;
   (try Sys.remove tmp with _ -> ());
-  failed ui ~raw:sample_ ~trigger:[] ~serving:false;
+  failed ui ~raw:sample_ ~serving:false;
   chk "with no server the panel says 'server not running'" (contains_ (take ()) "server not running");
   resolved ui ~ms:None
 
@@ -423,7 +412,7 @@ let%fixture render_http ~interactive a =
 let%test "ambient traffic is suppressed when piped (pure noise for an agent)" =
   render_http ~interactive:false access_sample = ""
 
-let%fixture has s sub = Dune_watch.find_sub s sub <> None
+let%fixture has s sub = Diagnostics.find_sub s sub <> None
 
 let%test "ambient 2xx renders interactively (status · verb · path · ms)" =
   let s = render_http ~interactive:true access_sample in
@@ -484,12 +473,12 @@ let%test_unit "plain mode — content" =
   chk "ready shows the watched dir" (contains_ s "watching examples/site");
   ready ui ~urls:[ ("web", "http://localhost:4001") ] ~gateway:"http://localhost:4000" ~backend:None ~dir:"examples/site";
   chk "ready is idempotent (a second report prints nothing)" (take () = "");
-  rebuilt ui ~trigger:[ "index.mlx changed" ] ~ms:(Some 38.);
+  rebuilt ui ~trigger:[ "index.mlx" ] ~ms:(Some 38.);
   let s = take () in
   chk "rebuilt shows file, ms, effect" (contains_ s "index.mlx" && contains_ s "38ms" && contains_ s "reload");
-  restyled ui ~trigger:[ "main.scss changed" ] ~ms:(Some 9.);
+  restyled ui ~trigger:[ "main.scss" ] ~ms:(Some 9.);
   chk "restyled is labelled css" (contains_ (take ()) "css");
-  failed ui ~raw:sample_ ~trigger:[] ~serving:true;
+  failed ui ~raw:sample_ ~serving:true;
   let s = take () in
   chk "failed shows the error count" (contains_ s "1 error");
   chk "failed notes the last good server" (contains_ s "last good build still serving");

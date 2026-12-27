@@ -22,7 +22,7 @@ let%system "a test that never ends silences nothing, and a file's first test run
   S.with_edit sb (app "web/components/marketing/site_card.mlx")
     (fun code -> code ^ "\nlet%test \"goes on and on\" = while true do ignore (Sys.opaque_identity 1) done; true\n")
     (fun () -> S.wait_output dev ~timeout:60. "site_card.mlx" (* the page has it, and its tests begin *));
-  told [ "site_card.mlx changed"; "backend restart"; " 0 failed"; "· warm" ];
+  told [ "site_card.mlx changed"; "backend restart"; " 0 failed" ];
   S.with_edit sb (app "collections/ticket.ml")
     (fun code -> code ^ "\nlet%test \"the first of its file\" = false\n")
     (fun () -> told [ "1 failed"; "the first of its file" ]);

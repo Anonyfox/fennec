@@ -16,9 +16,12 @@ type places = {
 type task
 type pool = (string * task) Pool.t
 
-val create : places -> context:string -> ask:(string list -> string) -> pool:pool -> t
+val create : places -> context:string -> is_there:bool -> ask:(string list -> string) -> pool:pool -> t
 (** From what lies in dune's folder after a build. [ask] is [dune rules] for some targets.
-    @raise Failure when the app is not made as Fennec makes one *)
+    @raise Failure when the app is not made as Fennec makes one
+
+    [is_there]: whether dune builds this side at all. An app whose pages have no script has none for the browser, and what lies there is from a time when it had. Such a side knows every
+    file and never has anything to do. *)
 
 type change = string * string option
 (** A file by its path in the project, with what it says now, or [None] when it is gone. *)
@@ -39,6 +42,9 @@ val is_done : t -> bool
 type wrong = { file : string; said : string }
 
 val wrong : t -> wrong list
+
+val warned : t -> wrong list
+(** What the compiler has said of modules that it accepted, since somebody asked last. *)
 
 val made : t -> Modules.about list
 (** Those that were compiled since the last time that somebody asked. *)

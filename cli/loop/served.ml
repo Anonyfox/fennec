@@ -73,7 +73,8 @@ let names_in folder = try Sys.readdir folder with Sys_error _ -> [||]
 let scripts_there places = List.filter_map (fun file -> Filename.chop_suffix_opt ~suffix:".bc.js" file) (List.sort compare (Array.to_list (names_in (of_dune places run))))
 
 let libraries_there places =
-  List.filter_map (fun (library : Shape.library) -> if (not library.server_only) && Sys.file_exists (of_dune places (script_of library.objects)) then Some library.objects else None) Shape.libraries
+  if scripts_there places = [] then []
+  else List.filter_map (fun (library : Shape.library) -> if (not library.server_only) && Sys.file_exists (of_dune places (script_of library.objects)) then Some library.objects else None) Shape.libraries
 
 let entry_module name = "dune__exe__" ^ String.capitalize_ascii name
 let compiled_entry name = run / ("." ^ name ^ ".eobjs/byte") / (entry_module name ^ ".cmo")
@@ -123,14 +124,19 @@ let read_page t page =
   page.entry <- None;
   page.begins_with <- (try read (of_dune t.places (run / (page.name ^ ".ml"))) with Sys_error _ -> "")
 
-let take_all t =
-  let of_dune = files_below (of_dune t.places "webroot") "" in
-  let there = table_of of_dune in
-  List.iter (fun file -> if not (Hashtbl.mem there file) then Side.remove (t.root / file)) (files_below t.root "");
-  List.iter (fun file -> if is_new t (t.places.dune / context / at t.places ("webroot" / file)) || Hashtbl.mem t.made file then take t file) of_dune;
+(* dune's web root instead of what is here: each file that was not already a link to it, and what [is_same] says of the two *)
+let take_all t ~is_same =
+  let from file = of_dune t.places ("webroot" / file) in
+  let files = files_below (of_dune t.places "webroot") "" in
+  let there = table_of files in
+  let gone = List.filter (fun file -> not (Hashtbl.mem there file)) (files_below t.root "") in
+  let news = List.filter (fun file -> is_new t (from file) || Hashtbl.mem t.made file) files in
+  let compared = List.map (fun file -> (file, is_same file (t.root / file) (from file))) (gone @ news) in
+  List.iter (take t) (gone @ news);
   Hashtbl.reset t.made;
   List.iter (read_library t) t.libraries;
-  List.iter (read_page t) t.pages
+  List.iter (read_page t) t.pages;
+  compared
 
 let shapes_file t = t.own / "shapes.js"
 let write_shapes t = Side.write (shapes_file t) (Units.shapes (List.concat_map (fun library -> List.of_seq (Hashtbl.to_seq_values library.units)) t.libraries))
@@ -151,7 +157,7 @@ let create (places : Side.places) ~ask ~browser =
       todo = table (); compiled_from = table (); restyle = table (); relink = table (); is_renamed = false; running = Hashtbl.create 16; changed = table (); not_made = table (); made = table (); seen = table (); sources = []; scripts = []; sheets = []; files = []; since = None; turn = 0 }
   in
   Side.make_folder t.root;
-  take_all t;
+  ignore (take_all t ~is_same:(fun _ _ _ -> true));
   write_shapes t;
   t
 
@@ -524,7 +530,6 @@ let agrees t =
   Hashtbl.reset t.running;
   Hashtbl.reset t.not_made;
   t.since <- None;
-  let compared = List.map (fun file -> (file, is_same file (t.root / file) (of_dune t.places ("webroot" / file)))) (List.of_seq (Hashtbl.to_seq_keys t.made)) in
-  take_all t;
+  let compared = take_all t ~is_same in
   write_shapes t;
   compared

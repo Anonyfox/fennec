@@ -52,24 +52,16 @@ still returns model-visible context instead of hanging the agent.
 
 ### Exact settle (no grace guess)
 
-The verdict for an edit is the watcher's, never a timing guess. A relevant edit
-makes dune's watcher start a cycle within ~13 ms; the hook returns that cycle's
-settle. When nothing starts within a short react window (60 ms), the hook drops
-a **sync cookie** — a uniquely named `.fennec-sync-<pid>` file in the workspace
-root, a directory dune watches, so it always starts a cycle — and because the
-file-event stream is ordered, dune has then seen the edit too. That cycle
-settles either with real work (the verdict) or as **churn**, and the edit is
-inert: the hook stays silent. The cookie is removed the moment the watcher
-reacts; only journal lines written after the cookie count as its reaction.
+The verdict for an edit is the dev server's, never a guess after some time. It hears of a save
+from the kernel, says `building` in the journal within a millisecond, and the hook returns the verdict that
+follows. When nothing begins within a short react window (60 ms), the hook drops
+a **sync cookie**: a file `.fennec-sync-<pid>` in the root of the workspace. The
+files that have changed come in their order, so whoever has heard of the cookie has heard of the edit too.
+The dev server answers it with a `building` and either the real verdict or a **`churn`**: nothing is built from
+that file, and the hook stays silent. The cookie is removed at once;
+only journal lines written after it count as its answer.
 
-`churn` is a journal event kind the supervisor assigns to a cycle no edit stands
-behind: every trigger is a directory-listing change, nothing was served
-differently, no tests ran (the cookie, an editor swap file, a new file nothing
-builds from). The hook never hands a churn cycle to an edit as its verdict.
-
-Measured on the API example (2026-12-19), editing a doc nothing builds from:
-the previously installed hook waited out its 12 s timeout; the exact sync
-answers in 427–463 ms. A code edit's verdict arrives in ~210 ms.
+The hook never hands a churn to an edit as its verdict.
 
 Hook payloads are read structurally (parsed JSON, first matching key in the
 tree): indifferent to the harness's formatting and never fooled by key-like
@@ -241,16 +233,14 @@ a native `apply_patch` from the repository root edited an inline test in
 `v2/`. The patch headers in `tool_input.command` identify the nested Dune
 project for both hooks. The next model step received the verdict automatically
 on a passing edit, an intentional failure and its repair. Shell writes do not
-match this adapter's editor hook. The watcher discovers Dune's enabled inline
-test libraries at startup, including runners that have never been built in the
-fastdev profile.
+match this adapter's editor hook. 
 
 ## Native Future
 
 The native bridge is a JSONL journal plus a blocking hook reader with a
 persisted cursor and the exact sync above. Following the journal is event-driven
 (`tail -f`), so a socket would save only the follower's spawn — measured, the
-latency is the watcher's reaction and the build, not the transport. A socket
+latency is the build, not the transport. A socket
 stays the path for server-side answers (per-session ownership, a stop gate),
 and the product contract stays the same:
 

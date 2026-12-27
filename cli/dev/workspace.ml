@@ -21,29 +21,3 @@ let describe () =
   else match parse described.out with
     | workspace -> Ok (as_built ~prefix:(Build_dir.describe_prefix ~root) workspace)
     | exception Failure _ -> Error "could not parse `dune describe` output — unsupported dune version?"
-
-(* Dune knows which inline runners exist even before their first build. *)
-let inline_test_libraries = function
-  | List tests -> List.filter_map (fun test ->
-      match field "enabled" test, field "name" test, field "source_dir" test, field "target" test with
-      | Some (Atom "true"), Some (Atom lib), Some (Atom dir), Some (Atom alias)
-        when String.starts_with ~prefix:"@" alias &&
-             Filename.basename (String.sub alias 1 (String.length alias - 1)) = "runtest-" ^ lib ->
-        Some (dir, lib)
-      | _ -> None) tests
-  | _ -> []
-
-let%test "inline runner discovery excludes disabled and conventional tests" =
-  let entry enabled target = List [List [Atom "enabled"; Atom enabled]; List [Atom "name"; Atom "cards"];
-    List [Atom "source_dir"; Atom "web"]; List [Atom "target"; Atom target]] in
-  inline_test_libraries (List [entry "true" "@web/runtest-cards"; entry "false" "@web/runtest-cards";
-    entry "true" "_build/default/web/cards.exe"]) = ["web","cards"]
-
-(* in the describe dir: lock-free while the dev loop's watch runs (runners are re-discovered when a
-   library joins the graph) *)
-let describe_tests ~root = Build_dir.describe [ "tests"; "--root"; root ]
-
-let inline_tests_of (described : Command.ended) =
-  if Command.succeeded described then try Some (inline_test_libraries (parse described.out)) with Failure _ -> None else None
-
-let inline_tests ~root = inline_tests_of (Build_dir.ask ~root [ "tests"; "--root"; root ])

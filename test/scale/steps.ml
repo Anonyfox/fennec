@@ -24,7 +24,16 @@ let next model =
   match (below 100, changed model) with
   | n, (_ :: _ as files) when n < 30 -> [ undo (any files) ]
   | n, (_ :: _ as files) when n < 36 -> List.map undo files
-  | n, _ when n < 46 -> List.init (2 + below 3) (fun _ -> save model)
+  (* no page has a script any more, or some have one again *)
+  | n, _ when n < 41 ->
+    let layouts = List.init (if below 2 = 0 then model.apps else 1) (Printf.sprintf "web/apps/app%d/layout.mlx") in
+    let without = "\nlet static = true\n" in
+    let turned file =
+      let text = Option.value (Hashtbl.find_opt current file) ~default:"" in
+      if String.ends_with ~suffix:without text then ("with a script again", file, Hashtbl.find_opt first file) else ("without a script", file, Some (text ^ without))
+    in
+    List.map turned layouts
+  | n, _ when n < 49 -> List.init (2 + below 3) (fun _ -> save model)
   | n, _ when n < 52 -> let i = below areas in [ ("delete", Printf.sprintf "web/components/%s/%s" (Grown.folder i) (card i), None) ]
   | n, _ when n < 60 -> (
     let i = below areas in

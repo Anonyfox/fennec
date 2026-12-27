@@ -66,6 +66,10 @@ unit
     verdict's problems, attributed by {!Ownership} — is what per-session feedback ({!Session}) and the
     stop gate ({!stop_reason}) read. *)
 
+val sync_prefix : string
+(** An agent's hook that has heard of nothing makes a file of this name in the project's root. Whoever watches the project says then whether anything is under way: if not, a [building] and a
+    [churn], which is no verdict of any edit. *)
+
 val emit_error : t -> Paw.Access.t -> unit
 (** Append one failed request ({!Paw.Access.is_error}) to the runtime-error stream ({!errors_path}).
     Independent id space, so the edit→verdict journal is untouched. *)

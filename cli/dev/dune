@@ -1,15 +1,8 @@
-; The `fennec dev` supervisor, as a library of small focused modules so the testable logic
-; (dune-output parsing, artifact readiness, orphan reaping, asset change classification, the
-; restart limiter) is unit-tested in isolation. The CLI `dev` subcommand is a one-line call
-; into Supervisor.run.
+; `fennec dev` and what it shares with the other commands: where things are built, how a program is run and ended, what is told of a build. The loop itself, from a save to a server that has it,
+; is in ../loop, ../parent and ../live; the supervisor puts them together.
 
 (library
  (name fennec_dev)
- ; paw for Dev_proto — the shared CLI<->server wire (Stdlib-only, no Eio bleed). The mongo
- ; deps (Dev_db: --mongo launches a managed replica set, initiated via the driver) bring Eio +
- ; libmongoc in for the CLI only.
- ; fennec_fastlane is the self-contained `fennec dev --agent` fastlane (verdict journal + harness hook
- ; adapters); the supervisor plugs in via Journal.{start,emit,emit_error}.
  (libraries
   unix
   fennec_build_version
@@ -17,6 +10,10 @@
   fennec_console
   fennec.console.protocol
   fennec_fastlane
+  fennec_watch
+  fennec_live
+  fennec_loop
+  fennec_routes
   paw
   fennec.host
   fennec.layout
@@ -26,8 +23,7 @@
   eio
   eio_main)
  (inline_tests
-  (backend hunt.ppx)
-  (deps worker/dune))
+  (backend hunt.ppx))
  (preprocess
   (pps untested))
  (instrumentation

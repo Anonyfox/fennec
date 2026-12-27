@@ -28,7 +28,7 @@ val start : fennec:string -> dir:string -> port:int -> unit -> t
 val mark : t -> int
 (** The last thing told until now. *)
 
-val told : ?limit:float -> t -> after:int -> told
+val told : ?limit:float -> ?about:string -> t -> after:int -> told
 (** The first verdict after a mark, once it is there. *)
 
 val get : port:int -> string -> int * string

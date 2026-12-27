@@ -5,36 +5,42 @@ file, and within milliseconds the right thing happens — the backend restarts, 
 or a compiler error is shown with a code frame, or the affected unit tests re-run. It serves **two
 audiences at once**: a human watching a terminal, and a coding agent reading a machine journal.
 
-If you are new here, read this file, then [`supervisor.ml`](supervisor.ml) (the heart), then follow
-the data flow below into whichever module you care about.
+If you are new here, read this file, then [`supervisor.ml`](supervisor.ml), then the libraries that do the work: [`loop`](../loop/), [`parent`](../parent/) and
+[`live`](../live/).
 
-## The big picture
+## From a save to an answer
 
-One reactive loop. It waits for the next event from `dune build --watch`, decides what changed, acts
-on it, and reports the outcome on both lanes. Every iteration is exception-wrapped, so nothing — a dead
-child, a syscall failure, a parser surprise — can take the process down.
+What a save costs depends on what it touches, and not on how large the app is. So nothing is asked of the whole app while somebody waits: not dune, no linker, no server that loads everything.
 
 ```
   you save a file
         │
         ▼
-  dune build --watch ──▶ Dune_watch ───▶  Supervisor.handle  (the one decision point)
-                        (typed events)         │
-                                               ├─ backend artifact changed ──▶ Server_proc (restart the child)
-                                               ├─ only web assets changed  ──▶ ping the server's reload socket
-                                               ├─ build FAILED             ──▶ Diagnostics (parse) ─▶ problem panel
-                                               └─ green settle             ──▶ Dev_tests (re-run affected tests)
-                                               │
-                                               ▼
-                              ┌────────────────┴─────────────────┐
-                              ▼                                   ▼
-                         Ui  (humans)                       Journal  (agents)
-                    quiet event log +                  events.jsonl  (edit→verdict)
-                    one live problem panel             errors.jsonl  (runtime HTTP errors)
-
-  meanwhile, the running child streams its output back:
-  Server_proc.drain ─▶ classify each line ─▶ Http access ─▶ Ui.http  +  Journal.emit_error (on failures)
+  watch        the kernel names the file, within a tenth of a millisecond
+        │
+        ▼
+  loop         the compiler, started with dune's own commands, for the module and for those that use what has changed in it: both sides at once
+        │      wrong ───────────────────────────────────────────────────────────────────────────▶ told, after 40 ms
+        ├─────────────────────────────┬──────────────────────────────┐
+        ▼                             ▼                              ▼
+  parent: the tests             loop: the script             parent: the next server
+  a copy of a process that      the new module takes the     a copy of a process that has the framework
+  has all packages loads the    place of the old one, and    and all modules that nobody works on:
+  modules that the save         an open page runs it         it loads the others, and has the ports
+  concerns, and runs them       where it is                  that the one before had
+        └─────────────────────────────┴──────────────────────────────┘
+                                      │
+                                      ▼
+                         one verdict, for people and for agents
+        …
+  two seconds later, when nobody waits: dune builds the same, and what it makes counts
 ```
+
+**dune has the last word.** Each file that was made here is compared with dune's own. `test/scale/same.exe` does that for hundreds of random saves: the same errors, the same tests, the same pages, the same
+scripts. And what the loop does not know, a new package, a changed `dune`, a page that has a script for the first time, is dune's to build at once: that takes as long as dune takes.
+
+**One server at a time**, for a database on disk is for one. The parent of all servers holds their ports, so a request between two of them waits for the next one. When a server does not stay up, the parent
+answers itself, with what the server has said ([`down_page.ml`](down_page.ml)).
 
 ## The two output lanes
 
@@ -54,41 +60,35 @@ neither should have to parse the other's:
 
 ## File map
 
-**Orchestration**
+**The loop**
 | File | Role |
 |------|------|
-| [`supervisor.ml`](supervisor.ml) | **The heart.** The reactive loop: one `run` function that wires up the children and reacts to each watch event. Start here. |
-| [`app.ml`](app.ml) | The app that a command is for, from any folder of it. |
-| [`workspace.ml`](workspace.ml) | What `dune describe` says of the project, for whoever needs the libraries. |
-| [`doctor.ml`](doctor.ml) | `fennec doctor` — what a stuck beginner (or agent) runs when the dev loop won't start. |
-| [`new_app.ml`](new_app.ml) | `fennec new NAME` — scaffold a minimal working app. |
-| [`skill_doc.ml`](skill_doc.ml) | The agent/human guidance `fennec skill` prints. |
-
-**The build / watch loop**
-| File | Role |
-|------|------|
-| [`dune_watch.ml`](dune_watch.ml) | `dune build --watch` as a typed, bullet-proof event stream (settles, errors, exit). |
-| [`dune_progress.ml`](dune_progress.ml) | How many steps of the build are done, from that dune's own socket (over [`csexp.ml`](csexp.ml)). Never waits for an answer. |
-| [`command.ml`](command.ml) | Every other program the dev loop needs an answer from: run without a shell, in the background or waited for, and a wait still looks after the terminal. |
-| [`ending.ml`](ending.ml) | What is taken back at the end: each thing says so where it is started, so a Ctrl-C leaves nothing at any moment. |
+| [`supervisor.ml`](supervisor.ml) | Puts the parts together: what follows of a save, of dune's end and of what the server says, and who is told of it. Start here. |
+| [`dune_build.ml`](dune_build.ml) | One build by dune in the background, and what it said. |
+| [`dune_progress.ml`](dune_progress.ml) | How many steps of it are done, from that dune's own socket (over [`csexp.ml`](csexp.ml)). Never waits for an answer. |
 | [`lifeline.ml`](lifeline.ml) | Holds that dune: it ends in order even when `fennec dev` is killed or its terminal closed, for a killed dune leaves files that the next one takes for current. |
-| [`server_proc.ml`](server_proc.ml) | The server child: spawn, drain its merged stdout+stderr, **classify** each line, reap, graceful stop. |
-| [`console_app.ml`](console_app.ml) | The app's console program, for `fennec console` and `--console`: start it, wait until it answers, leave nothing. |
-| [`assets.ml`](assets.ml) | Detect served-asset changes (CSS-only hot-swap vs full reload). |
-| [`crash_limiter.ml`](crash_limiter.ml) | Sliding-window restart limiter, so a boot-crash loop can't spin. |
-| [`saves.ml`](saves.ml) | Saves that change nothing: dune tells nothing of them, and one starts a server that is down for a reason outside of the sources. |
-| [`port.ml`](port.ml) | Who holds a TCP port, and whether the holder is *our own* leftover (safe to reclaim). |
-| [`pidfile.ml`](pidfile.ml) | Cross-run orphan reaping — two `fennec dev`s can't fight for the port. |
-| [`stublibs.ml`](stublibs.ml) | Put the project's C-stub dirs on `CAML_LD_LIBRARY_PATH` so a bytecode child can `dlopen` them. |
-| [`dev_db.ml`](dev_db.ml) | Which database an app has while it is developed. |
+| [`stale_copies.ml`](stale_copies.ml) | Files that a killed dune has left older than their sources, made anew at the start. |
+| [`server_line.ml`](server_line.ml) | What a line of the server's output is: its addresses, a request, a port that is taken, or the app's own word. |
+| [`crash_limiter.ml`](crash_limiter.ml) | How often a server that ends is started again. |
+| [`down_page.ml`](down_page.ml) | What a browser gets while there is none. |
+| [`port.ml`](port.ml) | Who holds a TCP port, and whether that is a leftover of our own, which may be ended. |
+| [`pidfile.ml`](pidfile.ml) | One `fennec dev` for a project: the next one ends the one before. |
+| [`command.ml`](command.ml) | Every other program that an answer is needed from: run without a shell, and a wait still looks after the terminal. |
+| [`ending.ml`](ending.ml) | What is taken back at the end: each thing says so where it is started, so a Ctrl-C leaves nothing at any moment. |
 
-**Tests in the loop** (run only what an edit affects, warm, and keep nothing waiting: a newer build ends a round that goes on)
+**The app**
 | File | Role |
 |------|------|
-| [`dev_tests.ml`](dev_tests.ml) | Discover inline-test runners; after a green settle, re-run only the ones whose artifact changed. A test that does not end is told after 10 s (`HUNT_LIMIT_S`), whatever hunt cannot end after 300 s. |
-| [`test_worker.ml`](test_worker.ml) | Supervisor-side client for the resident **warm test worker**: nobody waits for its start but the first run. |
-| [`test_chain.ml`](test_chain.ml) | Derive a test's app-local Dynlink chain from `dune describe`. |
-| [`worker/fennec_test_worker.ml`](worker/fennec_test_worker.ml) | The resident worker: forks + `Dynlink`s fresh objects per edit (~7 ms vs ~480 ms cold). |
+| [`app.ml`](app.ml) | The app that a command is for, from any folder of it. |
+| [`app_dune.ml`](app_dune.ml) | How an app is built: the text of its `.fennec/app.dune`. |
+| [`workspace.ml`](workspace.ml) | What `dune describe` says of the project, for whoever needs the libraries. |
+| [`dev_db.ml`](dev_db.ml) | Which database an app has while it is developed. |
+| [`dot_env.ml`](dot_env.ml) | The settings in its `.env`. |
+| [`console_app.ml`](console_app.ml), [`prompt.ml`](prompt.ml) | The app's console program, and its prompt as the last line of `fennec dev --console`. |
+| [`stublibs.ml`](stublibs.ml) | Where the libraries in C are, for a program in bytecode that is started by its file. |
+| [`doctor.ml`](doctor.ml) | `fennec doctor`: what is missing when the loop does not start. |
+| [`new_app.ml`](new_app.ml) | `fennec new NAME`. |
+| [`skill_doc.ml`](skill_doc.ml) | What `fennec skill` prints. |
 
 **Output — humans**
 | File | Role |
@@ -104,25 +104,24 @@ neither should have to parse the other's:
 | [`journal.ml`](fastlane/journal.ml) | The agent journal: `events.jsonl` + `errors.jsonl`, `mark`/`wait`/`hook`/`status`/`errors`. |
 | [`attach.ml`](fastlane/attach.ml) | Install the guarded post-tool hook into a coding agent's settings. |
 | [`verdict.ml`](verdict.ml) | The `Verdict.t` sum type (one dev-loop outcome) + its agent-event encoding. |
-| [`untold.ml`](untold.ml) | Good builds that nobody has been told of yet, because their tests or their server took longer than the next build: they become one verdict with it. |
+| [`untold.ml`](untold.ml) | What saves have come to that nobody has been told of yet: a verdict waits for the tests and the server, and two saves that follow each other quickly become one. |
 
 **Shared**
 | File | Role |
 |------|------|
 | [`affected.ml`](affected.ml) | Infer the affected surface (backend / web / component / route, and the pages an edit **reaches**) from the changed files, wherever the app sits. |
-| [`depgraph.ml`](depgraph.ml) | The module dependency graph dune recorded (`.d` files): what a file reads, what reads it. Feeds `reaches` and session ownership. |
 | [`build_dir.ml`](build_dir.ml) | The one build-layout authority — which `_build/<profile>` dir the current command uses, and every path derived from it. |
 
 ## Build layout — one authority, cargo-style (`build_dir.ml`)
 
 [`Build_dir`](build_dir.ml) is the single source of truth for *which build directory* a command works
-in, so the same logic isn't scattered across the dev loop, the warm worker, and `fennec test`:
+in, for the dev loop and for `fennec test`:
 
 - **`dev` (default)** → the standard `_build/default`. `dune build`, `dune runtest`, **and `fennec
   test`** all use this. `Build_dir.profile ()` returns `"dev"` unless told otherwise.
 - **`fastdev`** → an isolated `_build/fastdev.noindex` (an *absolute* `DUNE_BUILD_DIR` — dune rejects a
   relative build dir nested under `_build`). **Only `fennec dev`** opts in (it exports `FENNEC_DEV_PROFILE` via
-  `Build_dir.dev_loop_profile`), so its byte build + warm worker never share — and never invalidate —
+  `Build_dir.dev_loop_profile`), so its byte build never invalidates
   the native `dev` build. Like cargo's `target/{debug,release}`.
 - **`.noindex`**: fennec's own build roots carry the one suffix Spotlight honours as "never index"
   (a `.metadata_never_index` marker inside the dir is ignored — verified). Without it macOS re-indexed
@@ -131,6 +130,7 @@ in, so the same logic isn't scattered across the dev loop, the warm worker, and 
   the next `fennec dev` (no orphaned copy; that first build is a full one — dune and cargo key on
   absolute paths).
 
+- **`_build/loop.noindex`** is the loop's own: its compiled modules, scripts and programs. dune never writes there.
 - **`_build/cargo.noindex`** belongs to all of them: each build directory makes the native archives of `buildkit` for
   itself, but Cargo compiles in this one place, so only the first of them waits minutes for it
   (`buildkit/native/build.sh`).
@@ -175,10 +175,7 @@ matcher, and injection-JSON shape). Adding a harness is a new value, never a cha
 ## Invariants worth knowing before you change things
 
 - **Totality.** The loop never crashes the process. Wrap new syscalls.
-- **The classifier is pure.** `Server_proc.classify_line` is unit-tested in isolation; the *effect* of
-  a line lives in the supervisor's `on_line`. Keep that split.
+- **Nothing waits.** The loop sleeps until the kernel has something for it, and each part is asked by a `step` that never blocks.
+- **dune's folder is only read.** What the loop makes lies in its own.
 - **Two streams, never merged.** Runtime errors go to `errors.jsonl`, never `events.jsonl`.
-- **Warm-worker profile match.** The worker's preloaded framework must be built in the *same* dune
-  profile as the app `.cma`s the watch builds (`fastdev` by default), or `Dynlink` rejects on a CRC
-  mismatch (→ safe cold fallback). See [`worker/fennec_test_worker.ml`](worker/fennec_test_worker.ml).
 - **Tests are colocated.** Each module carries its own `let%test`; `dune runtest cli/dev` runs them.

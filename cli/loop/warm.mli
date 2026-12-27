@@ -31,6 +31,12 @@ val tests : ?whole:bool -> t -> [ `All | `Concerned_by of string list ] -> tests
     With [`Concerned_by] only what they need is loaded, so a module that has to be there without being named is missing: a test that fails has to be asked
     again with everything there: [whole]. *)
 
+val users : t -> string -> string list
+(** The files of all modules that use the one in this file, however far away, by their paths in the project. *)
+
+val needs : t -> string -> string list
+(** The same the other way round. *)
+
 val served : t -> Served.t
 (** What browsers get. It is told of each module that is compiled, and answers apart: a server need not wait for it. *)
 
@@ -40,6 +46,7 @@ val waiting : t -> Unix.file_descr list
 (** What a save, or several that came one after another, comes to. *)
 type answer = {
   wrong : Side.wrong list;  (** of the server's side first. What both say is there once *)
+  warned : Side.wrong list;  (** what the compiler says of modules that it accepts *)
   server : string list;  (** the modules that are new, by their [.cmo] files *)
   browser : string list;
   ms : float;  (** since the first save that has no answer yet *)
@@ -50,6 +57,9 @@ val step : t -> answer option
     as they were saved last. *)
 
 val is_working : t -> bool
+
+val is_outgrown : t -> bool
+(** Dune has built it, and what this began with is no longer so: how something is compiled, which packages there are, or which scripts. Only a new one ({!create}) goes on from there. *)
 
 val is_behind : t -> bool
 (** Whether it waits for dune, since a save that it does not know. *)

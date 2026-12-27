@@ -1,13 +1,12 @@
 (* The `fennec` command-line tool: a native asset bundler and the framework's dev + test CLI,
-   sitting beside dune (which owns the build graph and is the sole watcher of source).
+   sitting beside dune, which can build all of an app by itself.
 
    Four user commands:
    - [build] bundles JS (esbuild) and CSS/SCSS (Lightning CSS + grass), statically linked via
      {!Fennec_buildkit} — one self-contained binary, engine chosen per input extension. It's a
      general-purpose bundler; in a Fennec project, dune rules call it.
-   - [dev] runs the supervised livereload loop: find the app
-     ({!Fennec_dev.App}), watch the build OUTPUTS, restart on a backend change, and
-     hot-reload the client without a restart.
+   - [dev] works on an app ({!Fennec_dev.App}): after each save the types, the tests, the open pages and the
+     next server ({!Fennec_dev.Supervisor}).
    - [test] runs and verifies the app — unit/http/browser/system tests plus doc-coverage
      ([fennec test docs]); delegates to {!Fennec_testcmd}.
    - [discover] answers task-shaped "what should I use?" questions from a source-generated
@@ -517,26 +516,8 @@ let image_cmd =
   Cmd.v (Cmd.info "image" ~doc ~man) Term.(const go $ positionals $ out_flag $ format_arg $ resize_arg $ fit_arg $ quality_arg $ strip_arg)
 
 let dev_cmd =
-  let target_arg =
-    let doc = "Override the dune target(s) to build and watch (default: derived from the server)." in
-    Arg.(value & opt (some string) None & info [ "target" ] ~docv:"TARGET" ~doc)
-  in
-  let exe_arg =
-    let doc =
-      "Path to the built server executable to run (under _build). Optional: with no path, it \
-       is the server of the app that this folder is in."
-    in
-    Arg.(value & pos 0 (some string) None & info [] ~docv:"SERVER_EXE" ~doc)
-  in
-  let assets_arg =
-    let doc =
-      "Name of the served web-root directory (a subdir of the server exe's build dir) whose \
-       bundles drive client livereload. Default: $(b,webroot)."
-    in
-    Arg.(value & opt string "webroot" & info [ "assets" ] ~docv:"DIR" ~doc)
-  in
   let dry_arg =
-    let doc = "Print the discovered server (target/exe) and exit, without running." in
+    let doc = "Say which app it is and what dune builds of it, and exit." in
     Arg.(value & flag & info [ "dry-run"; "print" ] ~doc)
   in
   let clean_arg =
@@ -607,7 +588,7 @@ let dev_cmd =
     in
     Arg.(value & flag & info [ "console" ] ~doc)
   in
-  let go target exe assets dry clean port mongo agent attach agent_dir debug console =
+  let go dry clean port mongo agent attach agent_dir debug console =
     (* fast by default (fastdev profile, no -g — see Build_dir); --debug restores -g backtraces. This is
        the one place the dev loop opts out of the standard `dev` build dir into its isolated one. *)
     Unix.putenv "FENNEC_DEV_PROFILE" (Fennec_dev.Build_dir.dev_loop_profile ~debug);
@@ -625,11 +606,6 @@ let dev_cmd =
           None
       end
     in
-    (* what dune watches: an explicit --target if given, else the app's own [dev] alias — the
-       convention every fennec app declares ((alias (name dev) (deps server.bc webroot)), or just
-       server.bc for a UI-less service). The alias IS "the instance on disk": a web app rebuilds its
-       client bundle too, and an API-only app never demands a webroot it doesn't have. *)
-    let dev_targets app = [ Option.value target ~default:(App.dev app) ] in
     match Fennec_address.mistake () with
     | Some why when not dry ->
       (* no edit mends the environment, so this is told before anything is built *)
@@ -639,7 +615,7 @@ let dev_cmd =
     if dry then (
       match App.find () with
       | Ok app ->
-        Printf.printf "app:     %s\nroot:    %s\ntargets: %s\nexe:     %s\n" app.folder app.root (String.concat " " (dev_targets app)) (App.server app);
+        Printf.printf "app:    %s\nroot:   %s\nbuilds: %s\nserver: %s\n" app.folder app.root (App.dev app) (App.server app);
         0
       | Error msg ->
         Printf.eprintf "fennec dev: %s\n" msg;
@@ -647,8 +623,8 @@ let dev_cmd =
     else begin
       (* GUARANTEE a clean slate before this dev session — so no leftover from a previous run
          (even a SIGKILL'd one) can hold the dev port. Two layered defences:
-           1. `dune shutdown` — stop any orphaned `dune build --watch` for this workspace (its
-              own RPC), so the new build isn't forwarded to a wedged daemon serving stale files;
+           1. `dune shutdown` — stop a `dune build --watch` that somebody left behind here, which would
+              keep the build folder for itself;
            2. reap the recorded previous child tree from the pidfile (by pid AND identity, so a
               recycled pid is never killed) — this frees the port directly, and the previous
               supervisor's server also self-exits the moment it sees it's been reparented.
@@ -686,68 +662,44 @@ let dev_cmd =
           let results = Fennec_fastlane.Attach.install ~harnesses:(Fennec_fastlane.Registry.installed ()) () in
           List.iter (Fennec_dev.Ui.app ui) (String.split_on_char '\n' (Fennec_fastlane.Attach.report results)))
       in
-      match exe with
-      | Some exe_path ->
-        let root = project_root (Sys.getcwd ()) in
-        let agent_dir =
-          match agent_dir with
-          | Some d -> Some d
-          | None -> if agent then Some (Fennec_fastlane.Journal.default_dir ~root) else None
-        in
-        install_hooks ();
-        (* a server by its file, which need not be one of an app: we don't know its precise build targets. With no --target we watch [@@default] — broader than an
-           app's own [dev], so each edit rebuilds more than strictly
-           needed, but it's CORRECT: @@default includes the web root, so client livereload still
-           works. Pass --target to scope it. *)
-        let console = console_of ~ui ~root ~folder:(Fennec_dev.Build_dir.source_folder ~root exe_path) in
-        Fennec_dev.Supervisor.run ~ui ?port ?agent_dir ?console ~targets:(match target with Some t -> [ t ] | None -> [ "@@default" ]) ~exe:exe_path ~assets ()
-      | None -> (
         match App.find () with
         | Error msg ->
           Fennec_dev.Ui.working ui None;
           Printf.eprintf "fennec dev: %s\n" msg;
           1
         | Ok app ->
-          (* Supervisor expects to run from the workspace root *)
           Sys.chdir app.root;
           let agent_dir =
             match agent_dir with Some d -> Some d | None -> if agent then Some (Fennec_fastlane.Journal.default_dir ~root:app.root) else None
           in
           install_hooks ();
           let console = console_of ~ui ~root:app.root ~folder:app.folder in
-          Fennec_dev.Supervisor.run ~ui ?port ?agent_dir ?console ~targets:(dev_targets app) ~exe:(App.server app) ~assets ())
+          Fennec_dev.Supervisor.run ~ui ?port ?agent_dir ?console app
     end
   in
   let doc = "Run the dev server with livereload" in
   let man =
     [ `S Manpage.s_description;
       `P
-        "Start a development loop: run $(b,dune build --watch) (dune is the sole source watcher \
-         and builder — including assets, which are dune rules that call $(b,fennec build)) and \
-         supervise the server executable. The CLI watches the build OUTPUT with a native \
-         filesystem-event watcher: a backend change rebuilds the exe and the server is \
-         restarted; a client-only edit live-reloads without a restart, the CLI signalling the \
-         server's dev control socket to hot-swap CSS or reload.";
+        "Start the dev server of an app and work on it: it runs, and after each save it has the change. A save is compiled at once for the server and for the browser; the tests that it concerns run; open pages \
+         take a changed component over where they are, and load again after anything else; and a new server has taken the place of the old one. How long that takes depends on what the save \
+         touches, and not on how large the app is.";
       `P
-        "With no $(i,SERVER_EXE), it is the app that this folder is in, whichever folder of it that is. \
-         From a folder above it is the app below, if there is only one. An app is a folder whose \
-         $(b,dune) includes $(b,.fennec/app.dune).";
+        "It is the app that this folder is in, whichever folder of it that is. From a folder above it is the app below, if there is only one. An app is a folder whose $(b,dune) includes \
+         $(b,.fennec/app.dune).";
       `P
-        "This command is pure convenience. The project is a plain dune project: $(b,dune build \
-         --watch) plus $(b,dune exec) still builds and runs it — you lose only the automated \
-         restart and CSS hot-swap.";
-      `S Manpage.s_examples;
+        "Dune builds the same files once nobody waits, and has the last word. So $(b,dune build) alone builds the app as well: this command only makes working on it fast.";
+          `S Manpage.s_examples;
       `Pre "  fennec dev                 # run the app that this folder is in";
       `Pre "  fennec dev --agent         # same, plus the agent journal + the hook in every harness here";
       `Pre "  fennec dev --agent-dir DIR # the journal only, no harness config touched";
       `Pre "  fennec dev --console       # same, plus a REPL pinned to the bottom of the feed";
       `Pre "  fennec dev --dry-run       # show what would run";
-      `Pre "  fennec dev --port 9000     # run an isolated instance on a different port block";
-      `Pre "  fennec dev --target @examples/site/dev _build/default/examples/site/server.bc" ]
+      `Pre "  fennec dev --port 9000     # run an isolated instance on a different port block" ]
     @ discovery_man
   in
   Cmd.v (Cmd.info "dev" ~doc ~man)
-    Term.(const go $ target_arg $ exe_arg $ assets_arg $ dry_arg $ clean_arg $ port_arg $ mongo_arg $ agent_arg $ attach_arg $ agent_dir_arg $ debug_arg $ console_arg)
+    Term.(const go $ dry_arg $ clean_arg $ port_arg $ mongo_arg $ agent_arg $ attach_arg $ agent_dir_arg $ debug_arg $ console_arg)
 
 let agent_cmd =
   let dir_arg =
@@ -1302,14 +1254,13 @@ let main_cmd =
   let man =
     [ `S Manpage.s_description;
       `P
-        "$(b,fennec) is the command-line companion to a Fennec app's $(b,dune) build. dune owns \
-         the build graph and is the sole watcher of your source; $(b,fennec) does the parts dune \
-         can't: it bundles assets — JavaScript via esbuild, CSS/SCSS via Lightning CSS + grass, \
+        "$(b,fennec) is the command-line companion to a Fennec app's $(b,dune) build. dune can \
+         build all of it; $(b,fennec) makes the parts that dune's rules ask it for: it bundles assets — JavaScript via esbuild, CSS/SCSS via Lightning CSS + grass, \
          from one self-contained binary (no Node, no separate toolchain) — and it drives the \
          development and verification lifecycle.";
       `P
-        "$(b,build) bundles assets (and is what your dune rules call); $(b,dev) runs the \
-         supervised livereload loop; $(b,test) runs and verifies everything — unit, http, \
+        "$(b,build) bundles assets (and is what your dune rules call); $(b,dev) runs the app while \
+         you work on it; $(b,test) runs and verifies everything — unit, http, \
          browser, and system tests, plus doc-coverage ($(b,fennec test docs)).";
       `P
         "Run $(b,fennec) with no arguments for the generated project guide. Use $(b,fennec discover \

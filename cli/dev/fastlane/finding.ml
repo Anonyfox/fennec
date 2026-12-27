@@ -31,8 +31,8 @@ let%test "the key is the message's first line (the frame below it is not identit
   = (of_diagnostic ~file:"a.ml" ~message:"Error: Unbound value foo\nHint: something else" ~text:"").key
 
 (* A runner's failure line — "✗  <name> (<ms>ms) (<file>:<line>)" (or "FAIL" for ✗) — as a finding
-   keyed by its library + test NAME (the test's identity; its timing and line are not). *)
-let of_test_line ~lib line =
+   keyed by its file + test NAME (the test's identity; its timing and line are not). *)
+let of_test_line line =
   let line = String.trim line in
   let after prefix = if String.starts_with ~prefix line then Some (String.trim (String.sub line (String.length prefix) (String.length line - String.length prefix))) else None in
   match (match after "✗ " with Some r -> Some r | None -> after "FAIL ") with
@@ -54,18 +54,18 @@ let of_test_line ~lib line =
       | Some (n, ms) when String.ends_with ~suffix:"ms" ms -> (n, "")
       | _ -> (rest, "")
     in
-    Some { key = "test|" ^ lib ^ "|" ^ name; file; text = (if file = "" then "✗ " ^ name else Printf.sprintf "✗ %s (%s)" name file); by = [] }
+    Some { key = "test|" ^ file ^ "|" ^ name; file; text = (if file = "" then "✗ " ^ name else Printf.sprintf "✗ %s (%s)" name file); by = [] }
 
-let%test "a test failure is keyed by lib + name, not timing or line" =
+let%test "a test failure is keyed by file + name, not timing or line" =
   match
-    ( of_test_line ~lib:"site_components" "✗  empty note renders (600k) (3.2ms) (web/components/note.mlx:6)",
-      of_test_line ~lib:"site_components" "FAIL  empty note renders (600k) (41.0ms) (web/components/note.mlx:9)" )
+    ( of_test_line "✗  empty note renders (600k) (3.2ms) (web/components/note.mlx:6)",
+      of_test_line "FAIL  empty note renders (600k) (41.0ms) (web/components/note.mlx:9)" )
   with
   | Some a, Some b ->
-    a.key = b.key && a.key = "test|site_components|empty note renders (600k)" && a.file = "web/components/note.mlx"
+    a.key = b.key && a.key = "test|web/components/note.mlx|empty note renders (600k)" && a.file = "web/components/note.mlx"
   | _ -> false
 
-let%test "a non-failure line is not a finding" = of_test_line ~lib:"x" "  ok  passes (0.1ms) (a.ml:1)" = None
+let%test "a non-failure line is not a finding" = of_test_line "  ok  passes (0.1ms) (a.ml:1)" = None
 
 let to_json (fs : t list) =
   Yojson.Safe.to_string

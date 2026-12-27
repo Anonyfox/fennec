@@ -5,9 +5,9 @@
     for current and never makes them anew (3.23). What runs is then in no source.
 
     {[
-      let watch = Lifeline.start ~mark:"_build/.watching" ~stdout ~stderr [ "dune"; "build"; "--watch" ] in
+      let build = Lifeline.start ~mark:"_build/.watching" ~stdout ~stderr [ "dune"; "build" ] in
       …
-      Unix.kill (Lifeline.pid watch) Sys.sigterm
+      Unix.kill (Lifeline.pid build) Sys.sigterm
     ]} *)
 
 (** A program that was started so. *)

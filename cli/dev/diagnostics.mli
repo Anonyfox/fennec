@@ -1,7 +1,6 @@
 (** Structured view of a failed build's diagnostic text.
 
-    The supervisor already captures dune's full diagnostic output per cycle (the [messages] field
-    of a {!Dune_watch.event}); this turns the OCaml/dune format into placed problems so the UI can
+    What a compiler says, or dune in its words, is text; this turns the OCaml/dune format into placed problems so the UI can
     render a clean, persistent code-frame. It is a best-effort scanner: a format it doesn't
     recognise yields [[]], and the caller falls back to showing the raw text — so information is
     never dropped, only upgraded when recognised. *)
@@ -36,3 +35,11 @@ val parse : ?exists:(string -> bool) -> string -> problem list
 
 (** [(errors, warnings)] counts — one per primary problem. *)
 val count : problem list -> int * int
+
+(** {1 Such text} *)
+
+val find_sub : string -> string -> int option
+(** Where the second stands in the first, for the first time. *)
+
+val strip_ansi : string -> string
+(** Without colours. *)

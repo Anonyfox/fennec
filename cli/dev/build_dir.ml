@@ -1,7 +1,7 @@
 (* See README.md (the package map). Per-profile BUILD DIRECTORIES — cargo's `target/{debug,release}`
    for dune.
 
-   The dev loop builds in the `fastdev` profile (byte, fast relink + the warm test worker); `dune build`
+   The dev loop builds in the `fastdev` profile (byte); `dune build`
    / `dune runtest` / `fennec test` build in `dev` (native). With ONE shared `_build/default` those two
    flag-sets invalidate each other, so every switch between `fennec dev` and a normal build forced a
    full workspace rebuild. The fix is to give each profile its OWN build root, so both stay warm.
@@ -94,16 +94,6 @@ let profile () = match Sys.getenv_opt "FENNEC_DEV_PROFILE" with Some p when p <>
 
 let is_default_profile p = p = "dev" || p = "default"
 
-let source_folder ~root built =
-  let built = if String.starts_with ~prefix:(root ^ "/") built then String.sub built (String.length root + 1) (String.length built - String.length root - 1) else built in
-  match String.split_on_char '/' built with
-  | "_build" :: _context :: (_ :: _ as below) -> Filename.dirname (String.concat "/" below)
-  | _ -> Filename.dirname built
-
-let%test "a built file is from the source folder of the same name" =
-  source_folder ~root:"/w" "/w/_build/default/apps/blog/server.bc" = "apps/blog"
-  && source_folder ~root:"/w" "_build/default/server.bc" = "." && source_folder ~root:"/w" "bin/server.bc" = "bin"
-
 (* EVERY dune command the dev loop runs carries this flag. A build dir is bound to ONE profile: a dune
    invocation under another profile (even a read-only `dune describe` — it preprocesses to answer)
    re-runs every ppx in the workspace for that profile and flips the dir. `fennec dev` booted a
@@ -111,7 +101,7 @@ let%test "a built file is from the source folder of the same name" =
    (measured on this monorepo; cosmolytic's 11–57 s boots). *)
 let profile_flag () = [ "--profile"; profile () ]
 
-(* drive [retarget] under a chosen profile, restoring the env afterwards (inline tests share a process) *)
+(* under a chosen profile, restoring the env afterwards (inline tests share a process) *)
 let%fixture with_profile p f =
   let saved = Sys.getenv_opt "FENNEC_DEV_PROFILE" in
   Fun.protect
@@ -227,42 +217,6 @@ let ask ~root args =
    builds into the per-profile root. A no-op for the [dev] profile (dune's default is already right). *)
 let export ~root =
   match dune_build_dir ~root with Some d -> adopt_legacy ~root (profile ()); Unix.putenv "DUNE_BUILD_DIR" d | None -> ()
-
-(* re-point a path under the standard `_build/default/` at the active build context:
-   `…/_build/default/x` -> `<context_dir>/x`. Left unchanged off the default build dir, or for a path
-   that isn't under `_build/default/`.
-
-   CRITICAL: {!App.server} hands the supervisor an ABSOLUTE exe (`<root>/_build/default/<src>/<name>.bc`)
-   and the dev command chdirs to that same root before running, so the ABSOLUTE form
-   is the one that actually re-points the running server (and, via `dirname exe`, the webroot it
-   serves). Matching only the workspace-relative `_build/default/` form silently ran the server out of
-   `_build/default` while the watch rebuilt `_build/fastdev` — so frontend edits never reached the
-   served bundle (livereload was dead). We handle both forms. *)
-let retarget ~root path =
-  match dune_build_dir ~root with
-  | None -> path
-  | Some _ ->
-    let ctx = context_dir ~root in
-    let starts_with s pfx = String.length s >= String.length pfx && String.sub s 0 (String.length pfx) = pfx in
-    let move pfx = Filename.concat ctx (String.sub path (String.length pfx) (String.length path - String.length pfx)) in
-    let abs_pfx = root ^ "/_build/default/" in
-    if starts_with path abs_pfx then move abs_pfx
-    else if starts_with path "_build/default/" then move "_build/default/"
-    else path
-
-let%test "retarget: ABSOLUTE _build/default exe -> active context (the livereload fix)" =
-  with_profile "fastdev" (fun () ->
-      retarget ~root:"/ws" "/ws/_build/default/examples/site/server.bc"
-      = "/ws/_build/fastdev.noindex/default/examples/site/server.bc")
-
-let%test "retarget: workspace-relative form still works" =
-  with_profile "fastdev" (fun () -> retarget ~root:"/ws" "_build/default/a/b.bc" = "/ws/_build/fastdev.noindex/default/a/b.bc")
-
-let%test "retarget: a path outside _build/default is unchanged" =
-  with_profile "fastdev" (fun () -> retarget ~root:"/ws" "/somewhere/else/x" = "/somewhere/else/x")
-
-let%test "retarget: default profile is a no-op (shares _build/default)" =
-  with_profile "dev" (fun () -> retarget ~root:"/ws" "/ws/_build/default/x.bc" = "/ws/_build/default/x.bc")
 
 (* the shell command that builds [targets] exactly as a default `fennec dev` will — its profile, its
    isolated build dir. `fennec test system` runs it before any scenario: every scenario spawns a real

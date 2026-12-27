@@ -183,8 +183,7 @@ let lsof_listeners port =
     let pids = ref [] in
     (try
        while true do
-         (* never ourselves: the supervisor HOLDS the dev ports across restarts ({!Held_ports}), so it
-            lists as a listener — it is neither a leftover to kill nor a foreign holder to name *)
+         (* never ourselves *)
          match int_of_string_opt (String.trim (input_line ic)) with Some p when p > 1 && p <> Unix.getpid () -> pids := p :: !pids | _ -> ()
        done
      with End_of_file -> ());
@@ -212,3 +211,44 @@ let reclaim ~exe port =
   mine <> []
 
 let foreign_holder ~exe port = List.find_opt (fun (_, cmd) -> not (is_ours ~exe ~cmd)) (listeners port)
+
+(* A server does not open its ports itself while it is developed: the parent that all servers are copies of has them, so a visitor who comes between two servers waits
+   for the next one. Here they are only looked at, for whoever has one already has to be named before anything is started. *)
+let is_answered port =
+  let at host =
+    let socket = Unix.socket ~cloexec:true (Unix.domain_of_sockaddr (ADDR_INET (host, port))) SOCK_STREAM 0 in
+    Fun.protect ~finally:(fun () -> Unix.close socket) (fun () -> match Unix.connect socket (ADDR_INET (host, port)) with () -> true | exception Unix.Unix_error _ -> false)
+  in
+  List.exists (fun host -> try at host with Unix.Unix_error _ -> false) [ Unix.inet_addr_loopback; Unix.inet6_addr_loopback ]
+
+(* A server that was left behind lets others listen beside it, so it has to be asked for *)
+let take where ~have ports =
+  let one (sockets, held) port = if (not (List.mem port have)) && is_answered port then (sockets, port :: held) else match Paw.Listener.open_ ~beside:true where ~port with Ok more -> (sockets @ more, held) | Error _ -> (sockets, port :: held) in
+  let sockets, held = List.fold_left one ([], []) (List.sort_uniq compare ports) in
+  (sockets, List.rev held)
+
+let%test_unit "a port that is free, and one that somebody has" =
+  let where = Result.get_ok (Paw.Listener.of_env ~dev:true) in
+  let theirs = Unix.socket ~cloexec:true PF_INET SOCK_STREAM 0 in
+  Unix.bind theirs (ADDR_INET (Unix.inet_addr_loopback, 0));
+  Unix.listen theirs 1;
+  let port = match Unix.getsockname theirs with ADDR_INET (_, port) -> port | ADDR_UNIX _ -> 0 in
+  Hunt_unit.check "it is not taken away" (take where ~have:[] [ port ] = ([], [ port ]));
+  Unix.close theirs;
+  let sockets, held = take where ~have:[] [ port ] in
+  List.iter Unix.close sockets;
+  Hunt_unit.check "and free it can be had" (held = [] && List.length sockets = 1)
+
+let port_of_url url =
+  (* "http://localhost:9134" / "https://localhost:9134/x" -> 9134 *)
+  match String.rindex_opt url ':' with
+  | None -> None
+  | Some i ->
+    let rest = String.sub url (i + 1) (String.length url - i - 1) in
+    let digits = match String.index_opt rest '/' with Some j -> String.sub rest 0 j | None -> rest in
+    int_of_string_opt digits
+
+let%test "a dev url's port is read back; a url without one is None" =
+  port_of_url "http://localhost:9134" = Some 9134
+  && port_of_url "https://localhost:9135/admin" = Some 9135
+  && port_of_url "http://localhost" = None

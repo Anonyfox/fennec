@@ -90,7 +90,7 @@ let%test "skew: stands down in a source workspace, for an unknown CLI, or with n
 
 (* a project uses fennec when its [dune-project] (the .mlx dialect) or a [dune] file (a library) names it *)
 let concerns ?(read = read) ~root ~dirs () =
-  let names file = match read file with Some text -> Dune_watch.find_sub text "fennec" <> None | None -> false in
+  let names file = match read file with Some text -> Diagnostics.find_sub text "fennec" <> None | None -> false in
   names (Filename.concat root "dune-project") || List.exists (fun dir -> names (Filename.concat (Filename.concat root dir) "dune")) ("." :: dirs)
 
 let%test "a project that names fennec nowhere has no question to ask" =

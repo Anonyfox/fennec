@@ -50,6 +50,9 @@ val ready :
 (** A backend rebuild that restarted the server (the page will full-reload). *)
 val rebuilt : t -> trigger:string list -> ms:float option -> unit
 
+(** A change that the open pages have taken over without being loaded again. *)
+val patched : t -> trigger:string list -> ms:float option -> unit
+
 (** A client change that triggers a full page reload. *)
 val reloaded : t -> trigger:string list -> ms:float option -> unit
 
@@ -59,7 +62,7 @@ val restyled : t -> trigger:string list -> ms:float option -> unit
 (** A failed build: parse [raw] (dune's diagnostic text) into the persistent problem region.
     [serving] indicates a last-good server is still up. Any successful build ({!rebuilt} /
     {!reloaded} / {!restyled} / {!ready} / {!resolved}) clears the region. *)
-val failed : t -> raw:string -> trigger:string list -> serving:bool -> unit
+val failed : t -> raw:string -> serving:bool -> unit
 
 (** A green build that produced no server/asset change — e.g. reverting a typo to a byte-identical
     artifact. If a problem region was showing it's now fixed: clear it and print a brief "resolved"
@@ -67,14 +70,13 @@ val failed : t -> raw:string -> trigger:string list -> serving:bool -> unit
     what keeps the panel from sticking after a fix that dune rebuilds to the same bytes. *)
 val resolved : t -> ms:float option -> unit
 
-(** Inline test results after a green settle. [passed] and [failed] are assertion counts;
-    [libs] is how many libraries' runners re-ran; [ms] is the wall-clock for all runners. *)
-val tested : t -> passed:int -> failed:int -> libs:int -> ms:float -> unit
+(** The tests that a save concerns, once they have run. *)
+val tested : t -> passed:int -> failed:int -> ms:float -> unit
 
 (** What the compilers say of files that a good build has accepted: each with its place, once. *)
 val warned : t -> Diagnostics.problem list -> unit
 
-(** A one-off notice (worker fallback, dune respawn, port-in-use, give-up). *)
+(** A one-off notice (a port that is in use, a server that does not stay up). *)
 val notice : t -> level -> string -> unit
 
 (** Relay a line the dev server itself printed (the user's app logs), kept above the region. *)
