@@ -1,4 +1,4 @@
-type rule = { context : string; targets : string list; run : string list }
+type rule = { context : string; targets : string list; run : string list; libraries : string list }
 
 type sexp = Atom of string | List of sexp list
 
@@ -52,6 +52,9 @@ let rec program = function
   | List (_ :: rest) -> List.find_map program rest
   | List [] | Atom _ -> None
 
+let rec atoms = function List inner -> List.concat_map atoms inner | Atom word -> [ word ]
+let is_library_in_c path = let name = Filename.basename path in String.starts_with ~prefix:"dll" name && Filename.extension name = ".so"
+
 let below prefix path = if String.starts_with ~prefix path then Some (String.sub path (String.length prefix) (String.length path - String.length prefix)) else None
 
 let rules ~root text =
@@ -63,7 +66,10 @@ let rules ~root text =
     | Atom _ -> None
     | List fields -> (
       match (field "context" fields, field "targets" fields, Option.bind (field "action" fields) (List.find_map program)) with
-      | Some [ Atom context ], Some targets, Some run -> Some { context; targets = files context targets; run }
+      | Some [ Atom context ], Some targets, Some run ->
+        let in_context path = Option.value (below (Filename.concat root context ^ "/") path) ~default:path in
+        let read = Option.fold ~none:[] ~some:(List.concat_map atoms) (field "deps" fields) in
+        Some { context; targets = files context targets; run; libraries = List.map in_context (List.filter is_library_in_c read) }
       | _ -> None)
   in
   List.filter_map rule (read text)
@@ -136,6 +142,17 @@ let%fixture said =
  (action (chdir /x/_b/default (progn (chdir . (run .ppx/1e/ppx.exe --cookie "library-name=\"pages\"" -o web/apps/shop/index.mlx.pp.ml --impl web/apps/shop/index.mlx.ml))
    (diff? web/apps/shop/index.mlx web/apps/shop/index.mlx.ppx-corrected)))))|}
 
+type linked = { archives : string list; modules : string list; stubs : string list }
+
+(* A native program says .cmxa where one in bytecode has .cma, and the two lie side by side. *)
+let linked rules ~context ~target =
+  let of_ rule =
+    let archive word = match Filename.extension word with ".cma" -> Some word | ".cmxa" -> Some (Filename.remove_extension word ^ ".cma") | _ -> None in
+    let is_module word = List.mem (Filename.extension word) [ ".cmo"; ".cmx" ] in
+    { archives = List.filter_map archive rule.run; modules = List.filter is_module rule.run; stubs = List.sort_uniq compare (List.map Filename.dirname rule.libraries) }
+  in
+  Option.map of_ (List.find_opt (fun rule -> rule.context = context && List.mem target rule.targets) rules)
+
 let%test "the commands of one page are those of another, in another folder" =
   let objects = "web/apps/.pages.objs/byte" in
   let recipe = derive (rules ~root:"/x/_b" said) ~context:"default" ~source:"web/apps/shop/index.mlx" ~objects ~name:"pages__Shop__Index" in
@@ -158,3 +175,12 @@ let%test "what is asked for: what the compiler makes, and what it makes that of"
   questions ~source:"web/a.mlx" ~objects:".app.objs/byte" ~name:"a" = [ ".app.objs/byte/a.cmo"; "web/a.mlx.pp.ml"; "web/a.mlx.ml" ]
   && questions ~source:"lib/b.ml" ~objects:"o" ~name:"b" = [ "o/b.cmo"; "lib/b.pp.ml" ] && questions ~source:"lib/b.mli" ~objects:"o" ~name:"b" = [ "o/b.cmi"; "lib/b.pp.mli" ]
   && questions ~source:"web/pages.ml-gen" ~objects:"o" ~name:"pages" = [ "o/pages.cmo" ]
+
+let%test "what a program is linked from" =
+  let said =
+    {|((deps ((File (External /opam/lib/zlib/../stublibs/dllzlib_stubs.so)) (File (In_build_dir _build/d/default/lib/a/dlla_stubs.so)) (File (In_build_dir _build/d/default/lib/a/a.cma))))
+       (targets ((files (_build/d/default/server.bc)) (directories ()))) (context default)
+       (action (chdir _build/d/default (run /opam/bin/ocamlc.opt -o server.bc /opam/lib/zlib/zlib.cma -I lib/a lib/a/a.cma app.cmxa .server.eobjs/byte/dune__exe__Server.cmo))))|}
+  in
+  linked (rules ~root:"_build/d" said) ~context:"default" ~target:"server.bc"
+  = Some { archives = [ "/opam/lib/zlib/zlib.cma"; "lib/a/a.cma"; "app.cma" ]; modules = [ ".server.eobjs/byte/dune__exe__Server.cmo" ]; stubs = [ "/opam/lib/zlib/../stublibs"; "lib/a" ] }

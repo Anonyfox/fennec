@@ -1,0 +1,14 @@
+; What changes in the files of a project, told by the system itself.
+
+(library
+ (name fennec_watch)
+ (libraries unix)
+ (foreign_stubs
+  (language c)
+  (names watch_stubs))
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

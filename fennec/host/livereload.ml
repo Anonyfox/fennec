@@ -37,9 +37,12 @@ let create ?(held = false) () = { clients = Hashtbl.create 16; next = 0; held }
    the reload. We pair it with the start time AND a random nonce (from a local PRNG, so the global
    Random state is untouched), so two boots can't collide even on a recycled pid within the same
    millisecond. *)
-let boot_id =
+let boot_id = lazy (
   let nonce = Random.State.bits (Random.State.make_self_init ()) in
-  Printf.sprintf "%d-%d-%d" (Unix.getpid ()) (int_of_float (Unix.gettimeofday () *. 1000.)) nonce
+  Printf.sprintf "%d-%d-%d" (Unix.getpid ()) (int_of_float (Unix.gettimeofday () *. 1000.)) nonce)
+
+(* asked when it is needed: [fennec dev] loads this once, and forks it for each server *)
+let greeting () = "boot:" ^ Lazy.force boot_id
 
 (* register a browser's livereload socket; returns an unregister thunk. We greet the client
    with our boot id so it only reloads on a genuine restart, not on every reconnect. *)
@@ -47,19 +50,19 @@ let register t (send : string -> unit) : unit -> unit =
   t.next <- t.next + 1;
   let id = t.next in
   Hashtbl.replace t.clients id send;
-  if not t.held then (try send ("boot:" ^ boot_id) with _ -> ());
+  if not t.held then (try send (greeting ()) with _ -> ());
   fun () -> Hashtbl.remove t.clients id
 
 let%test "an unheld server greets each browser as it registers" =
   let seen = ref [] in
   let t = create () in
   let (_ : unit -> unit) = register t (fun f -> seen := f :: !seen) in
-  !seen = [ "boot:" ^ boot_id ]
+  !seen = [ greeting () ]
 
 let release t =
   if t.held then begin
     t.held <- false;
-    Hashtbl.iter (fun _ send -> try send ("boot:" ^ boot_id) with _ -> ()) t.clients
+    Hashtbl.iter (fun _ send -> try send (greeting ()) with _ -> ()) t.clients
   end
 
 let%test "a held server greets no browser until release; then all of them, and later ones at once" =
@@ -71,10 +74,10 @@ let%test "a held server greets no browser until release; then all of them, and l
   unregister_b ();
   let silent_while_held = Hashtbl.length got = 0 in
   release t;
-  let greeted_a = Hashtbl.find_opt got "a" = Some ("boot:" ^ boot_id) && not (Hashtbl.mem got "b") in
+  let greeted_a = Hashtbl.find_opt got "a" = Some (greeting ()) && not (Hashtbl.mem got "b") in
   let (_ : unit -> unit) = register t (client "c") in
   release t (* idempotent: no second greeting round *);
-  silent_while_held && greeted_a && Hashtbl.find_opt got "c" = Some ("boot:" ^ boot_id)
+  silent_while_held && greeted_a && Hashtbl.find_opt got "c" = Some (greeting ())
 
 let broadcast t (msg : string) =
   Hashtbl.iter (fun _ send -> try send msg with _ -> ()) t.clients

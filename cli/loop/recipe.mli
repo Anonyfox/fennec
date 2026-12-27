@@ -6,6 +6,7 @@ type rule = {
   context : string;  (** [default] for the server, [browser] *)
   targets : string list;  (** by their paths in the context *)
   run : string list;  (** the program and its arguments *)
+  libraries : string list;  (** those in C that it reads, [dlla_stubs.so]: by their paths in the context, or whole ones *)
 }
 
 val rules : root:string -> string -> rule list
@@ -43,3 +44,12 @@ val made : string -> string option
 
 val prepared : string -> string
 (** What the compiler is given: [a.mlx.pp.ml], [a.pp.mli]. What dune writes itself, [pages.ml-gen], is given as it is. *)
+
+(** What a program is put together from, in this order, as dune would link it. *)
+type linked = {
+  archives : string list;  (** [.cma] files: paths in the context, or whole ones *)
+  modules : string list;
+  stubs : string list;  (** the folders of the libraries in C that they need *)
+}
+
+val linked : rule list -> context:string -> target:string -> linked option

@@ -31,20 +31,20 @@ let at_random ~dir ~warm ~build ~areas ~apps ~seed steps =
     work 60.;
     (* what it does not know it does not speak of *)
     if not (Fennec_loop.Warm.is_behind warm) then begin
-    if Fennec_loop.Warm.is_working warm then failwith "it does not come to an end";
-    let code, said = build () in
-    let ours = match !latest with Some { wrong; _ } -> Steps.wrong_files (String.concat "\n" (List.map (fun (w : Fennec_loop.Side.wrong) -> w.said) wrong)) | None -> [] in
-    let theirs = Steps.wrong_files said in
-    let bytes = if code = 0 then List.filter (fun (_, same) -> not same) (Fennec_loop.Warm.agrees warm) else [] in
-    incr compared;
-    (* while something is wrong in what the pages stand on, dune does not look at them *)
-    let is_page file = String.starts_with ~prefix:"web/apps/" file in
-    let ours = if List.exists (fun file -> not (is_page file)) theirs then List.filter (fun file -> List.mem file theirs || not (is_page file)) ours else ours in
-    if ours <> theirs || bytes <> [] then begin
-      incr different;
-      Printf.printf "after %s:\n  wrong here [%s], with dune [%s]\n  other files: %s\n%s\n%!" (String.concat "; " (List.rev !since)) (String.concat " " ours) (String.concat " " theirs) (String.concat " " (List.map fst bytes))
-        (if ours <> theirs then said ^ "\n---\n" ^ (match !latest with Some { wrong; _ } -> String.concat "\n" (List.map (fun (w : Fennec_loop.Side.wrong) -> w.said) wrong) | None -> "") else "")
-    end
+      if Fennec_loop.Warm.is_working warm then failwith "it does not come to an end";
+      let code, said = build () in
+      let ours = match !latest with Some { wrong; _ } -> Steps.wrong_files (String.concat "\n" (List.map (fun (w : Fennec_loop.Side.wrong) -> w.said) wrong)) | None -> [] in
+      let theirs = Steps.wrong_files said in
+      let bytes = if code = 0 then List.filter (fun (_, same) -> not same) (Fennec_loop.Warm.agrees warm) else [] in
+      incr compared;
+      (* while something is wrong in what the pages stand on, dune does not look at them *)
+      let is_page file = String.starts_with ~prefix:"web/apps/" file in
+      let ours = if List.exists (fun file -> not (is_page file)) theirs then List.filter (fun file -> List.mem file theirs || not (is_page file)) ours else ours in
+      if ours <> theirs || bytes <> [] then begin
+        incr different;
+        Printf.printf "after %s:\n  wrong here [%s], with dune [%s]\n  other files: %s\n%s\n%!" (String.concat "; " (List.rev !since)) (String.concat " " ours) (String.concat " " theirs) (String.concat " " (List.map fst bytes))
+          (if ours <> theirs then said ^ "\n---\n" ^ (match !latest with Some { wrong; _ } -> String.concat "\n" (List.map (fun (w : Fennec_loop.Side.wrong) -> w.said) wrong) | None -> "") else "")
+      end
     end;
     since := []
   in
@@ -105,7 +105,6 @@ let () =
         let all = List.init !rounds (fun _ -> round ()) in
         let times which = List.filter_map (fun pair -> Option.map (fun (a : Fennec_loop.Warm.answer) -> a.ms) (which pair)) all in
         let last = fst (List.hd (List.rev all)) in
-        if Sys.getenv_opt "KEEP" <> None then Option.iter (fun (a : Fennec_loop.Warm.answer) -> print_endline (String.concat " " (List.map Filename.basename a.server))) last;
         Printf.printf "%-32s %5.0f ms, undone %3.0f ms" kind.name (median (times fst)) (median (times snd));
         (match last with
          | Some { wrong = []; server; browser; _ } -> Printf.printf ", %d and %d modules" (List.length server) (List.length browser)
@@ -116,7 +115,6 @@ let () =
         (match save kind.file (kind.change !number before) with
          | Some { wrong = []; _ } ->
            ignore (build ());
-           if Sys.getenv_opt "KEEP" <> None then ignore (Sys.command (Printf.sprintf "rm -rf %s/was; mkdir -p %s/was; cp -R %s/_build/loop.noindex/default/web/apps/.pages.objs %s/_build/loop.noindex/default/.server.eobjs %s/was/; cp %s/_build/loop.noindex/default/web/apps/*.ml-gen %s/was/" dir dir dir dir dir dir dir));
            let compared = Fennec_loop.Warm.agrees warm in
            Printf.printf ". dune: %d files, %s" (List.length compared) (match List.filter (fun (_, same) -> not same) compared with [] -> "the same" | others -> "OTHERWISE: " ^ String.concat ", " (List.map fst others))
          | _ -> ());

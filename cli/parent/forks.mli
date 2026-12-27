@@ -1,0 +1,55 @@
+(** Runs of an app without a program for them: a parent has the framework and the packages loaded, and makes a copy of itself for each, which loads the
+    app's own modules. That is so for a server and for some tests alike.
+
+    {[
+      let parent = Result.get_ok (Forks.start ~ocamlc ~folder:"_build/loop.noindex/parent" ~stubs ~settings:[] archives) in
+      let server = Forks.fork parent ~folder:"." ~settings:[ ("FENNEC_PORT", "4000") ] [ "app.cma"; "server.cmo" ] in
+      while Forks.status server = None do
+        ignore (Unix.select (Forks.waiting parent) [] [] 1.);
+        Forks.step parent;
+        print_string (Forks.said server)
+      done
+    ]}
+
+    Nothing here waits. *)
+
+type t
+
+val start : ocamlc:string -> folder:string -> stubs:string list -> settings:(string * string) list -> string list -> (t, string) result
+(** Compiles the parent, once for a compiler, into [folder], starts it, and has it load these archives. What is forked before that is done comes after it.
+    [stubs] are the folders of their libraries in C, [settings] its environment beside this process's own. *)
+
+type state = Loading | Ready | Broken of string  (** it cannot load what it was given, or is gone *)
+
+val state : t -> state
+val waiting : t -> Unix.file_descr list
+
+val step : t -> unit
+(** To be called when {!waiting} has something to read, and now and then: it also ends what does not listen to {!stop}. *)
+
+val listen : t -> Unix.file_descr list -> unit
+(** At the places of these sockets, and no others, for the servers that are forked from then on: they are not opened anew by each, so whoever comes between two of
+    them waits. These here may be closed afterwards. *)
+
+type fork
+
+val fork : t -> folder:string -> settings:(string * string) list -> string list -> fork
+(** The files are loaded in their order, which runs them. *)
+
+val pid : fork -> int option
+(** Once it has begun. *)
+
+val said : fork -> string
+(** What it has written since this was asked last. *)
+
+val status : fork -> Unix.process_status option
+(** Once it has ended, and all it wrote is here. *)
+
+val does_not_fit : Unix.process_status -> bool
+(** Its files could not be loaded, for they, or the archives, are of different builds: nothing in the app has failed. *)
+
+val stop : fork -> unit
+(** Asks it to end, and ends it when it has not after a moment. *)
+
+val close : t -> unit
+(** With all forks. *)
