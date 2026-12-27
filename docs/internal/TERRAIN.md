@@ -218,7 +218,7 @@ guides-and-tutorial culture (Rails, Django, Laravel), error-message friendliness
 fennec explicitly optimizes for two developers: the human and the coding agent. Two shipped
 features make the agent a first-class citizen rather than a tolerated guest:
 
-**`fennec dev --agent --attach` (the fastlane).** One guarded post-tool hook bridges the dev loop
+**`fennec agent attach` (the fastlane).** One guarded post-tool hook bridges the dev loop
 into the agent harness: after every edit, the agent's next model step receives the dev verdict —
 build result, affected surface (backend/component/route/styles/tests), unit-test tally, focused
 compiler diagnostics with a code frame, and last-good serving state. The agent stops tailing logs,

@@ -9,19 +9,15 @@ Scope: this is for applications being developed with Fennec. It is not the
 framework-internal loop for editing this repository; Fennec framework and
 monorepo work uses direct focused `dune build` / `dune runtest` checks.
 
-The normal path is intentionally small:
+Once on a machine:
 
 ```sh
-fennec dev --agent --attach --port 9123
+fennec agent attach
 ```
 
-`--attach` asks Fennec to install one guarded user-level hook for the active
-coding harness. The hook is cwd/root guarded, so it does not run for unrelated
-repositories. Internally the installed hook runs:
-
-```sh
-fennec agent hook --timeout 12
-```
+It installs one user-level hook into every coding harness that is there (`fennec dev --agent` does the same and then
+runs). From then on there is nothing to start and nothing to remember: every `fennec dev` serves the hooks of its project, and
+where none runs, the first edit of an app starts one. In a folder that is no Fennec app the hook is silent.
 
 After that, the agent edits the application normally. The first edit that reaches the hook
 injects a post-edit model block starting with
@@ -31,8 +27,8 @@ use explicit wait commands after every application edit.
 
 ## Hook Contract
 
-`fennec dev --agent` keeps the normal terminal UI and does two things more: it writes an append-only JSONL
-journal of its verdicts into the agent state directory (for `wait`, `status` and people), and it opens a
+Beside its terminal UI `fennec dev` does two things more: it writes an append-only JSONL
+journal of its verdicts into `.fennec/agent/` of the project (for `wait`, `status` and people), and it opens a
 **door**, a Unix socket whose path is in the `status` file. The hooks ask there (`Door`), and what each
 session has yet to hear is decided at one place in the server's memory (`Desk`).
 
@@ -51,8 +47,21 @@ first and then at the question, and knows:
 - nothing is built from what it saved, or it saved nothing: silence at once.
 
 Nobody waits for somebody else's save. During the first build nobody waits either, for it can take minutes and has the
-edit in it. A hook that gives up (`--timeout`) is told with the next one, so nothing gets lost. Without a dev server the hooks are
-silent at once.
+edit in it. A hook that gives up (`--timeout`) is told with the next one, so nothing gets lost.
+
+### Without a dev server
+
+An edit of a file in an app starts one (`On_demand`): `fennec dev --until-idle`, detached, with what it says in
+`.fennec/agent/output.txt`. The agent is told that, and with its first verdict where the app runs. A shell run starts none, and neither does a file outside of an app.
+
+- There is **one per project**, by a lock of the kernel's that is gone with its process. Two hooks at the same moment start one.
+- A second worktree is a project of its own, with its own server, database and **port** (`Home_port`): 4000, or if another project's `fennec dev` has that, the next free hundred, which it
+  then keeps in `.fennec/port`.
+- It **ends when nobody has needed it for an hour**: no save, no hook, no request.
+- `fennec dev` typed in a terminal takes over from it.
+- Another program at 4000 moves nobody: it is named with its process, and the agent is told too.
+- What a person has ended, with Ctrl-C or `fennec dev --stop`, **stays ended** until somebody types `fennec dev` again. One that could not start is not tried again either, and the
+  agent is told why, once.
 
 The payload is parsed, and a field looked up by its name wherever the harness nests it (`Payload`), never in
 text inside of a string such as the content that a Write writes.
@@ -141,20 +150,15 @@ fennec agent status
 when known, and whether the recorded dev pid is alive. It is for inspection and
 recovery, not the normal feedback loop.
 
-## Dynamic Attach
+## Attaching
 
-`--attach` is the product surface for dynamic attach from a running chat. It
-must not create repo-local instruction or hook files. It installs user-level
-harness config with a Fennec marker and a root guard, and should dedupe previous
-Fennec hooks for the same root.
+`fennec agent attach` writes user-level harness config with a Fennec marker, never a file of the project, and replaces what an earlier one wrote.
+`fennec agent detach` removes it. Attaching has two states:
 
-Dynamic attach has two observable states:
+- installed: the hook is in the harness's config;
+- live: an edit was answered with `Fennec dev feedback after this tool`.
 
-- installed: Fennec wrote the harness hook config
-- live: a subsequent edit injected `Fennec dev feedback after this tool`
-
-Only the live state saves model calls. Installation output is setup status; the
-post-edit feedback block is the useful fastlane signal.
+A harness that reads its hooks at its start is live with the next session.
 
 ## Claude Code
 
@@ -172,7 +176,7 @@ Do not teach Claude to run explicit waits after edits.
 
 Observed local result on 2026-06-09: Claude Code 2.1.81 in a fresh
 `claude -p --model haiku` session did pick up the `~/.claude/settings.json`
-change made by `fennec dev --agent --attach` while the session was already
+change made by `fennec agent attach` while the session was already
 running. The next Edit tool fired the PostToolUse hook and injected:
 
 ```text
@@ -204,7 +208,7 @@ Compatibility note from local verification on 2026-06-09:
 - Codex CLI 0.138.0 fresh interactive sessions fired the trusted PostToolUse
   hook after `apply_patch` and injected model-visible Fennec feedback.
 - Codex CLI 0.138.0 did not hot-load a hook installed by
-  `fennec dev --agent --attach` in the same already-running chat before the
+  `fennec agent attach` in the same already-running chat before the
   next `apply_patch`. The edit changed the file and the Fennec journal recorded
   the verdict, but no Codex `PostToolUse hook` event appeared in the transcript.
 - `codex exec` is not a reliable proof path for this feature; use an
@@ -239,7 +243,7 @@ checked there, and measured.
 | edit from which nothing is built → silence | 11 ms | 40 ms |
 | shell run that only reads → silence | 11 ms | 40 ms |
 
-Every live answer is appended to `answers.jsonl` in the agent state dir (harness, tool, edit/shell,
+Every live answer is appended to `answers.jsonl` in `.fennec/agent/` (harness, tool, edit/shell,
 verdict/silent/timeout, latency; rotated at 512 KB). `fennec agent status` ends with the summary of
 the most recent 500: `answer.<kind>.<outcome>=n=… p50=…ms p90=…ms` — "the hooks feel slow" is
 something to read, not guess.

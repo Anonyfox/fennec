@@ -9,9 +9,8 @@ type t
     A value owns paths and sequencing for the current workspace root; callers use
     it to emit build/test/verdict events without knowing the on-disk layout. *)
 
-val default_dir : root:string -> string
-(** Default state directory for [root], using [FENNEC_AGENT_DIR] when set, then
-    [XDG_STATE_HOME], then [$HOME/.local/state]. *)
+val dir_of : root:string -> string
+(** Where a project has it: [.fennec/agent]. *)
 
 val start : ?dir:string -> ?port:int -> ?door:string -> root:string -> unit -> t
 (** Create the state directory, truncate the event journal for this dev session,

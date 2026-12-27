@@ -13,3 +13,6 @@ val with_home : string -> (unit -> 'a) -> 'a
 
 (** Delete a directory tree in-process (symlinks removed, never followed; a missing path is fine). *)
 val remove_tree : string -> unit
+
+(** The folder of the project that this one is in: the outermost with a [dune-project] or a [dune-workspace], for dune takes that one. *)
+val workspace_root : string -> string option

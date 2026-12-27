@@ -16,7 +16,7 @@ type result = { harness : string; path : string; changed : bool; message : strin
     per-harness output difference. *)
 type t = {
   id : string;                                          (** stable key: ["claude"] | ["codex"] | ["vibe"] | … *)
-  detect : unit -> bool;                                (** env sniff so [dev --attach] self-registers *)
+  detect : unit -> bool;                                (** env sniff so [agent attach] self-registers *)
   installed : unit -> bool;                             (** harness present on this machine? gates auto-install (no config litter for unused harnesses) *)
   install : unit -> result;                             (** install ONE universal, project-agnostic entry *)
   uninstall : unit -> result;

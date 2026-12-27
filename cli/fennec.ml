@@ -531,45 +531,26 @@ let dev_cmd =
   in
   let port_arg =
     let doc =
-      "Base port for the dev server (default 4000). The host-routed gateway listens here and each \
+      "Base port for the dev server. By default the project's own: 4000, or if another one has that, the next free hundred, which it keeps. The host-routed gateway listens here and each \
        non-default endpoint gets the next port up. A distinct $(b,--port) runs a fully isolated \
        instance — useful for parallel worktrees/agents — since it shifts the whole port block."
     in
     Arg.(value & opt (some int) None & info [ "port" ] ~docv:"PORT" ~doc)
   in
-  let mongo_arg =
-    let doc =
-      "Compatibility no-op. With $(b,MONGO_URL) unset, $(b,fennec dev) now generates a zero-config \
-       $(b,burrow://) URL — a durable embedded database with a live mongosh-compatible endpoint, no \
-       external process; an explicit $(b,MONGO_URL) always wins."
-    in
-    Arg.(value & flag & info [ "mongo" ] ~doc)
-  in
   let agent_arg =
     let doc =
-      "Emit a machine-readable agent event journal alongside the human application dev UI, AND install \
-       the fastlane hook ($(b,fennec agent hook)) into every coding harness present on this machine \
-       (Claude Code, Codex, Cursor, Vibe — their user-level config). The hook is idle while no dev \
-       server runs; $(b,fennec agent detach) removes it. For a journal that touches no harness config, \
-       use $(b,--agent-dir) instead."
+      "Install the hook that tells a coding agent what its edits come to into every harness on this machine (Claude Code, Codex, Cursor, Gemini, Vibe, Cline: their settings in your \
+       home). It is the same as $(b,fennec agent attach) before it. Once it is there, plain $(b,fennec dev) serves it, and an agent that edits an app without one starts it."
     in
     Arg.(value & flag & info [ "agent" ] ~doc)
   in
-  let attach_arg =
-    let doc =
-      "The same as $(b,--agent) (kept as an explicit spelling): the journal plus the fastlane hook in \
-       every harness present. It writes user-level harness config, never repo files. Intended for \
-       application development, not framework-internal monorepo work."
-    in
-    Arg.(value & flag & info [ "attach" ] ~doc)
+  let until_idle_arg =
+    let doc = "End when nobody has saved anything, opened a page or asked for an hour, and at once if one runs here already. So an agent's hook starts it." in
+    Arg.(value & flag & info [ "until-idle" ] ~doc)
   in
-  let agent_dir_arg =
-    let doc =
-      "Write the agent event journal to DIR — and ONLY that: no harness config is touched (attach one \
-       harness yourself with $(b,fennec agent attach --harness NAME)). With $(b,--agent) instead, the \
-       journal lives in $(b,FENNEC_AGENT_DIR), else XDG state, scoped by project root."
-    in
-    Arg.(value & opt (some string) None & info [ "agent-dir" ] ~docv:"DIR" ~doc)
+  let stop_arg =
+    let doc = "End the one that runs here, in whatever terminal or without one, and start none for agents until $(b,fennec dev) is typed again. Ctrl-C does the same." in
+    Arg.(value & flag & info [ "stop" ] ~doc)
   in
   let debug_arg =
     let doc =
@@ -588,7 +569,7 @@ let dev_cmd =
     in
     Arg.(value & flag & info [ "console" ] ~doc)
   in
-  let go dry clean port mongo agent attach agent_dir debug console =
+  let go dry clean port agent until_idle stop debug console =
     (* fast by default (fastdev profile, no -g — see Build_dir); --debug restores -g backtraces. This is
        the one place the dev loop opts out of the standard `dev` build dir into its isolated one. *)
     Unix.putenv "FENNEC_DEV_PROFILE" (Fennec_dev.Build_dir.dev_loop_profile ~debug);
@@ -606,13 +587,28 @@ let dev_cmd =
           None
       end
     in
+    let open Fennec_dev in
+    let here = Build_dir.here () in
+    let on_project f = Result.iter (fun root -> f ~root) here in
+    let is_there_already = until_idle && Result.fold here ~error:(Fun.const false) ~ok:(fun root -> not (On_demand.is_only_one ~root)) in
+    if until_idle && not is_there_already then on_project On_demand.leaves_word;
     match Fennec_address.mistake () with
     | Some why when not dry ->
       (* no edit mends the environment, so this is told before anything is built *)
       Printf.eprintf "fennec dev: %s\n" why;
       1
     | _ ->
-    if dry then (
+    if is_there_already then 0
+    else if stop then (
+      match here with
+      | Error why -> Printf.eprintf "fennec dev: %s\n" why; 1
+      | Ok root ->
+        let running = Pidfile.running ~root in
+        Pidfile.reap_stale ~cwd:root;
+        On_demand.stays_ended ~root;
+        print_endline (if running = None then "none runs here" else "ended");
+        0)
+    else if dry then (
       match App.find () with
       | Ok app ->
         Printf.printf "app:    %s\nroot:   %s\nbuilds: %s\nserver: %s\n" app.folder app.root (App.dev app) (App.server app);
@@ -633,12 +629,13 @@ let dev_cmd =
          `vim fennec dev notes.txt`, and the pidfile already covers the legitimate case. *)
       let ui = Fennec_dev.Ui.create () in
       Fennec_dev.Ui.start ui;
-      Fennec_dev.Ending.on_signals ();
+      Fennec_dev.Ending.on_signals ~by_hand:(fun () -> on_project Fennec_dev.On_demand.stays_ended) ();
       Fennec_dev.Ending.add (fun () -> Fennec_dev.Ui.stopped ui);
       Fennec_dev.Ending.add Fennec_dev.Command.stop_all;
       Fennec_dev.Ui.meanwhile ui "reading the project";
       ignore (Fennec_dev.Command.run [ "dune"; "shutdown" ]);
       Fennec_dev.Pidfile.reap_stale ~cwd:(Sys.getcwd ());
+      if until_idle then on_project Fennec_dev.On_demand.leaves_word else on_project Fennec_dev.On_demand.takes_over;
       (* opt-in nuclear heal: a full `dune clean` (after the daemon is stopped) for the rare case
          where _build is corrupt in a way a normal restart can't fix. The next build is from
          scratch — fast for an opam-installed fennec (only your app rebuilds), slow with vendored
@@ -648,13 +645,6 @@ let dev_cmd =
         let cleaned = Fennec_dev.Command.run [ "dune"; "clean" ] in
         if not (Fennec_dev.Command.succeeded cleaned) then Fennec_dev.Ui.notice ui Warn ("dune could not clean — " ^ String.trim cleaned.err)
       end;
-      ignore mongo;
-      let agent = agent || attach in
-      (* Auto-install the persistent, project-agnostic fastlane hook for EVERY known harness whenever
-         the agent journal is on (--agent or --attach). The entry is universal + silent-when-idle, so
-         an already-running session picks it up transparently (Claude live; Vibe/Codex from their next
-         start) and a stopped or killed dev server just leaves it inert — no detach step needed.
-         `fennec agent detach` removes it. (--attach stays as an explicit synonym.) *)
       let install_hooks () =
         if agent then (
           (* the dev server is a separate process (no harness env to detect), so install into ALL
@@ -669,12 +659,9 @@ let dev_cmd =
           1
         | Ok app ->
           Sys.chdir app.root;
-          let agent_dir =
-            match agent_dir with Some d -> Some d | None -> if agent then Some (Fennec_fastlane.Journal.default_dir ~root:app.root) else None
-          in
           install_hooks ();
           let console = console_of ~ui ~root:app.root ~folder:app.folder in
-          Fennec_dev.Supervisor.run ~ui ?port ?agent_dir ?console app
+          Fennec_dev.Supervisor.run ~ui ?port ~until_idle ?console app
     end
   in
   let doc = "Run the dev server with livereload" in
@@ -691,21 +678,17 @@ let dev_cmd =
         "Dune builds the same files once nobody waits, and has the last word. So $(b,dune build) alone builds the app as well: this command only makes working on it fast.";
           `S Manpage.s_examples;
       `Pre "  fennec dev                 # run the app that this folder is in";
-      `Pre "  fennec dev --agent         # same, plus the agent journal + the hook in every harness here";
-      `Pre "  fennec dev --agent-dir DIR # the journal only, no harness config touched";
+      `Pre "  fennec dev --agent         # same, and coding agents hear what their edits come to";
+      `Pre "  fennec dev --stop          # end it, from anywhere in the project";
       `Pre "  fennec dev --console       # same, plus a REPL pinned to the bottom of the feed";
       `Pre "  fennec dev --dry-run       # show what would run";
       `Pre "  fennec dev --port 9000     # run an isolated instance on a different port block" ]
     @ discovery_man
   in
   Cmd.v (Cmd.info "dev" ~doc ~man)
-    Term.(const go $ dry_arg $ clean_arg $ port_arg $ mongo_arg $ agent_arg $ attach_arg $ agent_dir_arg $ debug_arg $ console_arg)
+    Term.(const go $ dry_arg $ clean_arg $ port_arg $ agent_arg $ until_idle_arg $ stop_arg $ debug_arg $ console_arg)
 
 let agent_cmd =
-  let dir_arg =
-    let doc = "Agent state directory. Default uses FENNEC_AGENT_DIR, then XDG state, scoped by project root." in
-    Arg.(value & opt (some string) None & info [ "dir" ] ~docv:"DIR" ~doc)
-  in
   let timeout_arg =
     let doc = "Maximum seconds to wait for the next dev event." in
     Arg.(value & opt float 12.0 & info [ "timeout" ] ~docv:"SECONDS" ~doc)
@@ -714,18 +697,14 @@ let agent_cmd =
     let doc = "Wait only for an event whose id is greater than $(docv)." in
     Arg.(value & opt (some int) None & info [ "after" ] ~docv:"ID" ~doc)
   in
-  let state_dir dir =
-    match dir with
-    | Some d -> d
-    | None -> Fennec_fastlane.Journal.default_dir ~root:(project_root (Sys.getcwd ()))
-  in
+  let state_dir () = Fennec_fastlane.Journal.dir_of ~root:(project_root (Sys.getcwd ())) in
   let status =
-    let go dir =
-      let dir = state_dir dir in
+    let go () =
+      let dir = state_dir () in
       print_string (Fennec_fastlane.Journal.status ~dir ^ Fennec_fastlane.Answers.summary ~dir);
       0
     in
-    Cmd.v (Cmd.info "status" ~doc:"Print the current agent attachment state") Term.(const go $ dir_arg)
+    Cmd.v (Cmd.info "status" ~doc:"Print the current agent attachment state") Term.(const go $ const ())
   in
   let attach =
     let harness_ids_arg =
@@ -742,9 +721,9 @@ let agent_cmd =
       Term.(const go $ harness_ids_arg)
   in
   let wait =
-    let go dir timeout after =
+    let go timeout after =
       let open Fennec_fastlane in
-      let dir = state_dir dir in
+      let dir = state_dir () in
       let next () = match Journal.wait_next ?after ~dir ~timeout () with Ok (_id, s) -> print_endline s; 0 | Error msg -> prerr_endline msg; 1 in
       match after, Journal.door ~dir with
       | Some id, Some door -> (
@@ -753,22 +732,22 @@ let agent_cmd =
         | Too_late | Nobody -> next ())
       | _ -> next ()
     in
-    Cmd.v (Cmd.info "wait" ~doc:"Low-level: wait for the next fennec dev agent event") Term.(const go $ dir_arg $ timeout_arg $ after_arg)
+    Cmd.v (Cmd.info "wait" ~doc:"Low-level: wait for the next fennec dev agent event") Term.(const go $ timeout_arg $ after_arg)
   in
   let hook_input () = Fennec_fastlane.Payload.read (try In_channel.input_all stdin with Sys_error _ -> "") in
   let mark =
     let quiet_arg =
       Arg.(value & flag & info [ "quiet" ] ~doc:"For the hook before a tool: tell the dev server that it begins, and print no id.")
     in
-    let go dir quiet =
+    let go quiet =
       (* a harness tells its hook which edit it is about, and closes its end; a terminal never does. {} is what each of them takes for no opinion *)
-      if quiet then (Fennec_fastlane.Hook.before ?dir (hook_input ()); print_string "{}")
-      else Printf.printf "%d\n" (Option.value (Fennec_fastlane.Journal.latest_id ~dir:(state_dir dir)) ~default:0);
+      if quiet then (Fennec_fastlane.Hook.before (hook_input ()); print_string "{}")
+      else Printf.printf "%d\n" (Option.value (Fennec_fastlane.Journal.latest_id ~dir:(state_dir ())) ~default:0);
       0
     in
     Cmd.v
       (Cmd.info "mark" ~doc:"The id of the latest event, for $(b,wait --after); with $(b,--quiet) the hook before a tool")
-      Term.(const go $ dir_arg $ quiet_arg)
+      Term.(const go $ quiet_arg)
   in
   let harness_arg =
     let doc = "Which coding harness called this hook ($(b,claude) | $(b,codex) | $(b,vibe) | $(b,gemini) | $(b,cline) | $(b,cursor)). Selects the injected-feedback JSON shape; baked into each installed hook. Default: claude." in
@@ -777,16 +756,16 @@ let agent_cmd =
   let harness_of id = Option.value (Fennec_fastlane.Registry.find id) ~default:Fennec_fastlane.Claude.adapter in
   let say = function "" -> 0 | text -> print_endline text; 0 in
   let hook =
-    let go dir timeout harness_id = say (Fennec_fastlane.Hook.after ?dir ~harness:(harness_of harness_id) ~timeout (hook_input ())) in
+    let go timeout harness_id = say (Fennec_fastlane.Hook.after ~start:Fennec_dev.On_demand.start ~harness:(harness_of harness_id) ~timeout (hook_input ())) in
     Cmd.v
       (Cmd.info "hook" ~doc:"Post-tool hook: block for the next dev verdict and emit it as the calling harness's injected feedback")
-      Term.(const go $ dir_arg $ timeout_arg $ harness_arg)
+      Term.(const go $ timeout_arg $ harness_arg)
   in
   let stop =
-    let go dir timeout harness_id = say (Fennec_fastlane.Hook.leaving ?dir ~harness:(harness_of harness_id) ~timeout (hook_input ())) in
+    let go timeout harness_id = say (Fennec_fastlane.Hook.leaving ~harness:(harness_of harness_id) ~timeout (hook_input ())) in
     Cmd.v
       (Cmd.info "stop" ~doc:"Turn-end (Stop) hook: keep the session going, once per verdict, while its own edits left build or test problems; silent otherwise")
-      Term.(const go $ dir_arg $ timeout_arg $ harness_arg)
+      Term.(const go $ timeout_arg $ harness_arg)
   in
   let detach =
     let go () =
@@ -805,13 +784,13 @@ let agent_cmd =
     Cmd.v (Cmd.info "selftest" ~doc:"Exercise the emit→hook loop for every coding-harness adapter (offline)") Term.(const go $ const ())
   in
   let errors =
-    let go dir after =
-      print_string (Fennec_fastlane.Journal.errors_report ~dir:(state_dir dir) ?after ());
+    let go after =
+      print_string (Fennec_fastlane.Journal.errors_report ~dir:(state_dir ()) ?after ());
       0
     in
     Cmd.v
       (Cmd.info "errors" ~doc:"List runtime HTTP errors (5xx / error-funnel) seen by fennec dev this session")
-      Term.(const go $ dir_arg $ after_arg)
+      Term.(const go $ after_arg)
   in
   let doc = "Agent-facing hook helpers for fennec dev --agent" in
   Cmd.group (Cmd.info "agent" ~doc) [ status; attach; detach; mark; wait; hook; stop; selftest; errors ]
@@ -983,9 +962,9 @@ let console_cmd =
   let port_arg =
     let doc =
       "The port of the $(b,fennec dev) whose data to share (its database is per port, under \
-       .fennec/db/PORT). Default 4000, fennec dev's own default."
+       .fennec/db/PORT). By default the one that the project has."
     in
-    Arg.(value & opt int 4000 & info [ "p"; "port" ] ~docv:"PORT" ~doc)
+    Arg.(value & opt (some int) None & info [ "p"; "port" ] ~docv:"PORT" ~doc)
   in
   let keep_arg =
     let doc =
@@ -1010,6 +989,7 @@ let console_cmd =
          server serves; an explicit MONGO_URL (a test's sandbox) wins *)
       let settings = Fennec_dev.Dot_env.(for_app (read ~home)) in
       Fennec_dev.Dev_db.said_by settings;
+      let port = Option.value port ~default:(Fennec_dev.Home_port.of_project ~root) in
       Fennec_dev.Dev_db.ensure_console ~root ~base_port:port;
       let sock = Fennec_console.Paths.socket ~root ~db:(Option.value (Sys.getenv_opt "MONGO_URL") ~default:"") in
       let session () =

@@ -32,7 +32,7 @@ type t = {
   control : string; (* the socket on which a server hears of changes *)
   gateway : string;
   watched : string; (* the app, by name *)
-  agents : agents option;
+  agents : agents;
   tell_of_debug : unit Lazy.t;
   record_pids : dune:int option -> server:int option -> unit;
   progress : Dune_progress.t;
@@ -52,6 +52,7 @@ type t = {
   (* what nobody has been told *)
   mutable untold : Untold.t option;
   mutable since : float; (* of the last save *)
+  mutable needed : float; (* the last time that somebody saved, asked or looked at a page *)
   (* the server *)
   mutable ports : int list;
   mutable have : int list; (* those of them that are ours *)
@@ -71,18 +72,14 @@ let related t find file = Option.fold ~none:[] ~some:(fun live -> find (Live.war
 let affected t ?backend files = Affected.classify ?backend ~dependents:(related t Warm.users) files
 
 let emit t verdict =
-  Option.iter
-    (fun { journal; desk; _ } ->
-      let kind, summary, trigger, ms, fields = Verdict.agent_event verdict in
-      let findings = Verdict.findings verdict in
-      Journal.emit journal ~kind ~summary ?trigger:(if trigger = [] then None else Some trigger) ~ms ~fields ~findings ();
-      let told ~tests = Desk.told desk ~summary ~tests ~reads:(related t Warm.needs) findings in
-      match verdict with
-      | Ready _ | Build_failed _ -> told ~tests:false
-      | Build_ok { tests; _ } -> told ~tests:(tests <> No_tests)
-      (* a server that starts or ends by itself is nobody's save *)
-      | Server_crash _ | Server_restart | Stopped -> ())
-    t.agents
+  let kind, summary, trigger, ms, fields = Verdict.agent_event verdict and findings = Verdict.findings verdict in
+  Journal.emit t.agents.journal ~kind ~summary ?trigger:(if trigger = [] then None else Some trigger) ~ms ~fields ~findings ();
+  let told ~tests = Desk.told t.agents.desk ~summary ~tests ~reads:(related t Warm.needs) findings in
+  match verdict with
+  | Ready _ | Build_failed _ -> told ~tests:false
+  | Build_ok { tests; _ } -> told ~tests:(tests <> No_tests)
+  (* a server that starts or ends by itself is nobody's save *)
+  | Server_crash _ | Server_restart | Stopped -> ()
 let is_up t = Option.fold ~none:false ~some:Live.is_up t.live
 let is_serving t = t.server <> None
 
@@ -113,7 +110,10 @@ let judge t =
 
 (* ---- the server ---- *)
 
-let ours t = [ t.places.own / "programs" / "fennec_parent.bc"; App.server t.app ]
+let is_free where port =
+  let sockets, held = Port.take where [ port ] in
+  List.iter Unix.close sockets;
+  held = []
 
 let tell_down t crash =
   (match t.untold with
@@ -123,7 +123,7 @@ let tell_down t crash =
   t.is_told_down <- true
 
 let name_holder t port =
-  match List.find_map (fun exe -> Port.foreign_holder ~exe port) (ours t) with
+  match Port.foreign_holder ~exe:(App.server t.app) port with
   | Some (pid, program) ->
     let program = if String.length program > 60 then String.sub program 0 57 ^ "…" else program in
     Ui.notice t.ui Error (Printf.sprintf "port %d is held by another process — pid %d: %s" port pid program);
@@ -139,7 +139,7 @@ let open_ports t live =
   if t.ports <> t.have || t.is_blocked then begin
     let keep, wanted = List.partition (fun port -> List.mem port t.have) t.ports in
     let sockets, held = Port.take t.where wanted in
-    let cleared = List.filter (fun port -> List.exists (fun exe -> Port.reclaim ~exe port) (ours t)) held in
+    let cleared = List.filter (Port.reclaim ~exe:(App.server t.app)) held in
     List.iter (fun port -> Ui.notice t.ui Warn (Printf.sprintf "cleared a leftover dev server on :%d" port)) cleared;
     let more, held = Port.take t.where held in
     let sockets = sockets @ more in
@@ -192,10 +192,11 @@ let on_line t live line =
   | Urls urls -> on_up t live urls
   | Port_busy port -> t.words <- Printf.sprintf "port %d is in use" port :: t.words; t.is_blocked <- true; name_holder t port
   | Http access ->
+    t.needed <- now ();
     Ui.http t.ui access;
     if access.status = 500 && access.error <> None then Lazy.force t.tell_of_debug;
     (* a stream of its own: a request that fails is nobody's edit *)
-    if Paw.Access.is_error access then Option.iter (fun { journal; _ } -> Journal.emit_error journal access) t.agents
+    if Paw.Access.is_error access then Journal.emit_error t.agents.journal access
   | Chatter -> ()
   | App_log line -> (
     t.words <- List.filteri (fun i _ -> i < kept_words) (line :: t.words);
@@ -376,9 +377,9 @@ let kind_of t file =
 let on_saves t files =
   t.since <- now ();
   List.iter (fun file -> Hashtbl.replace t.seen file ()) files;
-  Option.iter (fun { journal; desk; _ } ->
-      if t.untold = None then Journal.emit journal ~kind:"building" ~summary:"building…" ();
-      Desk.saved desk files) t.agents;
+  t.needed <- t.since;
+  if t.untold = None then Journal.emit t.agents.journal ~kind:"building" ~summary:"building…" ();
+  Desk.saved t.agents.desk files;
   t.untold <- Some (Untold.saved t.untold ~now:t.since files);
   t.unbuilt <- files @ List.filter (fun file -> not (List.mem file files)) t.unbuilt;
   t.is_out_of_date <- true;
@@ -411,19 +412,19 @@ let look_at_files t watch =
 (* A tool that says it has ended has saved before it said so, and the kernel tells of a save before the write returns. So what is asked is looked for first and what was
    saved after that, and nobody is told that nothing came of a save that is not known yet. A tool that begins is known before what it saves. *)
 let listen t look =
-  match t.agents with
-  | None -> look ()
-  | Some { desk; door; _ } ->
-    let begins, others = List.partition (function Desk.Began _, _ -> true | _ -> false) (Door.requests door) in
-    let ask = List.iter (fun (request, who) -> Desk.ask desk ~now:(now ()) request who) in
-    ask begins;
-    look ();
-    ask others;
-    Desk.forget desk (Door.is_gone door)
+  let { desk; door; _ } = t.agents in
+  let requests = Door.requests door in
+  if requests <> [] then t.needed <- now ();
+  let begins, others = List.partition (function Desk.Began _, _ -> true | _ -> false) requests in
+  let ask = List.iter (fun (request, who) -> Desk.ask desk ~now:(now ()) request who) in
+  ask begins;
+  look ();
+  ask others;
+  Desk.forget desk (Door.is_gone door)
 
 let answer t =
-  Option.iter (fun { journal; desk; door } ->
-      List.iter (fun (who, text) -> Door.answer door who text) (Desk.answers desk ~is_deciding:(t.untold <> None) ~errors:(Journal.errors_after journal))) t.agents
+  let { desk; door; journal } = t.agents in
+  List.iter (fun (who, text) -> Door.answer door who text) (Desk.answers desk ~is_deciding:(t.untold <> None) ~errors:(Journal.errors_after journal))
 
 (* ---- the loop ---- *)
 
@@ -449,8 +450,7 @@ let step t watch =
   t.prompt <- (match t.prompt with Some prompt when Prompt.turn prompt = `Closed -> None | prompt -> prompt);
   let of_dune = Option.to_list (Option.bind t.build Dune_build.waiting) and of_live = Option.fold ~none:[] ~some:Live.waiting t.live in
   let of_prompt = Option.fold ~none:[] ~some:(fun prompt -> [ Unix.stdin; Prompt.fd prompt ]) t.prompt in
-  let of_agents = Option.fold ~none:[] ~some:(fun { door; _ } -> Door.waiting door) t.agents in
-  try ignore (Unix.select ((Watch.ready watch :: of_dune) @ of_live @ of_prompt @ of_agents) [] [] 0.2) with Unix.Unix_error (EINTR, _, _) -> ()
+  try ignore (Unix.select ((Watch.ready watch :: of_dune) @ of_live @ of_prompt @ Door.waiting t.agents.door) [] [] 0.2) with Unix.Unix_error (EINTR, _, _) -> ()
 
 let is_ours name =
   match name with
@@ -460,13 +460,15 @@ let is_ours name =
 
 let start_esbuild socket = Unix.create_process Sys.executable_name [| Sys.executable_name; "__esbuild-worker"; socket |] Unix.stdin Unix.stderr Unix.stderr
 
-let run ~ui ?(port = 4000) ?agent_dir ?console (app : App.t) =
+let run ~ui ?port ?(until_idle = false) ?console (app : App.t) =
   let refuse why = Ui.working ui None; prerr_endline ("fennec dev: " ^ why); exit 1 in
   let where = match Paw.Listener.of_env ~dev:true with Ok where -> where | Error why -> refuse why in
   let root = app.root in
   Sys.chdir root;
   Build_dir.export ~root;
   let debug = Build_dir.(profile () = dev_loop_profile ~debug:true) in
+  let own = root / "_build" / (if debug then "loop-debug.noindex" else "loop.noindex") in
+  let port = match port with Some port -> port | None -> Home_port.choose ~is_free:(is_free where) ~is_anothers:(Port.is_another_projects ~exe:(App.server app)) ~root in
   (* an exception says where it was raised, unless the developer has settings of their own *)
   if debug && Sys.getenv_opt "OCAMLRUNPARAM" = None && Sys.getenv_opt "CAMLRUNPARAM" = None then Unix.putenv "OCAMLRUNPARAM" "b";
   (* Ours is on record from the start, and the file goes when everything else has: a [fennec dev] that comes after this one ends it by this and waits for the file to be gone. *)
@@ -474,13 +476,12 @@ let run ~ui ?(port = 4000) ?agent_dir ?console (app : App.t) =
   Ending.add (fun () -> Sys.remove pidfile);
   Ending.add Command.stop_all;
   let temporary name = Fennec_console.Paths.temporary (Printf.sprintf "%s-%d.sock" name (Unix.getpid ())) in
-  let listen_to_agents dir =
+  let agents =
     let path = temporary "fennec-agents" in
     let door = Door.open_ path in
     Ending.add (fun () -> Sys.remove path);
-    { journal = Journal.start ~dir ~port ~door:path ~root (); desk = Desk.create (); door }
+    { journal = Journal.start ~port ~door:path ~root (); desk = Desk.create ~about:(Printf.sprintf "the app runs at http://%s:%d" (Paw.Listener.host where) port); door }
   in
-  let agents = Option.map listen_to_agents agent_dir in
   (* The rules of dune that make a script or a sheet hand it to this one. Nobody waits for it: what is made before it answers is made without. *)
   let esbuild = temporary "fennec-esb" in
   let esbuild_pid = start_esbuild esbuild in
@@ -506,13 +507,13 @@ let run ~ui ?(port = 4000) ?agent_dir ?console (app : App.t) =
   Ending.add (fun () -> Sys.remove control);
   let dune = Filename.dirname (Build_dir.context_dir ~root) in
   let home = if app.folder = "." then "" else app.folder in
-  let places : Side.places = { root; home; dune; own = root / "_build" / (if debug then "loop-debug.noindex" else "loop.noindex"); rules = Build_dir.describe_dir ~root; fennec = Sys.executable_name } in
+  let places : Side.places = { root; home; dune; own; rules = Build_dir.describe_dir ~root; fennec = Sys.executable_name } in
   let t =
     { ui; app; port; where; places; control; gateway = Printf.sprintf "http://%s:%d" (Paw.Listener.host where) port; watched = (if home = "" then Filename.basename root else home); agents;
       tell_of_debug = lazy (if not debug then Ui.notice ui Info "`fennec dev --debug` says where an exception was raised");
       record_pids; progress = Dune_progress.of_build_dir dune; limiter = Crash_limiter.create (); live = None; settings; layout = Side.stamp (app.home / App_dune.path);
       prompt = Option.bind console (Prompt.start ui ~root ~settings:(Dot_env.for_app settings)); build = None; is_out_of_date = false; seen = Hashtbl.create 16; unbuilt = []; is_wanted = true; not_before = 0.; was_wrong = false;
-      untold = None; since = now (); ports = []; have = []; is_blocked = false; server = None; started = 0.; is_ready = false; is_told_down = false; again = None; words = []; heard = [] }
+      untold = None; since = now (); needed = now (); ports = []; have = []; is_blocked = false; server = None; started = 0.; is_ready = false; is_told_down = false; again = None; words = []; heard = [] }
   in
   (* the last thing that is started is the first to end *)
   Ending.add (fun () -> Option.iter Live.close t.live);
@@ -521,6 +522,7 @@ let run ~ui ?(port = 4000) ?agent_dir ?console (app : App.t) =
   Ending.add (fun () -> emit t Stopped);
   Ending.add (fun () -> Ui.working ui (Some { what = "stopping"; since = now (); steps = Fun.const None }));
   let rec loop () =
+    if until_idle && On_demand.is_over ~last:t.needed ~now:(now ()) then (Ui.notice ui Info "nobody has needed it for an hour"; Ending.now ());
     (try step t watch with
      | (Failure _ | Invalid_argument _ | Not_found | Sys_error _ | Unix.Unix_error _) as wrong -> Ui.notice ui Error ("fennec dev: " ^ Printexc.to_string wrong); Unix.sleepf 0.1);
     loop ()

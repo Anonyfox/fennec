@@ -80,8 +80,6 @@ let get ~port address =
     | _ :: status :: _ -> (Option.value (int_of_string_opt status) ~default:0, answer)
     | _ -> (0, ""))
 
-let agent_dir t = Filename.dirname t.journal
-
 let stop t =
   (try Unix.kill t.pid Sys.sigint with Unix.Unix_error _ -> ());
   ignore (Unix.waitpid [] t.pid)
@@ -95,7 +93,7 @@ let start ~fennec ~dir ~port () =
   if Sys.file_exists journal then Sys.remove journal;
   let before = Sys.getcwd () in
   Sys.chdir dir;
-  let pid = Unix.create_process fennec [| fennec; "dev"; "--agent-dir=" ^ agent; "--port"; string_of_int port |] nothing out out in
+  let pid = Unix.create_process fennec [| fennec; "dev"; "--port"; string_of_int port |] nothing out out in
   Sys.chdir before;
   Unix.close out;
   Unix.close nothing;

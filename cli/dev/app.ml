@@ -1,6 +1,6 @@
 type t = { root : string; folder : string; home : string }
 
-let server t = String.concat "/" [ t.root; "_build/default"; t.folder; "server.bc" ]
+let server t = String.concat "/" ([ t.root; "_build/default" ] @ (if t.folder = "." then [] else [ t.folder ]) @ [ "server.bc" ])
 let dev t = "@" ^ Filename.concat t.folder "dev"
 
 (* the apps in this folder. In an app there is no other one *)
@@ -14,11 +14,13 @@ let rec below folder =
       List.sort compare (List.filter is_source (Array.to_list names))
       |> List.map (Filename.concat folder) |> List.filter Sys.is_directory |> List.concat_map below
 
+let rec around ~root folder =
+  if App_dune.includes_it folder then Some folder else if folder = root || Filename.dirname folder = folder then None else around ~root (Filename.dirname folder)
+
 (* those next to somebody who is in this folder: around it, or below the first one upwards that has any *)
 let near ~root folder =
-  let rec above folder = if App_dune.includes_it folder then Some folder else if folder = root then None else above (Filename.dirname folder) in
   let rec upwards folder = match below folder with [] when folder <> root -> upwards (Filename.dirname folder) | found -> found in
-  match above folder with Some app -> [ app ] | None -> upwards folder
+  match around ~root folder with Some app -> [ app ] | None -> upwards folder
 
 (* a path as somebody in this folder writes it *)
 let rec seen_from folder path =

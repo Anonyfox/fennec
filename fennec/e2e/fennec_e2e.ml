@@ -105,6 +105,10 @@ module Make (H : HUNT) = struct
   (* not the port: the gateway holds it before the first build is done *)
   let ready ?(timeout = 180.) p = S.wait_output p ~timeout "· watching "
 
+  let told () =
+    let lines = try In_channel.with_open_bin (Filename.concat (root ()) ".fennec/agent/events.jsonl") In_channel.input_lines with Sys_error _ -> [] in
+    List.filter_map (fun line -> try Some (Yojson.Safe.from_string line) with Yojson.Json_error _ -> None) lines
+
   let console sb phrase =
     let run args = fennec () :: "console" :: args and env = database sb @ temporary sb and cwd = app_dir () in
     let socket =

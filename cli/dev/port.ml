@@ -1,126 +1,71 @@
-(* See port.mli. Who is listening on a TCP port, and whether a holder is our own dev server.
+(* See port.mli. *)
 
-   The reclaim path SIGKILLs, so [is_ours] — the decision that gates the kill — is a pure, anchored
-   predicate, unit-tested in isolation: it recognises our server binary as the PROGRAM being run
-   (argv[0]), never a process that merely mentions the path as an argument (an editor, a grep). It
-   errs toward NOT-ours; the cost of a miss is a leftover we name instead of auto-kill, vs. the cost
-   of a false positive being SIGKILLing the wrong process. *)
+let rec find ?(from = 0) part text =
+  if from + String.length part > String.length text then None else if String.sub text from (String.length part) = part then Some from else find ~from:(from + 1) part text
 
-(* the path from "_build/" onward (e.g. "_build/default/examples/site/server.bc"); the whole string
-   if there is no "_build/". This build-relative tail is what we match, so a leftover started either
-   absolutely (by a prior supervisor) or relatively is recognised by the same rule. *)
-let build_tail exe =
-  let needle = "_build/" in
-  let ln = String.length exe and lk = String.length needle in
-  let rec find i = if i + lk > ln then None else if String.sub exe i lk = needle then Some i else find (i + 1) in
-  match find 0 with Some i -> String.sub exe i (ln - i) | None -> exe
+let after n text = String.sub text n (String.length text - n)
 
-let basename p = match String.rindex_opt p '/' with Some i -> String.sub p (i + 1) (String.length p - i - 1) | None -> p
-let starts_with s pfx = let lp = String.length pfx in String.length s >= lp && String.sub s 0 lp = pfx
-
-(* does token [t] denote our build artifact? its "_build/…" tail matches at a path boundary (start
-   or '/'), so "…/myfake_build/…/server.bc" and a longer "…/notserver.bc" don't slip through *)
-let is_artifact ~tail t =
-  let lt = String.length tail and la = String.length t in
-  lt > 0 && la >= lt && String.sub t (la - lt) lt = tail && (la = lt || t.[la - lt - 1] = '/')
-
-(* `_build/<profile>/default/X` (the dev loop's ISOLATED build dir — see {!Build_dir}) -> `_build/
-   default/X` (the form a plain `dune build` uses). The dev loop runs the server out of
-   `_build/fastdev.noindex/default/…`, but a leftover may be the de-isolated `_build/default/…` (a plain build,
-   or the test harness's default-built exe) — both are the SAME logical server, so reclaim must
-   recognise either. Unchanged for a tail that is already on the default dir. *)
-let deprofile tail =
-  let p = "_build/" in
-  if not (starts_with tail p) then tail
-  else
-    let rest = String.sub tail (String.length p) (String.length tail - String.length p) in
-    match String.index_opt rest '/' with
-    | Some i when String.sub rest 0 i <> "default" ->
-      let after = String.sub rest (i + 1) (String.length rest - i - 1) in
-      if starts_with after "default/" then p ^ after else tail
-    | _ -> tail
-
-let is_ours ~exe ~cmd =
-  let want = deprofile (build_tail exe) in
-  (* BOTH sides are de-isolated before matching, so a leftover from ANY build dir of the same logical
-     server is ours — the default dir, the isolated one, or one an older fennec named differently
-     (`_build/fastdev` before `_build/fastdev.noindex`). Only the `_build/…` tail is rewritten;
-     [is_artifact]'s path-boundary check still runs on the token, so a fake `…/myfake_build/…` can't
-     slip through. *)
-  let our t =
-    let tail = build_tail t in
-    let token = String.sub t 0 (String.length t - String.length tail) ^ deprofile tail in
-    is_artifact ~tail:want token
+(* What a process runs: the program itself, or what ocamlrun was started with. Whoever only names the path, as an editor or a shell does, runs something else. A path may
+   have blanks in it, so this is the rest of the line, with the arguments. *)
+let run_by command =
+  let rec past_options text =
+    let text = String.trim text in
+    if not (String.starts_with ~prefix:"-" text) then text else match String.index_opt text ' ' with Some i -> past_options (after i text) | None -> ""
   in
-  match String.split_on_char ' ' (String.trim cmd) |> List.filter (fun s -> s <> "") with
-  | [] -> false
-  | argv0 :: rest ->
-    (* our server is the PROGRAM being run: either argv[0] directly (a native exe, or a .bc with a
-       custom runtime), or — the common bytecode case where ps shows "/…/ocamlrun _build/…/server.bc"
-       — an argument of the OCaml runtime. Requiring an ocamlrun argv[0] for the argument case is
-       what separates us from "vim _build/…/server.bc" / "sh -c …", where the path is merely an arg. *)
-    our argv0 || (starts_with (basename argv0) "ocamlrun" && List.exists our rest)
+  let runtime = "ocamlrun " in
+  match find runtime command with
+  | Some 0 -> past_options (after (String.length runtime) command)
+  | Some i when command.[0] = '/' && command.[i - 1] = '/' && not (match find " -" command with Some option -> option < i | None -> false) -> past_options (after (i + String.length runtime) command)
+  | _ -> command
 
-let%test "exe without _build matches its full path as argv0" =
-  is_ours ~exe:"/opt/app/server.bc" ~cmd:"/opt/app/server.bc"
+(* the project that it was built in, and its place in the build folder there *)
+let built_in ~cwd program =
+  let folder = "_build/" in
+  if String.starts_with ~prefix:folder program then Option.map (fun root -> (root, after (String.length folder) program)) (cwd ())
+  else if not (String.starts_with ~prefix:"/" program) then None
+  else Option.map (fun i -> (String.sub program 0 i, after (i + 1 + String.length folder) program)) (find ("/" ^ folder) program)
 
-let%fixture exe_ = "_build/default/examples/site/server.bc"
+type owner = Ours | Another_project | Foreign
 
-let%test "ocamlrun running our .bc is ours (abs runtime)" =
-  is_ours ~exe:exe_ ~cmd:"/Users/x/.opam/5.4.1/bin/ocamlrun _build/default/examples/site/server.bc"
+let is_at text inside = String.starts_with ~prefix:text inside && (String.length inside = String.length text || inside.[String.length text] = ' ')
 
-let%test "ocamlrun running our .bc is ours (bare runtime)" =
-  is_ours ~exe:exe_ ~cmd:("ocamlrun " ^ exe_)
+(* [loop.noindex/programs/<what it is made of>/fennec_parent.bc] *)
+let is_parent inside =
+  match String.split_on_char '/' inside with
+  | loop :: "programs" :: _ :: program :: _ -> String.starts_with ~prefix:"loop" loop && is_at "fennec_parent.bc" program
+  | _ -> false
 
-let%test "our relative path as argv0 is ours" =
-  is_ours ~exe:exe_ ~cmd:exe_
+(* The dev loop's server, a plain build's and a test's are the same one in different build folders. *)
+let is_server ~own inside = is_at own inside || match String.index_opt inside '/' with Some i -> is_at own (after (i + 1) inside) | None -> false
 
-let%test "our absolute path as argv0 is ours" =
-  is_ours ~exe:exe_ ~cmd:"/Users/x/proj/_build/default/examples/site/server.bc"
+let is_same_folder a b = a = b || match Unix.(realpath a, realpath b) with a, b -> a = b | exception Unix.Unix_error _ -> false
 
-let%test "our server with args after argv0 is ours" =
-  is_ours ~exe:exe_ ~cmd:(exe_ ^ " --some-flag")
+let owner ~exe ?(cwd = fun () -> None) command =
+  match (built_in ~cwd:(fun () -> Some (Sys.getcwd ())) exe, built_in ~cwd (run_by command)) with
+  | Some (root, own), Some (folder, inside) when (is_parent inside || is_server ~own inside) && is_same_folder root folder -> Ours
+  | _, Some (_, inside) when is_parent inside -> Another_project
+  | None, None when is_at exe command -> Ours
+  | _ -> Foreign
 
-let%test "abs exe param matches a relatively-started holder" =
-  is_ours ~exe:"/abs/proj/_build/default/examples/site/server.bc" ~cmd:exe_
+let%fixture owner_of ?(exe = "/p/_build/default/examples/site/server.bc") ?cwd command = owner ~exe ?cwd:(Option.map (fun folder () -> Some folder) cwd) command
 
-let%test "vim editing the path is NOT ours (path is argv[1])" =
-  not (is_ours ~exe:exe_ ~cmd:("vim " ^ exe_))
+let%test "a server and a parent of this project, whichever build they are of" =
+  List.for_all (fun command -> owner_of command = Ours)
+    [ "/x/ocamlrun /p/_build/default/examples/site/server.bc"; "/p/_build/default/examples/site/server.bc --some"; "/x/ocamlrun -b /p/_build/fastdev.noindex/default/examples/site/server.bc";
+      "/x/ocamlrun /p/_build/loop.noindex/programs/c57b/fennec_parent.bc"; "/x y/bin/ocamlrun /p/_build/loop-debug.noindex/programs/1/fennec_parent.bc" ]
+  && owner_of ~cwd:"/p" "ocamlrun _build/default/examples/site/server.bc" = Ours
+  && owner_of ~exe:"/a b/_build/default/server.bc" "/x/ocamlrun /a b/_build/default/server.bc" = Ours
 
-let%test "a different app's server is NOT ours" =
-  not (is_ours ~exe:exe_ ~cmd:"_build/default/examples/admin/server.bc")
+let%test "the same place in another project is not this one" =
+  owner_of ~exe:"/p/_build/default/server.bc" "/x/ocamlrun /q/_build/default/server.bc" = Foreign
+  && owner_of ~cwd:"/q" "ocamlrun _build/default/examples/site/server.bc" = Foreign
+  && owner_of "ocamlrun _build/default/examples/site/server.bc" = Foreign
+  && owner_of "/x/ocamlrun /q/_build/loop.noindex/programs/c57b/fennec_parent.bc" = Another_project
 
-let%test "a foreign listener (python) is NOT ours" =
-  not (is_ours ~exe:exe_ ~cmd:"python3 -m http.server 8200 --bind 127.0.0.1")
-
-let%test "a non-'/'-boundary near-miss path is NOT ours" =
-  not (is_ours ~exe:exe_ ~cmd:"/foo/myfake_build/default/examples/site/server.bc")
-
-let%test "the bare path as argv[1] of a wrapper is NOT ours" =
-  not (is_ours ~exe:exe_ ~cmd:("/bin/sh -c " ^ exe_))
-
-let%test "empty command is NOT ours" =
-  not (is_ours ~exe:exe_ ~cmd:"")
-
-(* cross-build-dir: the dev loop runs the server from _build/fastdev.noindex/default/…, but a leftover
-   (or the test harness's exe) may be the plain _build/default/… form — both are the same logical server *)
-let%fixture fastdev_ = "/p/_build/fastdev.noindex/default/examples/site/server.bc"
-
-let%test "a fastdev leftover is ours to a fastdev dev (the real-operation case)" =
-  is_ours ~exe:fastdev_ ~cmd:("/x/ocamlrun " ^ fastdev_)
-
-let%test "a DEFAULT leftover is ours to a FASTDEV dev (de-isolated form)" =
-  is_ours ~exe:fastdev_ ~cmd:"/x/ocamlrun /p/_build/default/examples/site/server.bc"
-
-let%test "a leftover from an older fennec's build dir (_build/fastdev) is ours" =
-  is_ours ~exe:fastdev_ ~cmd:"/x/ocamlrun /p/_build/fastdev/default/examples/site/server.bc"
-  && is_ours ~exe:"/p/_build/fastdev/default/examples/site/server.bc" ~cmd:("/x/ocamlrun " ^ fastdev_)
-
-let%test "a fastdev near-miss (myfake_build) is still NOT ours" =
-  not (is_ours ~exe:fastdev_ ~cmd:"/foo/myfake_build/fastdev/default/examples/site/server.bc")
-
-let%test "a different app is NOT ours even across build dirs" =
-  not (is_ours ~exe:fastdev_ ~cmd:"/x/ocamlrun /p/_build/default/examples/admin/server.bc")
+let%test "neither is another app, nor who only names it" =
+  List.for_all (fun command -> owner_of ~cwd:"/p" command = Foreign)
+    [ "/x/ocamlrun /p/_build/default/examples/admin/server.bc"; "/x/ocamlrun /p/my_build/default/examples/site/server.bc"; "vim /p/_build/default/examples/site/server.bc";
+      "/bin/sh -c /x/ocamlrun /p/_build/default/examples/site/server.bc"; "python3 -m http.server 8200 --bind 127.0.0.1"; "" ]
 
 (* Linux without lsof (e.g. CI runner images): the same answer from /proc. [listening_inodes ~port
    text] is pure over one /proc/net/tcp{,6} table — the socket inodes in state 0A (LISTEN) whose local
@@ -204,13 +149,24 @@ let listeners port =
   | [] when Sys.file_exists "/proc/net/tcp" -> proc_listeners port
   | l -> l
 
+(* where a process was started, for a path that counts from there *)
+let folder_of pid () =
+  match Unix.readlink (Printf.sprintf "/proc/%d/cwd" pid) with
+  | folder -> Some folder
+  | exception Unix.Unix_error _ -> (
+    let named line = if String.starts_with ~prefix:"n" line then Some (String.sub line 1 (String.length line - 1)) else None in
+    match Command.run [ "lsof"; "-a"; "-p"; string_of_int pid; "-d"; "cwd"; "-Fn" ] with ended -> List.find_map named (String.split_on_char '\n' ended.out))
+
+let owned ~exe port = List.map (fun (pid, command) -> (owner ~exe ~cwd:(folder_of pid) command, (pid, command))) (listeners port)
+
 let reclaim ~exe port =
-  let mine = List.filter (fun (_, cmd) -> is_ours ~exe ~cmd) (listeners port) in
-  List.iter (fun (pid, _) -> try Unix.kill pid Sys.sigkill with _ -> ()) mine;
+  let mine = List.filter (fun (owner, _) -> owner = Ours) (owned ~exe port) in
+  List.iter (fun (_, (pid, _)) -> try Unix.kill pid Sys.sigkill with _ -> ()) mine;
   if mine <> [] then Unix.sleepf 0.2 (* let the port actually free before the retry binds *);
   mine <> []
 
-let foreign_holder ~exe port = List.find_opt (fun (_, cmd) -> not (is_ours ~exe ~cmd)) (listeners port)
+let foreign_holder ~exe port = Option.map snd (List.find_opt (fun (owner, _) -> owner <> Ours) (owned ~exe port))
+let is_another_projects ~exe port = List.mem_assoc Another_project (owned ~exe port)
 
 (* A server does not open its ports itself while it is developed: the parent that all servers are copies of has them, so a visitor who comes between two servers waits
    for the next one. Here they are only looked at, for whoever has one already has to be named before anything is started. *)

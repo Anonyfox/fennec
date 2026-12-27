@@ -37,8 +37,8 @@ When `MONGO_URL` is unset, dev generates a zero-config `burrow://` URL — a dur
 (data survives restarts) with a live mongosh-compatible endpoint, no external process. An explicit
 `MONGO_URL` (`:memory:` / `burrow://` / `mongodb://`) always wins.
 
-For coding agents working on an app, `fennec dev --agent --attach` installs one guarded user-level
-post-tool hook for supported harnesses. After application edits, the devserver verdict is injected
+For coding agents working on an app, `fennec agent attach` installs one user-level
+hook into the harnesses of this machine, once. An agent's first edit starts the devserver where none runs. After application edits, the devserver verdict is injected
 into the next model step, so agents do not need to remember ad-hoc `dune build` / `dune runtest`
 probes. Recovery is `fennec agent status`; low-level hook commands are not the normal workflow.
 Framework and monorepo work uses focused Dune checks instead.

@@ -6,6 +6,9 @@ type t = {
   home : string;  (** the same, absolute: it has the app's [test/] and its [dist/] *)
 }
 
+(** The app that this folder is in, by its own: both absolute. *)
+val around : root:string -> string -> string option
+
 (** From any folder of an app, that app. From one above, the app below it, if it is the only one. Otherwise the error says what to do. *)
 val find : unit -> (t, string) result
 

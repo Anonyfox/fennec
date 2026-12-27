@@ -114,7 +114,7 @@ let[@cron "0 7 * * 1"] every_monday () = Weekly_mail.send_all ()
 | | |
 | --- | --- |
 | `fennec new` | A new app that runs, with tests |
-| `fennec dev` | The server, and every edit in the browser at once. With `--agent --attach`, coding agents get the verdict of each edit |
+| `fennec dev` | The server, and every edit in the browser at once. Coding agents get the verdict of each edit after `fennec agent attach`, once on a machine |
 | `fennec test` | The tests in the code; `http`, `browser` and `system` test the running app, in a real browser if need be |
 | `fennec discover "send a mail"` | What there is for a task, with an example |
 | `fennec console` | The app at a prompt, with its data |

@@ -52,3 +52,12 @@ let%test "remove_tree deletes nested files, and a missing path is fine" =
   remove_tree root;
   remove_tree root;
   (not (Sys.file_exists root)) && Sys.file_exists "/"
+
+let rec workspace_root dir =
+  let parent = Filename.dirname dir in
+  let above = if parent = dir then None else workspace_root parent in
+  let marked = List.exists (fun f -> Sys.file_exists (Filename.concat dir f)) [ "dune-project"; "dune-workspace" ] in
+  if above = None && marked then Some dir else above
+
+let%test "a project within another one is a part of it, as for dune" =
+  Hunt_unit.with_files [ ("dune-project", ""); ("lib/dune-project", "") ] (fun root -> workspace_root (Filename.concat root "lib") = Some root)

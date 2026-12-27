@@ -11,8 +11,8 @@ type result = { harness : string; path : string; changed : bool; message : strin
    user's other settings. [render_feedback] wraps the harness-agnostic feedback text ({!Hook.after}) in this harness's injection JSON — the single per-harness output difference. *)
 type t = {
   id : string;                                              (* stable key: "claude" | "codex" | "vibe" | … *)
-  detect : unit -> bool;                                    (* env sniff so `--attach` self-registers *)
-  installed : unit -> bool;                                 (* harness present on this machine? gates auto-install so `dev --agent` never litters configs for harnesses you don't use *)
+  detect : unit -> bool;                                    (* env sniff so `agent attach` self-registers *)
+  installed : unit -> bool;                                 (* harness present on this machine? gates auto-install so attaching never litters configs for harnesses you don't use *)
   install : unit -> result;                                 (* one universal, project-agnostic entry *)
   uninstall : unit -> result;
   render_feedback : event:string -> text:string -> string;

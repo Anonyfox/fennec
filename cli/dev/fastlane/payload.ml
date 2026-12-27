@@ -26,17 +26,7 @@ let string = field (function `String s -> Some s | _ -> None)
 (* the first entry of an array field — Cline's project root is [workspaceRoots][0] *)
 let first_string_of = field (function `List (`String s :: _) -> Some s | _ -> None)
 
-(* the fennec project root for [start]: the nearest ancestor (inclusive) holding a [dune-project], else
-   [start] itself. Mirrors the dev server's own root notion, so a hook resolving from an edit's path
-   lands on exactly the journal that server writes. *)
-let project_root_of ~start =
-  let rec go dir =
-    if Sys.file_exists (Filename.concat dir "dune-project") then dir
-    else
-      let parent = Filename.dirname dir in
-      if parent = dir then start else go parent
-  in
-  go start
+let project_of start = Option.value (Dirs.workspace_root start) ~default:start
 
 (* Codex supplies the complete apply_patch command, with paths relative to its
    session cwd: the files it writes, absolute. Read only patch headers, never source text or shell
@@ -58,7 +48,7 @@ let codex_patch_files ~cwd input =
   with Type_error _ -> []
 
 let codex_patch_root ~cwd input =
-  match List.sort_uniq String.compare (List.map (fun p -> project_root_of ~start:(Filename.dirname p)) (codex_patch_files ~cwd input)) with
+  match List.sort_uniq String.compare (List.map (fun p -> project_of (Filename.dirname p)) (codex_patch_files ~cwd input)) with
   | [ root ] -> Some root
   | _ -> None
 
@@ -72,7 +62,7 @@ let root input =
   let from_file = match folder_of "file_path" with Some folder -> Some folder | None -> folder_of "filePath" in
   let cwd = folder_of_session input in
   let start = match from_file with Some folder -> folder | None -> Option.value (codex_patch_root ~cwd input) ~default:cwd in
-  project_root_of ~start:(try Unix.realpath start with Unix.Unix_error _ -> start)
+  project_of (try Unix.realpath start with Unix.Unix_error _ -> start)
 
 let%fixture with_project f = Hunt_unit.with_files [ ("dune-project", "(lang dune 3.0)"); ("sub/f.ml", "") ] (fun root -> f (Unix.realpath root))
 

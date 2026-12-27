@@ -90,6 +90,9 @@ module Make (H : HUNT) : sig
       The limit (180 s) leaves room for a first build from nothing. *)
   val ready : ?timeout:float -> H.System.proc -> unit
 
+  (** What {!dev} has told agents since it started, the oldest first: [kind], [summary], [trigger], [findings]. *)
+  val told : unit -> Yojson.Safe.t list
+
   (** Evaluate one OCaml phrase in this app's [fennec console], on the database {!dev} serves, and return what it
       printed ([- : int = 3]). Fails with the output when the phrase does. The first one boots the console, the others of a
       scenario go to the same one: what a phrase defines or caches in memory, the next one sees. *)

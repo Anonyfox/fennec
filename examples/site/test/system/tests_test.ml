@@ -4,20 +4,16 @@ module E2e = Fennec_e2e.Make (Hunt)
 module S = Hunt.System
 open Yojson.Safe.Util
 
-let events sb =
-  S.read sb "agent/events.jsonl" |> String.split_on_char '\n'
-  |> List.filter_map (fun line -> match Yojson.Safe.from_string line with event -> Some event | exception Yojson.Json_error _ -> None)
-
 let%system "a test that never ends silences nothing, and a file's first test runs with the edit that adds it" = fun sb ->
   let app file = Filename.concat (E2e.app_dir ()) file in
-  let dev = E2e.dev sb ~args:[ "--agent-dir=" ^ Filename.concat (S.dir sb) "agent" ] in
+  let dev = E2e.dev sb in
   E2e.ready dev;
   let seen = ref 0 in
   (* the next verdict that says all of this *)
   let told what =
     let says event = List.for_all (S.contains (to_string (member "summary" event))) what in
-    S.wait_until ~timeout:60. (fun () -> List.exists says (List.filteri (fun i _ -> i >= !seen) (events sb)));
-    seen := List.length (events sb)
+    S.wait_until ~timeout:60. (fun () -> List.exists says (List.filteri (fun i _ -> i >= !seen) (E2e.told ())));
+    seen := List.length (E2e.told ())
   in
   S.with_edit sb (app "web/components/marketing/site_card.mlx")
     (fun code -> code ^ "\nlet%test \"goes on and on\" = while true do ignore (Sys.opaque_identity 1) done; true\n")

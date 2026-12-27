@@ -151,8 +151,8 @@ dune locks. `fennec test`'s `dune shutdown` targets the default RPC and can't se
 ## The agent fastlane (how an agent uses this)
 
 The fastlane is its own self-contained library, [`fastlane/`](fastlane/) (`fennec_fastlane`) — a
-harness-free core plus one declarative adapter per coding harness. `fennec dev --agent` writes
-the journal, opens a socket for the hooks AND auto-installs a hook into each harness **present on this machine** (so it never litters
+harness-free core plus one declarative adapter per coding harness. Every `fennec dev` keeps
+the journal and opens a socket for the hooks. `fennec agent attach` (or `fennec dev --agent`) installs the hook into each harness **present on this machine** (so it never litters
 configs for tools you don't use). After each edit the harness runs `fennec agent hook`, which:
 
 - **finds the right project's dev server** from the edit's payload (the edited file's `dune-project`

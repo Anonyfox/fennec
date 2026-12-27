@@ -12,9 +12,11 @@ type session = {
   mutable heard : string list; (* the problems that it knows of, by their keys *)
   mutable kept_at : int; (* the verdict for which its turn was not let go *)
   mutable errors : int;
+  mutable knows : bool; (* what it is about *)
 }
 
 type 'a t = {
+  about : string;
   windows : Windows.t;
   sessions : (string, session) Hashtbl.t;
   mutable undecided : Windows.change list;
@@ -28,12 +30,12 @@ let anonymous = "_"
 (* Until the first verdict the whole app is being built, for minutes maybe, and a save is in that. *)
 let is_beginning t = t.number = 0
 
-let create () = { windows = Windows.create (); sessions = Hashtbl.create 8; undecided = []; findings = []; verdicts = []; number = 0; waiting = [] }
+let create ~about = { about; windows = Windows.create (); sessions = Hashtbl.create 8; undecided = []; findings = []; verdicts = []; number = 0; waiting = [] }
 
 let session t name =
   match Hashtbl.find_opt t.sessions name with
   | Some session -> session
-  | None -> let session = { last = 0; heard = []; kept_at = 0; errors = 0 } in Hashtbl.replace t.sessions name session; session
+  | None -> let session = { last = 0; heard = []; kept_at = 0; errors = 0; knows = false } in Hashtbl.replace t.sessions name session; session
 
 let saved t files = t.undecided <- List.map (Windows.saved t.windows) files @ t.undecided
 let made name change = name = anonymous || List.mem name (Windows.by change)
@@ -137,7 +139,8 @@ let answers t ~is_deciding ~errors =
       let said = since_last t name in
       let failed, last = errors session.errors in
       session.errors <- last;
-      said ^ failed
+      let news = said ^ failed in
+      if news = "" || session.knows then news else (session.knows <- true; news ^ "\n" ^ t.about)
     | Leaves { session } -> to_put_right t session
     | Settled | Began _ -> ""
   in
@@ -148,7 +151,7 @@ let answers t ~is_deciding ~errors =
 let%fixture has = Hunt_unit.contains
 let%fixture problem file message = Finding.of_diagnostic ~file ~message ~text:(file ^ ": " ^ message)
 let%fixture none _ = ("", 0)
-let%fixture project () = let t = create () in told t ~summary:"ready" ~tests:false ~reads:(fun _ -> []) []; t
+let%fixture project () = let t = create ~about:"at 4000" in List.iter (fun name -> (session t name).knows <- true) [ "A"; "B"; anonymous ]; told t ~summary:"ready" ~tests:false ~reads:(fun _ -> []) []; t
 let%fixture began t session files = ask t ~now:0. (Began { session; call = "1"; files }) ""
 let%fixture ended t ?(is_deciding = false) session files = ask t ~now:0. (Ended { session; call = "1"; files }) session; answers t ~is_deciding ~errors:none
 let%fixture verdict t ?(tests = true) ?(reads = fun _ -> []) summary findings = told t ~summary ~tests ~reads findings
@@ -258,9 +261,14 @@ let%test "requests that failed are told to each once" =
   ends "A" = [ ("A", "\n1 failed") ] && ends "A" = [ ("A", "") ] && ends "B" = [ ("B", "\n1 failed") ]
 
 let%test "nobody waits for the first build, unless that is the question" =
-  let t = create () in
+  let t = create ~about:"" in
   saved t [ "a.ml" ];
   ask t ~now:0. Settled "wait";
   let first = ended t ~is_deciding:true "A" [ "a.ml" ] in
   verdict t "ready" [];
   first = [ ("A", "") ] && answers t ~is_deciding:false ~errors:none = [ ("wait", "") ]
+
+let%test "with the first thing that it hears a session is told where the app runs" =
+  let t = project () in
+  let first = edit t "new" "a.ml" "reload" [] and second = edit t "new" "a.ml" "reload" [] in
+  first = "reload\nat 4000" && second = "reload" && ended t "newer" [] = [ ("newer", "") ]

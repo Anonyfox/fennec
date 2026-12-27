@@ -44,7 +44,7 @@ let () =
   check "fennec new wants a name that a package can have"
     (refuses [ "new"; "42" ]
        "fennec new: \"42\" is no name for a project: letters, digits, - and _, with a letter among them");
-  check "fennec agent mark, typed by hand, waits for no input" (told_with_input_open [ fennec; "agent"; "mark"; "--dir"; dir ] = "0");
+  check "fennec agent mark, typed by hand, waits for no input" (told_with_input_open [ fennec; "agent"; "mark" ] = "0");
   (* a project with a dev database, and nobody there to say yes *)
   Out_channel.with_open_bin "dune-project" (fun out -> output_string out "(lang dune 3.0)\n");
   List.iter (fun part -> Unix.mkdir part 0o755) [ ".fennec"; ".fennec/db" ];

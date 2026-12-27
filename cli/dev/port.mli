@@ -2,26 +2,27 @@
     {!Supervisor} to self-heal a held dev port: reclaim a leftover of OUR server, name a foreign
     one.
 
-    The reclaim path SIGKILLs, so {!is_ours} — the predicate that gates the kill — deliberately
-    errs toward NOT-ours: the cost of a miss is a leftover we name instead of auto-killing, vs. the
-    cost of a false positive being SIGKILLing the wrong process. *)
+    Reclaiming kills, so {!owner} is the one place that says what is ours, and says no when in doubt. *)
 
 (** [(pid, full command)] of every process LISTENING on [port] right now: via lsof + ps, or — when
     lsof is absent or finds nothing on Linux — from /proc (net/tcp{,6}, fd links, cmdline). *)
 val listeners : int -> (int * string) list
 
-(** Pure. Does command line [cmd] RUN our server binary [exe]? True iff [argv[0]] is that build
-    artifact — matched by its ["_build/…"] tail at a path boundary — so a process that merely
-    mentions the path as an argument (an editor, a grep, a log line) is NOT ours. This is the gate
-    the reclaim SIGKILL trusts, so it deliberately errs toward NOT-ours. *)
-val is_ours : exe:string -> cmd:string -> bool
+(** Whose program a command line runs, for the server [exe] of this project (its whole path): one that lies in this project's build folder is [Ours], the server or the
+    parent of a [fennec dev]. The parent of a [fennec dev] elsewhere is [Another_project]. Everything else is [Foreign], also an editor that has the file open, and a
+    server at the same place of another project. [cwd] says where it was started, for a path that counts from there. *)
+type owner = Ours | Another_project | Foreign
 
-(** SIGKILL any leftover of our own server [exe] that is holding [port]; [true] iff something was
-    killed. Waits briefly after a kill so the port is actually free before the caller retries. *)
+val owner : exe:string -> ?cwd:(unit -> string option) -> string -> owner
+
+(** SIGKILL what is [Ours] at this port; [true] iff something was killed. Waits briefly after a kill so the port is free before the caller retries. *)
 val reclaim : exe:string -> int -> bool
 
-(** The first listener on [port] that is NOT ours — a process to name for the user, not kill. *)
+(** The first listener that is not [Ours]: a process to name for the user, not to kill. *)
 val foreign_holder : exe:string -> int -> (int * string) option
+
+(** Whether another project's [fennec dev] has it. *)
+val is_another_projects : exe:string -> int -> bool
 
 (** Sockets at these ports, and the ports that somebody has. *)
 val take : Paw.Listener.t -> int list -> Unix.file_descr list * int list

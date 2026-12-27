@@ -14,26 +14,7 @@ let mkdir_p dir =
   in
   go dir
 
-let sanitize s =
-  let b = Bytes.of_string s in
-  for i = 0 to Bytes.length b - 1 do
-    let c = Bytes.get b i in
-    let ok =
-      match c with
-      | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '-' | '_' | '.' -> true
-      | _ -> false
-    in
-    if not ok then Bytes.set b i '-'
-  done;
-  Bytes.to_string b
-
-let default_dir ~root =
-  match Sys.getenv_opt "FENNEC_AGENT_DIR" with
-  | Some d when d <> "" -> d
-  | _ ->
-    let state = Dirs.state () in
-    let key = Digest.to_hex (Digest.string root) in
-    Filename.concat (Filename.concat (Filename.concat state "fennec") "agent") (sanitize (Filename.basename root) ^ "-" ^ key)
+let dir_of ~root = Filename.concat root ".fennec/agent"
 
 let json_escape s =
   let b = Buffer.create (String.length s + 16) in
@@ -61,7 +42,7 @@ let append_line path s =
   Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc s; output_char oc '\n'; flush oc)
 
 let start ?dir ?port ?door ~root () =
-  let dir = match dir with Some d when d <> "" -> d | _ -> default_dir ~root in
+  let dir = Option.value dir ~default:(dir_of ~root) in
   mkdir_p dir;
   let events = events_path ~dir in
   let errors = errors_path ~dir in
@@ -323,7 +304,7 @@ let first_build ~dir =
   | _ -> None
 
 let dead_message pid =
-  Printf.sprintf "fennec dev is not running (recorded pid %d is dead). Restart with `fennec dev --agent`." pid
+  Printf.sprintf "fennec dev is not running (recorded pid %d is dead). Start it with `fennec dev`." pid
 
 (* that a build has begun is no answer *)
 let is_told line = event_kind line <> Some "building"
@@ -350,7 +331,7 @@ let wait_next ?after ~dir ~timeout () =
   let rec wait_for_journal () =
     if Sys.file_exists events then Ok ()
     else if Unix.gettimeofday () >= deadline then
-      Error (Printf.sprintf "fennec agent: no event journal at %s; start `fennec dev --agent` first" events)
+      Error (Printf.sprintf "fennec agent: no event journal at %s; start `fennec dev` first" events)
     else (Unix.sleepf 0.05; wait_for_journal ())
   in
   match wait_for_journal () with
@@ -407,7 +388,7 @@ let status ~dir =
   let alive =
     match liveness ~dir with
     | `Alive -> "alive=true\n"
-    | `Dead pid -> Printf.sprintf "alive=false\nrestart=fennec dev --agent\nstale_pid=%d\n" pid
+    | `Dead pid -> Printf.sprintf "alive=false\nrestart=fennec dev\nstale_pid=%d\n" pid
     | `Unknown -> "alive=unknown\n"
   in
   let latest =

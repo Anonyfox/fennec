@@ -16,12 +16,10 @@ let () =
   Sys.catch_break true;
   let files = Grown.files ~areas:!areas ~apps:!apps in
   Loop.write dir files;
-  let loop = Loop.start ~fennec:!fennec ~dir ~port:!port () in
-  Fun.protect ~finally:(fun () -> Loop.stop loop; Loop.write dir files) @@ fun () ->
   let missed = ref 0 in
   let check what is_so said = if not is_so then (incr missed; Printf.printf "NOT SO  %s\n%s\n%!" what said) else Printf.printf "ok      %s\n%!" what in
   let started command input =
-    let out, into = Unix.open_process_args !fennec (Array.of_list ((!fennec :: "agent" :: command) @ [ "--dir"; Loop.agent_dir loop ])) in
+    let out, into = Unix.open_process_args !fennec (Array.of_list (!fennec :: "agent" :: command)) in
     output_string into input;
     close_out into;
     (out, into)
@@ -53,6 +51,47 @@ let () =
     Printf.printf "%-52s %4.0f ms of %.0f\n%!" what time budget
   in
   let is_silent = ( = ) "" in
+  (* ---- nobody has started one ---- *)
+  let dev option = ignore (Sys.command (Printf.sprintf "cd %s && %s dev %s > /dev/null" (Filename.quote dir) (Filename.quote !fennec) option)) in
+  let agent_file name = Loop.read (Filename.concat dir (".fennec/agent/" ^ name)) in
+  let is_ready () = has (agent_file "events.jsonl") "\"kind\":\"ready\"" in
+  let forget name = try Sys.remove (Filename.concat dir (".fennec/agent/" ^ name)) with Sys_error _ -> () in
+  dev "--stop";
+  let file, text = changed 0 "component, text" in
+  let at_rest, _ = call (edit ~session:"A" file) (fun () -> save file text) in
+  check "one that a person has ended is not started" (at_rest = "") at_rest;
+  List.iter forget [ "stopped"; "events.jsonl"; "status" ];
+  before (edit ~session:"A" file);
+  before (edit ~session:"B" file);
+  let a = after (edit ~session:"A" file) and b = after (edit ~session:"B" file) in
+  let a = said a and b = said b in
+  check "an edit starts one" (has a "has been started" || has b "has been started") (a ^ b);
+  check "that gets ready" (Loop.until ~limit:300. is_ready) (agent_file "output.txt");
+  let file, text = changed 1 "component, text" in
+  let heard, _ = call (edit ~session:"A" file) (fun () -> save file text) in
+  check "and tells what comes of the next one, and where the app runs" (has heard "tests" && has heard "http://localhost:") heard;
+  let pid = agent_file "status" in
+  let c, _ = call (edit ~session:"C" "test/notes.txt") (fun () -> save "test/notes.txt" "c") in
+  check "nobody starts another one" (c = "" && agent_file "status" = pid) c;
+  (* ---- a second project, or a second worktree of this one ---- *)
+  let beside = dir ^ "-beside" in
+  Loop.write beside files;
+  let in_beside option = ignore (Sys.command (Printf.sprintf "cd %s && %s dev %s" (Filename.quote beside) (Filename.quote !fennec) option)) in
+  let port_of project =
+    let line = List.find_opt (String.starts_with ~prefix:"port=") (String.split_on_char '\n' (Loop.read (Filename.concat project ".fennec/agent/status"))) in
+    Option.bind line (fun line -> int_of_string_opt (String.sub line 5 (String.length line - 5)))
+  in
+  let answers port = match Loop.get ~port "/" with status, _ -> status > 0 | exception _ -> false in
+  in_beside "--until-idle > /dev/null 2>&1 &";
+  let both () = match (port_of dir, port_of beside) with Some here, Some there -> here <> there && answers here && answers there | _ -> false in
+  check "one of another project has its own address, and takes nothing away" (Loop.until ~limit:300. both && agent_file "status" = pid) (Loop.read (Filename.concat beside ".fennec/agent/output.txt"));
+  in_beside "--stop > /dev/null";
+  dev "--stop";
+  check "it ends when it is told" (Loop.until ~limit:20. (fun () -> not (has (agent_file "events.jsonl") "\"kind\":\"ready\"") || has (agent_file "events.jsonl") "stopped")) (agent_file "output.txt");
+  (* ---- one that somebody has typed ---- *)
+  Loop.write dir files;
+  let loop = Loop.start ~fennec:!fennec ~dir ~port:!port () in
+  Fun.protect ~finally:(fun () -> Loop.stop loop; Loop.write dir files) @@ fun () ->
   rounds "an edit, and what came of it" 120. ~is_right:(fun said -> has said "tests") (fun i ->
       let file, text = changed (i mod !areas) "component, text" in
       call (edit ~session:"A" file) (fun () -> save file text));

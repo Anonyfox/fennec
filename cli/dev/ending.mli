@@ -10,8 +10,10 @@
 (** To be done at the end. What was added last is done first. *)
 val add : (unit -> unit) -> unit
 
-(** Ctrl-C, a [kill] and a closed terminal lead to {!now}. *)
-val on_signals : unit -> unit
+(** Ctrl-C, a [kill] and a closed terminal lead to {!now}, Ctrl-C after [by_hand]. *)
+val on_signals : ?by_hand:(unit -> unit) -> unit -> unit
+
+val has_begun : unit -> bool
 
 (** Do it all and leave, with 0 or the exit [code] of what went wrong. A second call, a second Ctrl-C, leaves at once. *)
 val now : ?code:int -> unit -> 'a

@@ -16,7 +16,9 @@ type request =
 (** The session of a harness that tells none: all is its own. *)
 val anonymous : string
 
-val create : unit -> 'a t
+val create : about:string -> 'a t
+(** [about] is what each session is told once, with the first thing that it hears. *)
+
 val saved : 'a t -> string list -> unit
 
 (** A verdict on all that was saved since the last one. [reads] has the files that one depends on. Without [tests] none ran, and those that failed before still do. *)
