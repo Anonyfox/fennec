@@ -204,6 +204,13 @@ let without_database why files =
   if is_dev then Option.iter (Printf.eprintf "If nothing in it is needed, remove %s: the app then begins with a new one.\n%!") files;
   exit 1
 
+(* What does not work at the start is said in a sentence, and the server does not start. *)
+let or_exit boot =
+  let refuse why = Printf.eprintf "fennec: %s\n%!" why; exit 1 in
+  try boot () with
+  | Invalid_argument why | Migration.Stop why -> refuse why
+  | Burrow_mongoc.Client.Unreachable { why; _ } -> refuse ("the database does not answer. " ^ why)
+
 let with_runtime (f : env:_ -> sw:Eio.Switch.t -> unit) : unit =
   (* the process CSPRNG, seeded from the OS — before anything (accounts, TLS, an app's own
      [Mirage_crypto_rng.generate]) can ask for randomness; never a userland chore *)
@@ -221,11 +228,10 @@ let with_runtime (f : env:_ -> sw:Eio.Switch.t -> unit) : unit =
   ambient_sleep := Some (Eio.Time.sleep (Eio.Stdenv.clock env));
   (* install the ambient Eio switch (app + accounts collections open by name — no [sw] threading) and,
      for a burrow:// URL with an authority, front the embedded engine over the MongoDB wire protocol *)
-  (try Fennec_data.boot ~sw ~net () with Fennec_data.Unusable { why; files } -> without_database why files);
+  or_exit (fun () -> try Fennec_data.boot ~sw ~net () with Fennec_data.Unusable { why; files } -> without_database why files);
   (* outbound email transport from MAIL_URL (unset ⇒ dev log), on the server's Eio loop; then bridge Mail
      through the effects outbox, so a send made inside a workflow/reaction is recorded durably and
      delivered exactly-once by the worker (a direct send stays inline) *)
-  let or_exit boot = try boot () with Invalid_argument why -> Printf.eprintf "fennec: %s\n%!" why; exit 1 in
   or_exit (Fennec_mail.boot ~net);
   Mail_outbox.install ();
   (* the ambient outbound-HTTPS transport the Accounts SSO presets use for token-exchange / JWKS calls *)
@@ -249,11 +255,10 @@ let with_runtime (f : env:_ -> sw:Eio.Switch.t -> unit) : unit =
 
 (* what the data has to be before anybody is answered, or the program ends and says why *)
 let prepare ~env ~accept_newer =
-  try
-    let database = Fennec_pulse_workflow.Seed.look () in
-    Migration.at_start ~clock:(Eio.Stdenv.clock env) ~accept_newer;
-    Fennec_pulse_workflow.Seed.fill database
-  with Migration.Stop why -> Printf.eprintf "fennec: %s\n%!" why; exit 1
+  or_exit @@ fun () ->
+  let database = Fennec_pulse_workflow.Seed.look () in
+  Migration.at_start ~clock:(Eio.Stdenv.clock env) ~accept_newer;
+  Fennec_pulse_workflow.Seed.fill database
 
 (* start the dev-only eval engine if it registered itself (the byte build) and we are in dev — so
    `fennec console` can attach to this live process. A prod build (no engine linked) is a silent no-op,
@@ -350,6 +355,7 @@ let serve ?(timeout = 30.0) ?(grace = 8.0) ?(max_conns = 10_000) ?tls ?acme ?gua
   | Refuse why -> Printf.eprintf "%s: %s\n%!" (Filename.basename Sys.argv.(0)) why; exit 2
   | Accounts args -> with_runtime @@ fun ~env:_ ~sw:_ -> exit (Accounts_cli.run args)
   | Settings -> let stores = stores () in print_string (Settings.table ~stores ()); if Settings.wrong ~stores () <> [] then exit 1
+  | Collections -> print_string Fennec_pulse_sift.Shapes.(to_text (declared ()))
   | Migrate { accept_newer } -> look_at_settings ~checking:false; migrate ~accept_newer
   | Run { migration; dry } -> run_by_hand ~dry migration
   | (Serve _ | Check) as asked ->

@@ -18,7 +18,7 @@ let libraries_of_output text =
   String.split_on_char '\n' text
   |> List.filter_map (fun l ->
          let l = String.trim l in
-         if l = "" || String.ends_with ~suffix:":" l then None
+         if l = "" || String.ends_with ~suffix:":" l || l = "statically linked" then None
          else
            (* ldd: "libgmp.so.10 => /usr/lib/x86_64-linux-gnu/libgmp.so.10 (0x…)"; otool: "/path (compat…)" *)
            let l = match String.index_opt l '>' with Some i -> String.trim (String.sub l (i + 1) (String.length l - i - 1)) | None -> l in
@@ -35,6 +35,8 @@ let%test "ldd: libc family is system, a -dev package's .so is foreign" =
   foreign_of_output
     "\tlinux-vdso.so.1 (0x00007ffd)\n\tlibgmp.so.10 => /lib/x86_64-linux-gnu/libgmp.so.10 (0x00007f)\n\tlibm.so.6 => /lib/x86_64-linux-gnu/libm.so.6 (0x1)\n\tlibc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x2)\n\t/lib64/ld-linux-x86-64.so.2 (0x3)\n"
   = [ "/lib/x86_64-linux-gnu/libgmp.so.10" ]
+
+let%test "one that needs nothing" = foreign_of_output "\tstatically linked\n" = []
 
 let foreign ~exe =
   let tool = if Sys.file_exists "/usr/bin/otool" then "otool -L" else "ldd" in

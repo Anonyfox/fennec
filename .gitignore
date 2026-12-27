@@ -2,6 +2,7 @@ _build/
 _opam/
 **/.fennec/*
 !**/.fennec/app.dune
+!**/.fennec/collections.txt
 *.install
 *.merlin
 .DS_Store

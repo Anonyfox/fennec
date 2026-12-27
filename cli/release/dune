@@ -5,7 +5,7 @@
 ; exe) and Build_dir (the build-layout authority) — no Eio, no compiler, no app code.
 (library
  (name fennec_release)
- (libraries unix fennec_dev fennec_routes)
+ (libraries unix fennec_dev fennec_routes fennec.pulse.sift)
  (inline_tests
   (backend hunt.ppx))
  (preprocess

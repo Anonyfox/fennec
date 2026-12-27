@@ -6,6 +6,7 @@ type t =
   | Run of { migration : string; dry : bool }
   | Accounts of string list
   | Settings
+  | Collections
   | Check
   | Say of string  (** what there is *)
   | Refuse of string

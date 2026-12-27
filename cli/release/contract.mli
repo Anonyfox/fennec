@@ -11,7 +11,8 @@ val human_size : int -> string
     about its [settings]. [embedded] is [Some n] (a web app, [n] files baked in) or [None] (API/SSR-only). *)
 val render : path:string -> bytes:int -> embedded:int option -> settings:string -> string
 
-(** The second half of an image, below its [FROM]: the program copied [from] there, a user without rights, and volumes for what has to stay. *)
+(** The stage [runtime] of an image, with what it needs before it: the program copied [from] there and nothing beside it but whom to trust, a user without rights, and volumes
+    for what has to stay. *)
 val runtime : from:string -> name:string -> string
 
 (** A whole Dockerfile around the program that is staged at [bin], a path from the folder of the project. *)

@@ -1,4 +1,5 @@
 (lang dune 3.17)
+(name fennec)
 
 (generate_opam_files true)
 

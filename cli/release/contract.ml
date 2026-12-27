@@ -37,13 +37,16 @@ let%test "the embed count is pluralised, API-only is labelled" =
   Hunt_unit.contains (render ~path:"p" ~bytes:1 ~embedded:(Some 1) ~settings:"") "1 file)"
   && Hunt_unit.contains (render ~path:"p" ~bytes:1 ~embedded:None ~settings:"") "API/SSR-only"
 
-(* Both images are this one: the program and nothing beside it, for a user who may do nothing else, with folders where data can stay. *)
+(* Both images are this one: the program and nothing beside it, for a user who may do nothing else, with folders where data can stay. There is no shell in it and no
+   package that could be out of date. Whoever calls others with https needs to know whom to trust, so that list is there. *)
 let runtime ~from ~name =
   Printf.sprintf
-    {|RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates \
- && rm -rf /var/lib/apt/lists/* \
- && install -d -o 10001 -g 10001 /data
+    {|FROM debian:stable-slim AS around
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && mkdir -p /around/data /around/tmp && chmod 1777 /around/tmp
+
+FROM scratch AS runtime
+COPY --from=around /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=around --chown=10001:10001 /around/ /
 COPY %s /app/%s
 
 # It listens at every address of the container: docker run -p 80:8080. With ~acme it has https there, and plain HTTP beside it:
@@ -60,9 +63,9 @@ CMD ["/app/%s"]
 |}
     from name name
 
-let%test "an image has a user without rights, folders that stay, and nothing that would have to be said again" =
+let%test "an image has a user without rights, folders that stay, whom to trust, and nothing that would have to be said again" =
   let d = runtime ~from:"dist/shop" ~name:"shop" in
-  List.for_all (Hunt_unit.contains d) [ "COPY dist/shop /app/shop\n"; "USER 10001:10001\n"; {|VOLUME ["/data", "/tmp"]|}; {|CMD ["/app/shop"]|}; "-o 10001 -g 10001 /data\n" ]
+  List.for_all (Hunt_unit.contains d) [ "FROM scratch AS runtime"; "COPY dist/shop /app/shop\n"; "USER 10001:10001\n"; {|VOLUME ["/data", "/tmp"]|}; {|CMD ["/app/shop"]|}; "--chown=10001:10001 /around/ /\n"; "/etc/ssl/certs/ca-certificates.crt\n" ]
   && not (Hunt_unit.contains d "FENNEC_ENV")
 
 let dockerfile ~name ~bin =
@@ -71,7 +74,6 @@ let dockerfile ~name ~bin =
   Printf.sprintf
     {|# Written by `fennec release --docker`: an image with the program that it has built, which has to be one for Linux. On a Mac
 # `fennec release --target linux/amd64 --image shop:1` builds both inside of Docker.
-FROM debian:stable-slim
 %s|}
     (runtime ~from:bin ~name)
 

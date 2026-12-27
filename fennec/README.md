@@ -81,8 +81,8 @@ The server begins at once, and a name is served as soon as its certificate has c
 or why not and when the next try is. Each name is looked after by itself, so one that does not lead here
 yet keeps no other waiting. In development nothing is ever ordered. Certificates are kept in
 `$FENNEC_ACME_DIR` (else `~/.local/state/fennec/acme`): in a container that has to be a volume. A store
-of your own (`Paw.Cert_store`) shares them among several servers, of which one orders. Self-contained
-binaries link `libgmp` statically across the mac / linux (incl. musl) matrix.
+of your own (`Paw.Cert_store`) shares them among several servers, of which one orders. On Linux
+`fennec release` links everything in, the C library too, so the one file runs in an empty image.
 
 ## Fur — the isomorphic UI — `fennec.fur`
 

@@ -1,14 +1,6 @@
-(* See release.mli. The pipeline that ties the focused modules together:
+(* See release.mli.
 
-     Target.resolve  →  Build.run  →  gate (Lean + Verify + Tryout)  →  Stage.run  →  Contract
-
-   Each step short-circuits with an actionable message; only a fully built, prod-lean, embed-verified
-   artifact gets staged. The gate is the value: it refuses to ship a binary that links the heavy test
-   machinery (Lean) or that compiled fine but baked in no web root (Verify) — the two silent prod
-   failures a plain `dune build --profile release` would let through.
-
-   I/O contract: progress + the deploy contract go to STDOUT (so `--check`'s verdict and the contract
-   are pipeable in CI); every diagnostic + warning goes to STDERR (via {!err} / [Printf.eprintf]). *)
+   What the user waits for and what they get goes to stdout, so that it can be piped; what is wrong goes to stderr. *)
 
 type opts = {
   outdir : string;
@@ -57,6 +49,9 @@ let gate (t : Target.t) : (int option, string) result =
       Error
         "the files of the pages are not in the program, so its .fennec/app.dune is not the one of this Fennec. Remove it: the next `fennec` command writes it.")
 
+(* asked with nothing said, so it is what is needed and not how this machine is *)
+let asked exe word = (Fennec_dev.Command.run [ "/usr/bin/env"; "-i"; exe; word ]).out
+
 (* stage the artifact + emit the contract (and Dockerfile). Reached only once the gate is green. *)
 let finish opts (t : Target.t) (embedded : int option) : int =
   match Stage.run ~built_exe:t.Target.built_exe ~outdir:opts.outdir ~name:t.Target.name ~strip:opts.strip with
@@ -71,43 +66,44 @@ let finish opts (t : Target.t) (embedded : int option) : int =
         Printf.printf "  wrote ./Dockerfile\n"
       with Sys_error msg -> Printf.eprintf "fennec release: could not write Dockerfile: %s\n%!" msg
     end;
-    (* asked with nothing said, so it is what is needed and not how this machine is *)
-    let asked = Fennec_dev.Command.run [ "/usr/bin/env"; "-i"; staged.Stage.path; "settings" ] in
-    print_string (Contract.render ~path:staged.Stage.path ~bytes:staged.Stage.bytes ~embedded ~settings:asked.out);
+    print_string (Contract.render ~path:staged.Stage.path ~bytes:staged.Stage.bytes ~embedded ~settings:(asked staged.Stage.path "settings"));
     0
+
+(* What it says of its data, against the release before. Only a release that is handed out is the one that the next is compared with. *)
+let compare_data ~home ~is_kept now =
+  let before = Kept_data.before ~home in
+  let changes = match before with None -> None | Some before -> Kept_data.told (Kept_data.compare ~before ~now:(Kept_data.Shapes.of_text now)) in
+  Option.iter (Printf.eprintf "fennec release: note: the data is not the same as in the release before:\n%s\n%!") changes;
+  if is_kept && now <> "" then begin
+    Kept_data.keep ~home now;
+    if before = None || Option.map Kept_data.Shapes.to_text before <> Some now then Printf.printf "fennec release: %s says what the collections hold. Commit it with this release: the next one is compared with it.\n%!" Kept_data.file
+  end
 
 let run_host opts (t : Target.t) : int =
   Printf.printf "fennec release: building %s (profile %s)…\n%!" t.Target.name Fennec_dev.Build_dir.release_profile;
   let workspace =
     match Static_link.prepare ~root:t.Target.root with
     | Static_link.Workspace w -> Some w
-    | Static_link.Skipped why -> Printf.eprintf "fennec release: not linking GMP statically — %s\n%!" why; None
+    | Static_link.Skipped why -> Printf.eprintf "fennec release: the program will need libraries of this machine: %s\n%!" why; None
   in
   match Result.bind (Build.run ?workspace ~root:t.Target.root ~target:t.Target.exe_target ()) (fun () -> gate t) with
   | Error why -> err "%s" why
   | Ok embedded when opts.check_only ->
+    compare_data ~home:t.Target.home ~is_kept:false (asked t.Target.built_exe "collections");
     Printf.printf "fennec release: ✓ %s is prod-lean and %s (checked — nothing staged)\n%!" t.Target.name
       (match embedded with Some n -> Printf.sprintf "embeds %d asset(s)" n | None -> "API/SSR-only");
     0
-  | Ok embedded -> finish opts t embedded
+  | Ok embedded ->
+    compare_data ~home:t.Target.home ~is_kept:true (asked t.Target.built_exe "collections");
+    finish opts t embedded
 
 (* ── cross-platform builds (Docker) ─────────────────────────────────────────────────────────────── *)
 
-(* per-Dockerfile ignore so the build context skips the heavy / irrelevant trees (BuildKit reads
-   `<dockerfile>.dockerignore`); without it `COPY . .` would ship _build/.git/node_modules into Docker *)
-let dockerignore = "**/_build\n.git\ndist\n**/.fennec/*\n!**/.fennec/app.dune\nnode_modules\n_opam\n*.install\n"
+(* What is built here stays here; BuildKit reads it as <dockerfile>.dockerignore *)
+let dockerignore = "**/_build\n.git\ndist\n**/dist\n**/.env\n**/.fennec/*\n!**/.fennec/app.dune\n!.fennec/release/packages/*.opam\nnode_modules\n_opam\n*.install\n"
 
-(* one target: write the generated Dockerfile (+ its .dockerignore) under .fennec/release/ and run buildx
-   with the whole project as the build context. Docker's output streams through. *)
-let cross_one ~root ~base ~(t : Target.t) ~(output : Cross.output) (p : Cross.platform) : bool =
-  let dir = Filename.concat root ".fennec/release" in
-  Util.mkdir_p dir;
-  let dockerfile = Filename.concat dir (Cross.slug p ^ ".Dockerfile") in
-  let write path s = Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc s) in
-  write dockerfile (Cross.build_dockerfile ~base ~exe_target:t.Target.exe_target ~name:t.Target.name ~output);
-  write (dockerfile ^ ".dockerignore") dockerignore;
-  Printf.printf "fennec release: cross-building %s for %s …\n%!" t.Target.name (Cross.docker_platform p);
-  Sys.command (Cross.buildx_command ~platform:p ~dockerfile ~context:root ~output) = 0
+let cross_one ~(t : Target.t) ~dockerfile ~output (p : Cross.platform) =
+  Sys.command (Cross.buildx_command ~platform:p ~dockerfile ~context:t.root ~output) = 0
 
 let run_cross opts (targets : Cross.platform list) (t : Target.t) : int =
   match Cross.docker_available () with
@@ -120,15 +116,33 @@ let run_cross opts (targets : Cross.platform list) (t : Target.t) : int =
       | Some tag -> Cross.To_image (if multi then tag ^ "-" ^ p.Cross.arch else tag)
       | None -> Cross.To_dir (Filename.concat opts.outdir (Cross.slug p))
     in
-    let results = List.map (fun p -> let out = output_for p in (p, out, cross_one ~root:t.Target.root ~base ~t ~output:out p)) targets in
+    let dir = Filename.concat t.root ".fennec/release" in
+    let dockerfile = Filename.concat dir "Dockerfile" in
+    Util.mkdir_p dir;
+    let write path text = Out_channel.with_open_bin path (fun file -> output_string file text) in
+    match Packages.write ~root:t.root ~into:(Filename.concat dir "packages") with
+    | Error why -> err "%s" why
+    | Ok () ->
+    write dockerfile (Cross.build_dockerfile ~base ~folder:(Filename.dirname t.exe_target) ~name:t.name);
+    write (dockerfile ^ ".dockerignore") dockerignore;
+    let build p =
+      Printf.printf "fennec release: building %s for %s …\n%!" t.name (Cross.docker_platform p);
+      let out = output_for p in
+      (p, out, cross_one ~t ~dockerfile ~output:out p)
+    in
+    let results = List.map build targets in
+    (* it says the same on every platform, so the first one is asked *)
+    let says = Filename.concat dir "says" in
+    let answers = match results with (p, _, true) :: _ when cross_one ~t ~dockerfile ~output:(What_it_says says) p -> fun word -> (try Util.read_file (Filename.concat says word) with Sys_error _ -> "") | _ -> Fun.const "" in
+    compare_data ~home:t.home ~is_kept:((not opts.check_only) && List.for_all (fun (_, _, ok) -> ok) results) (answers "collections");
     Printf.printf "\n";
     List.iter
       (fun (p, out, ok) ->
-        let where = match out with Cross.To_image tag -> "image " ^ tag | Cross.To_dir d -> Filename.concat d t.Target.name in
+        let where = match out with Cross.To_image tag -> "image " ^ tag | Cross.To_dir d | Cross.What_it_says d -> Filename.concat d t.Target.name in
         Printf.printf "  %s  %s → %s\n" (if ok then "\xe2\x9c\x93" else "\xe2\x9c\x97") (Cross.docker_platform p) where)
       results;
     let failed = List.filter (fun (_, _, ok) -> not ok) results in
-    if failed = [] then 0
+    if failed = [] then (Printf.printf "\n  what it reads from its environment:\n\n%s" (answers "settings"); 0)
     else (Printf.eprintf "fennec release: %d of %d target(s) failed (see the build output above)\n%!" (List.length failed) (List.length targets); 1)
 
 (* Anybody can read a script. That a page is closed keeps its data, and not its code. *)

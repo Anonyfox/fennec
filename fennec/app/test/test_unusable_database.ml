@@ -55,6 +55,9 @@ let () =
   check "an address with a mistake is told" (ends_with "burrow://db/data/main") (function
     | WEXITED 1, [ why ] -> String.starts_with ~prefix:"fennec: MONGO_URL does not work: " why
     | _ -> false);
+  check "and a server that does not answer" (ends_with ~mode:"production" "mongodb://127.0.0.1:1/x?serverSelectionTimeoutMS=300") (function
+    | WEXITED 1, [ why ] -> String.starts_with ~prefix:"fennec: the database does not answer. " why
+    | _ -> false);
   Array.iter (fun name -> Sys.remove (Filename.concat files name)) (Sys.readdir files);
   Sys.rmdir files;
   Sys.rmdir dir;

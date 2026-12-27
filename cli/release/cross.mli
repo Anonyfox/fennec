@@ -1,11 +1,5 @@
-(** Cross-platform release builds via Docker — the engine behind [fennec release --target <platform>].
-
-    OCaml native cross-compilation is the hard path, especially with C stubs (burrow's LMDB, the mongo
-    FFI): there is no official support and it needs per-package overlay toolchains. So we do what
-    [cross-rs] does for Rust — don't cross-compile, build {e natively inside a Docker image that IS the
-    target platform} ([buildx --platform]), then extract the binary to disk ([--output type=local]) or
-    tag a deployable runtime image. Docker reaches Linux targets (amd64/arm64); macOS and Windows have
-    no buildable containers, so those need a native host or a CI matrix (see README.md). *)
+(** [fennec release --target linux/amd64]: OCaml has no cross-compiler that is kept up, so the app is built in a container that is the platform, by [fennec release] in there.
+    That reaches Linux. A Mac makes its own program, without this. *)
 
 (** A build target. [os] is always ["linux"] on the Docker path; [arch] is ["amd64"] | ["arm64"]. *)
 type platform = {
@@ -22,7 +16,10 @@ val docker_platform : platform -> string
 (** Where a cross build sends its result. *)
 type output =
   | To_dir of string  (** extract the stripped binary into this directory (one per target) *)
-  | To_image of string  (** build a slim runtime image and tag it this *)
+  | To_image of string  (** an image with the program and nothing beside it, under this tag *)
+  | What_it_says of string  (** a file for each of {!words} with what the program answers *)
+
+val words : string list
 
 (** The default build image: a self-contained [ocaml/opam] base the generated Dockerfile installs the
     rest of the toolchain into. Override with [--build-image] (e.g. a pre-baked image) for speed. *)
@@ -37,10 +34,8 @@ val parse_targets : string list -> (platform list, string) result
 (** [docker_available ()] is [Ok ()] when [docker buildx] is usable, else an actionable error. *)
 val docker_available : unit -> (unit, string) result
 
-(** [build_dockerfile ~base ~exe_target ~name ~output] is the multi-stage Dockerfile: a [build] stage
-    that compiles [exe_target] under [--profile release] inside the target image, then either a
-    [scratch] [export] stage ({!To_dir}) or a slim [runtime] stage ({!To_image}). *)
-val build_dockerfile : base:string -> exe_target:string -> name:string -> output:output -> string
+val build_dockerfile : base:string -> folder:string -> name:string -> string
+(** For the app in this folder of the project. Every {!output} is a stage of it. *)
 
 (** [buildx_command ~platform ~dockerfile ~context ~output] is the [docker buildx build …] shell command
     that builds [dockerfile] for [platform] over the build [context] and emits per [output]. *)

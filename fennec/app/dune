@@ -26,6 +26,7 @@
   fennec.data
   fennec.bson
   burrow.core
+  burrow.mongoc
   mirage-crypto-rng.unix
   unix
   eio
