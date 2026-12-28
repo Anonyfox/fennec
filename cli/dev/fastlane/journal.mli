@@ -22,7 +22,7 @@ val dir : t -> string
 
 val events_path : dir:string -> string
 (** Path to the JSONL event journal inside [dir]. Agents wait on this file; it is
-    truncated on each fresh dev-session start so ids are session-local. *)
+    truncated on each fresh dev-session start. The ids go on, so whoever waits for what comes after one hears of a session that has begun since. *)
 
 val errors_path : dir:string -> string
 (** Path to the SEPARATE runtime-HTTP-error JSONL stream inside [dir]. Deliberately distinct from

@@ -16,6 +16,9 @@ val is_only_one : root:string -> bool
 val takes_over : root:string -> unit
 (** The same for one that somebody has typed: the others have been told to end. *)
 
+val goes_on : unit -> unit
+(** The process is about to become another program, which is the one of this project then: in between nobody finds that there is none. *)
+
 val stays_ended : root:string -> unit
 (** A person has ended it. *)
 

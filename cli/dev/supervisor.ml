@@ -46,7 +46,13 @@ type t = {
   mutable build : Dune_build.t option;
   mutable is_out_of_date : bool; (* what the one that runs builds *)
   mutable building : (string * Left_off.look) list; (* the files as they were when it began *)
-  mutable is_first : bool; (* nothing of the app is built, and dune is only to make what it stands on *)
+  mutable begins_itself : bool; (* dune is only to make what the app stands on, and all of it is compiled here *)
+  is_new : bool; (* nothing of the app is built *)
+  mutable lacking : (string * (float * int)) list; (* while dune finds something wrong: where packages are installed, for one can be missing or be too old *)
+  mutable updated : (float * (float * int) list) option; (* what it stands on is another one, as it looked at that time *)
+  mutable looked : float; (* when that was asked last *)
+  program : float * int; (* this one, as it was when it began *)
+  mutable remembered : Live.t option; (* whose foundation is written down *)
   mutable is_first_served : bool; (* and since then a browser has not got anything yet *)
   mutable is_unproven : bool; (* this one goes on from where the last one left off, or has compiled all by itself, and dune has not looked at it *)
   seen : (string, unit) Hashtbl.t; (* files that somebody has saved, which dune may have no copy of *)
@@ -309,7 +315,7 @@ let on_event t live : Live.event -> unit = function
 
 let start_dune t watch ~is_quiet =
   t.building <- Watch.files watch;
-  let build = Dune_build.start ~root:t.app.root ~is_quiet [ (if t.is_first then App.foundation t.app else App.dev t.app) ] in
+  let build = Dune_build.start ~root:t.app.root ~is_quiet [ (if t.begins_itself then App.foundation t.app else App.dev t.app) ] in
   t.build <- Some build;
   t.is_out_of_date <- false;
   t.record_pids ~dune:(Some (Dune_build.pid build)) ~server:t.server
@@ -317,13 +323,14 @@ let start_dune t watch ~is_quiet =
 let ask t targets =
   let rules env = Command.run ~env ([ "dune"; "rules" ] @ Build_dir.profile_flag () @ targets) in
   (* In the folder of its own, for a dune that builds has the other one. At the first start none does, and all that it makes to answer is needed there. *)
-  let said = if t.is_first then rules [] else rules (Build_dir.describe_env ~root:t.app.root) in
+  let said = if t.begins_itself then rules [] else rules (Build_dir.describe_env ~root:t.app.root) in
   if not (Command.succeeded said) then failwith (String.trim said.err)
-  else if t.is_first then Scaffold.subst ~find:(t.places.dune ^ "/") ~repl:(t.places.rules ^ "/") said.out
+  else if t.begins_itself then Scaffold.subst ~find:(t.places.dune ^ "/") ~repl:(t.places.rules ^ "/") said.out
   else said.out
 
-(* some archives, by their whole paths *)
+(* some archives, by their whole paths. In an app that was built once they can be there and be of before. *)
 let have_built t files =
+  let files = if t.is_new then List.filter (fun file -> not (Sys.file_exists file)) files else files in
   let context = Build_dir.context_dir ~root:t.app.root ^ "/" in
   let target file = if String.starts_with ~prefix:context file then Some (String.sub file (String.length context) (String.length file - String.length context)) else None in
   match List.filter_map target files with
@@ -375,7 +382,7 @@ let on_foundation t =
   t.is_wanted <- false;
   t.was_wrong <- false;
   go_live t ~build:(have_built t);
-  t.is_first <- false;
+  t.begins_itself <- false;
   t.is_first_served <- true;
   t.is_unproven <- true
 
@@ -403,6 +410,18 @@ let on_good_build t said =
    | _ -> ());
   t.unbuilt <- []
 
+(* also after an error: what could be compiled has been *)
+let remember_with t =
+  match t.live with
+  | Some live when (not t.is_lost) && not (Option.fold ~none:false ~some:(( == ) live) t.remembered) ->
+    Compiled_with.keep ~root:t.app.root ~folder:t.app.folder (Live.foundation live);
+    t.remembered <- Some live
+  | _ -> ()
+
+let where_packages_are () =
+  let of_opam = Option.map (fun switch -> switch / "lib") (Sys.getenv_opt "OPAM_SWITCH_PREFIX") in
+  List.filter (( <> ) "") (String.split_on_char ':' (Option.value (Sys.getenv_opt "OCAMLPATH") ~default:"")) @ Option.to_list of_opam
+
 let on_build t (ended : Dune_build.ended) =
   t.build <- None;
   t.is_unproven <- false;
@@ -410,20 +429,66 @@ let on_build t (ended : Dune_build.ended) =
   t.record_pids ~dune:None ~server:t.server;
   if t.is_out_of_date then ()
   else if Dune_build.is_locked_out ended then t.not_before <- now () +. turn
-  else if ended.is_good then if t.is_first then on_foundation t else on_good_build t ended.said
-  else begin
+  else if not ended.is_good then begin
     let files = t.unbuilt in
     t.is_wanted <- false;
     t.unbuilt <- [];
-    fail t ~files ended.said
+    fail t ~files ended.said;
+    t.lacking <- List.map (fun folder -> (folder, Side.stamp folder)) (where_packages_are ());
+    remember_with t
   end
+  else if t.begins_itself then on_foundation t
+  else begin
+    t.lacking <- [];
+    on_good_build t ended.said;
+    remember_with t
+  end
+
+(* ---- an update ---- *)
+
+(* Somebody has updated Fennec, a package or the compiler while this runs. All begins again with that, this program too: it can be another one. opam takes its time and has a lock on its switch until
+   all is there; whoever else writes there is given the time that a build waits. *)
+let is_opam_done () =
+  match Sys.getenv_opt "OPAM_SWITCH_PREFIX" with
+  | None -> true
+  | Some switch -> (
+    match Unix.openfile (switch / ".opam-switch" / "lock") [ O_RDWR; O_CLOEXEC ] 0 with
+    | exception Unix.Unix_error _ -> true
+    | lock -> Fun.protect ~finally:(fun () -> Unix.close lock) (fun () -> match Unix.lockf lock F_TEST 0 with () -> true | exception Unix.Unix_error _ -> false))
+
+let look_after_foundation ?(at_most_each = 1.) t =
+  if now () -. t.looked > at_most_each then begin
+    t.looked <- now ();
+    (* where a package is one of the project, dune itself is making it *)
+    let is_being_made file = t.build <> None && String.starts_with ~prefix:(t.places.dune ^ "/") file in
+    let program = Sys.executable_name in
+    let others = (if Side.stamp program <> t.program then [ program ] else []) @ Option.fold ~none:[] ~some:Live.other_foundation t.live @ List.filter_map (fun (folder, was) -> if Side.stamp folder <> was then Some folder else None) t.lacking in
+    if List.for_all is_being_made others then t.updated <- None
+    else begin
+      let looks = List.map Side.stamp (Option.fold ~none:[] ~some:Live.foundation t.live @ List.map fst t.lacking) in
+      match t.updated with
+      | Some (since, were) when were = looks ->
+        if now () -. since > quiet && is_opam_done () then begin
+          Ui.notice t.ui Info "Fennec or a package has been updated — starting again with it";
+          Ending.now ~instead:(fun () -> On_demand.goes_on (); Again.start ()) ()
+        end
+      | _ -> t.updated <- Some (now (), looks)
+    end
+  end
+
+(* ---- when dune builds ---- *)
 
 let look_after_dune t watch =
   Option.iter (fun build -> Option.iter (on_build t) (Dune_build.ended build)) t.build;
-  if t.build = None && now () >= t.not_before then
-    if t.is_wanted then start_dune t watch ~is_quiet:false
+  (* what dune would make now it would have to make again *)
+  let start ~is_quiet =
+    look_after_foundation t ~at_most_each:0.;
+    if t.updated = None then start_dune t watch ~is_quiet
+  in
+  if t.build = None && t.updated = None && now () >= t.not_before then
+    if t.is_wanted then start ~is_quiet:false
     else if (t.unbuilt <> [] || (t.is_unproven && (t.is_ready || t.is_told_down))) && (not t.was_wrong) && t.untold = None && now () -. t.since > quiet && Option.fold ~none:true ~some:(fun live -> t.is_lost || not (Live.is_working live)) t.live then
-      start_dune t watch ~is_quiet:true
+      start ~is_quiet:true
 
 (* ---- saves ---- *)
 
@@ -528,6 +593,7 @@ let step t watch =
         (match t.again with Some at when now () >= at && not (Live.is_working live) -> start_server t live | _ -> ());
         List.iter (on_event t live) (Live.step live)
       with why when is_unforeseen why -> lose t why) live;
+  look_after_foundation t;
   judge t;
   answer t;
   Ui.working t.ui (work t);
@@ -594,11 +660,14 @@ let run ~ui ?port ?(until_idle = false) ?console (app : App.t) =
   let dune = Filename.dirname (Build_dir.context_dir ~root) in
   let home = if app.folder = "." then "" else app.folder in
   let places : Side.places = { root; home; dune; own; rules = Build_dir.describe_dir ~root; fennec = Sys.executable_name } in
+  let is_new = left = None && First_start.is_due places ~files:(List.map fst (Watch.files watch)) in
+  let is_updated = (not is_new) && left = None && Compiled_with.is_another ~root ~folder:app.folder in
+  if is_updated then Ui.notice ui Info "Fennec or a package is another one than before — compiling the app with it";
   let t =
     { ui; app; port; where; places; control; gateway = Printf.sprintf "http://%s:%d" (Paw.Listener.host where) port; watched = (if home = "" then Filename.basename root else home); agents;
       tell_of_debug = lazy (if not debug then Ui.notice ui Info "`fennec dev --debug` says where an exception was raised");
       record_pids; progress = Dune_progress.of_build_dir dune; limiter = Crash_limiter.create (); live = None; settings; layout = Side.stamp (app.home / App_dune.path);
-      prompt = Option.bind console (Prompt.start ui ~root ~settings:(Dot_env.for_app settings)); build = None; is_out_of_date = false; building = []; is_first = left = None && First_start.is_due places ~files:(List.map fst (Watch.files watch)); is_first_served = false; is_unproven = false; seen = Hashtbl.create 16; unbuilt = []; is_lost = false; lost_with = 0.; is_wanted = left = None; not_before = 0.; was_wrong = false;
+      prompt = Option.bind console (Prompt.start ui ~root ~settings:(Dot_env.for_app settings)); build = None; is_out_of_date = false; building = []; begins_itself = is_new || is_updated; is_new; lacking = []; updated = None; looked = 0.; program = Side.stamp Sys.executable_name; remembered = None; is_first_served = false; is_unproven = false; seen = Hashtbl.create 16; unbuilt = []; is_lost = false; lost_with = 0.; is_wanted = left = None; not_before = 0.; was_wrong = false;
       untold = None; since = now (); needed = now (); ports = []; have = []; is_blocked = false; server = None; started = 0.; is_ready = false; is_told_down = false; again = None; words = []; heard = [] }
   in
   (* the last thing that is started is the first to end *)

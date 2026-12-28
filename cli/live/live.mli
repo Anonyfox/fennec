@@ -68,4 +68,7 @@ val warm : t -> Fennec_loop.Warm.t
 val foundation : t -> string list
 (** The files that it stands on and that are not the project's: this program, the compiler, the packages. *)
 
+val other_foundation : t -> string list
+(** Those that have been written since. *)
+
 val close : t -> unit

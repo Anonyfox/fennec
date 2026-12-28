@@ -6,11 +6,13 @@ let begun = ref false
 
 let has_begun () = !begun
 
-let now ?(code = 0) () =
+let now ?(code = 0) ?(instead = ignore) () =
+  let is_first = not !begun in
   if not !begun then begin
     begun := true;
     List.iter (fun f -> try f () with _ -> ()) !all
   end;
+  if is_first then instead ();
   exit code
 
 let on_signals ?(by_hand = ignore) () =

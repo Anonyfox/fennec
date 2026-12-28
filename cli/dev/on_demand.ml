@@ -23,15 +23,20 @@ let lock ~root =
   Scaffold.mkdir_p (Filename.dirname file);
   Unix.openfile file [ O_RDWR; O_CREAT; O_CLOEXEC ] 0o644
 
+(* the one that this process has *)
+let held = ref None
+let goes_on () = Option.iter Unix.clear_close_on_exec !held
+
 let is_locked fd = match Unix.lockf fd F_TLOCK 0 with () -> true | exception Unix.Unix_error ((EAGAIN | EACCES), _, _) -> false
-let is_only_one ~root = is_locked (lock ~root)
+let is_only_one ~root = let fd = lock ~root in let is = is_locked fd in if is then held := Some fd; is
 
 let takes_over ~root =
   (try Sys.remove (stopped ~root) with Sys_error _ -> ());
   let fd = lock ~root in
   (* one that has only just begun has no record yet by which it could be told *)
   let rec wait left = if (not (is_locked fd)) && left > 0 then (Command.sleep 0.05; if left mod 20 = 0 then Pidfile.reap_stale ~cwd:root; wait (left - 1)) in
-  wait 100
+  wait 100;
+  held := Some fd
 
 let longest = 3600.
 let is_over ~last ~now = now -. last > longest
@@ -53,7 +58,7 @@ let launch ~root ~home =
       Unix.dup2 ~cloexec:false nothing Unix.stdin;
       Unix.dup2 ~cloexec:false out Unix.stdout;
       Unix.dup2 ~cloexec:false out Unix.stderr;
-      Unix.execv Sys.executable_name [| Sys.executable_name; "dev"; "--until-idle" |]
+      Unix.execv Sys.executable_name [| Fennec_fastlane.Harness.absolute_exe (); "dev"; "--until-idle" |]
     with _ -> Unix._exit 1)
   | _ -> ()
 

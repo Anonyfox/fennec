@@ -42,8 +42,11 @@ scripts. And what the loop does not know, a new package, a changed `dune`, a pag
 **With nothing built**, as after a clone, dune makes only what an app stands on (the alias `foundation` in its `.fennec/app.dune`), and everything of the app is compiled by the loop, as if all its files had just been
 saved ([`first_start.ml`](first_start.ml)). The app is served then, and dune builds the same behind it.
 
-**What a save needs stands by.** The project's own compiler, `fur` and the ppx wait as programs and answer from a copy of themselves ([`standing.ml`](../loop/standing.ml)); js_of_ocaml has read its runtime before anybody saves and
-waits for the module ([`beforehand.ml`](../loop/beforehand.ml)). If one of them gives no good answer, it is run in the ordinary way, so nothing depends on them but the time.
+**After an update** of Fennec, a package or the compiler dune would compile or link all of the app again, so it is begun in the same way ([`compiled_with.ml`](compiled_with.ml)). When the update comes while `fennec dev` runs, it
+waits until opam is through and starts itself again ([`again.ml`](again.ml)): the program can be another one too. Its process stays the same one, and the ids of the journal go on, so an agent that waits is answered.
+
+**What a save needs stands by.** The project's own compiler and js_of_ocaml, `fur` and the ppx wait as programs and answer from a copy of themselves ([`standing.ml`](../loop/standing.ml)). A page is put together here from the
+scripts of its modules, and js_of_ocaml links it only when it needs something of a package that it did not have ([`units.ml`](../loop/units.ml)). If one of the programs gives no good answer, it is run in the ordinary way, so nothing depends on them but the time.
 
 **One server at a time**, for a database on disk is for one. The next one runs all modules but the last while the one before still ends. The parent of all servers holds their ports, so a request between two of them waits for the next one. When a server does not stay up, the parent
 answers itself, with what the server has said ([`down_page.ml`](down_page.ml)).
@@ -82,6 +85,8 @@ neither should have to parse the other's:
 | [`pidfile.ml`](pidfile.ml) | One `fennec dev` for a project: the next one ends the one before. |
 | [`command.ml`](command.ml) | Every other program that an answer is needed from: run without a shell, and a wait still looks after the terminal. |
 | [`ending.ml`](ending.ml) | What is taken back at the end: each thing says so where it is started, so a Ctrl-C leaves nothing at any moment. |
+| [`again.ml`](again.ml) | This very command from the beginning, with what is installed now. |
+| [`compiled_with.ml`](compiled_with.ml) | Which program, compiler and packages dune has built the app with. |
 
 **The app**
 | File | Role |

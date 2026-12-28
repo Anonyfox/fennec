@@ -1,20 +1,51 @@
-(* measure.exe [--areas N] [--apps N] [--rounds N] [--in FOLDER] [--fennec PROGRAM] [--only WORDS]: see README.md *)
+(* measure.exe [--areas N] [--apps N] [--rounds N] [--in FOLDER] [--fennec PROGRAM] [--only WORDS] [--update]: see README.md *)
 open Scale
 
 let median times = match List.sort compare times with [] -> nan | sorted -> List.nth sorted (List.length sorted / 2)
 let ms since = (Unix.gettimeofday () -. since) *. 1000.
 
+(* With dune come to rest in between, for somebody who updates has worked with the app before *)
+let after_an_update ~fennec ~dir ~port files =
+  let package = Package.start ~folder:(Filename.concat dir "installed") and its = Package.files ~below:"" in
+  Loop.write dir (its @ List.filter (fun (file, _) -> not (List.mem_assoc file its)) files);
+  let start = Loop.start ~fennec ~dir ~port in
+  (* where its build is *)
+  Unix.putenv "FENNEC_DEV_PROFILE" (Fennec_dev.Build_dir.dev_loop_profile ~debug:false);
+  let is_there () = let _, page = Loop.get ~port Package.page in Fennec_dev.Diagnostics.find_sub page (Printf.sprintf "<p>%d" (Package.number package)) <> None in
+  let timed what act =
+    let begun = Unix.gettimeofday () in
+    let result = act () in
+    if not (Loop.until ~limit:600. is_there) then failwith (what ^ ": it is not in the page");
+    Printf.printf "%-52s %6.1f s\n%!" what (ms begun /. 1000.);
+    result
+  in
+  (* it is written down then *)
+  let is_at_rest since () = Unix.sleepf 1.; match Unix.stat (Fennec_dev.Build_dir.in_build_root ~root:dir ".fennec-left-off") with { st_mtime; _ } -> st_mtime > since | exception Unix.Unix_error _ -> false in
+  let rest () = if not (Loop.until ~limit:900. (is_at_rest (Unix.gettimeofday ()))) then failwith "dune has not come to an end" in
+  let loop = ref (timed "it serves" start) in
+  Fun.protect ~finally:(fun () -> Loop.stop !loop) @@ fun () ->
+  rest ();
+  timed "another version of a package, while it runs" (fun () -> Package.update package);
+  rest ();
+  Loop.stop !loop;
+  Package.update package;
+  loop := timed "another version of a package, while nobody looked" start
+
 let () =
-  let areas = ref 100 and apps = ref 10 and rounds = ref 5 and place = ref "" and fennec = ref "fennec" and only = ref "" and port = ref 9610 in
+  let areas = ref 100 and apps = ref 10 and rounds = ref 5 and place = ref "" and fennec = ref "fennec" and only = ref "" and port = ref 9610 and update = ref false in
   Arg.parse
     [ ("--areas", Arg.Set_int areas, "N areas of twelve modules (100)"); ("--apps", Arg.Set_int apps, "N apps that show them (10)"); ("--rounds", Arg.Set_int rounds, "N saves of each kind (5)");
       ("--in", Arg.Set_string place, "FOLDER where the app is written and stays"); ("--fennec", Arg.Set_string fennec, "PROGRAM (fennec)"); ("--only", Arg.Set_string only, "WORDS only the saves whose name has them");
-      ("--port", Arg.Set_int port, "PORT (9610)") ]
+      ("--port", Arg.Set_int port, "PORT (9610)"); ("--update", Arg.Set update, "how long it takes until the app stands on another version of a package, instead of the saves") ]
     (fun word -> raise (Arg.Bad word)) "How long until a save is told, and until it is seen.";
   let dir = if !place = "" then Printf.sprintf "%s/fennec-scale/%dx%d" (Filename.get_temp_dir_name ()) !areas !apps else !place in
   Sys.set_signal Sys.sigpipe Signal_ignore;
   Sys.catch_break true;
   let files = Grown.files ~areas:!areas ~apps:!apps in
+  if !update then begin
+    after_an_update ~fennec:!fennec ~dir:(dir ^ "-updated") ~port:!port files;
+    exit 0
+  end;
   Loop.write dir files;
   Printf.printf "%d files in %s\n%!" (List.length files) dir;
   let begun = Unix.gettimeofday () in

@@ -80,6 +80,13 @@ let get ~port address =
     | _ :: status :: _ -> (Option.value (int_of_string_opt status) ~default:0, answer)
     | _ -> (0, ""))
 
+let begun_again t ~after =
+  let status = Filename.concat (Filename.dirname t.journal) "status" in
+  let last = ref after and was = read status in
+  let is_over () = last := max !last (match List.filter (fun event -> text "kind" event = "stopped") (events t) with [] -> 0 | stopped :: _ -> id stopped); read status <> was in
+  if not (until is_over) then failwith ("it goes on with what it had before. " ^ t.output ^ " has what it printed");
+  !last
+
 let stop t =
   (try Unix.kill t.pid Sys.sigint with Unix.Unix_error _ -> ());
   ignore (Unix.waitpid [] t.pid)

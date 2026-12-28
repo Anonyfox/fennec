@@ -292,8 +292,10 @@ let step t =
 let warm t = t.warm
 let foundation t = List.map fst t.foundation
 
+let other_foundation t = are_new t.foundation
+
 let dune_has_built t =
-  if are_new t.foundation <> [] || Warm.is_outgrown t.warm then `Anew
+  if other_foundation t <> [] || Warm.is_outgrown t.warm then `Anew
   else begin
     let others = List.filter_map (fun (file, is_same) -> if is_same then None else Some file) (Warm.agrees t.warm) in
     let archives = are_new t.archives in

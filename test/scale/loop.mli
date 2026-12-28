@@ -38,4 +38,7 @@ val get : port:int -> string -> int * string
 val until : ?limit:float -> (unit -> bool) -> bool
 (** Asks again every two milliseconds. *)
 
+val begun_again : t -> after:int -> int
+(** Waits until it has started itself again after this event, and gives the last one of before. *)
+
 val stop : t -> unit

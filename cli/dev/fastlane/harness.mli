@@ -96,3 +96,6 @@ val render_cline : event:string -> text:string -> string
 
 (** Cursor's injection shape: flat [{"additional_context": text}] (snake_case); empty text → [""]. *)
 val render_cursor : event:string -> text:string -> string
+
+(** The whole path by which this program was called. The small one that opam installs stays, while the one that it has fetched makes room for the next version. *)
+val absolute_exe : unit -> string

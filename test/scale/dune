@@ -2,7 +2,7 @@
 
 (library
  (name scale)
- (modules grown saves loop steps)
+ (modules grown saves loop steps package)
  (enabled_if
   (= %{context_name} default))
  (libraries fennec_dev yojson unix)

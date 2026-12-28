@@ -15,5 +15,6 @@ val on_signals : ?by_hand:(unit -> unit) -> unit -> unit
 
 val has_begun : unit -> bool
 
-(** Do it all and leave, with 0 or the exit [code] of what went wrong. A second call, a second Ctrl-C, leaves at once. *)
-val now : ?code:int -> unit -> 'a
+(** Do it all and leave, with 0 or the exit [code] of what went wrong. A second call, a second Ctrl-C, leaves at once.
+    What is to be done [instead] of leaving becomes another program. *)
+val now : ?code:int -> ?instead:(unit -> unit) -> unit -> 'a

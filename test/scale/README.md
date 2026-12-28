@@ -16,10 +16,10 @@ An area is twelve modules (`grown.mli`), so `--areas 100` is an app of 1,200 and
 
 **`measure`** saves a file of each kind (`saves.ml`), waits for the verdict that an agent gets, then for the page that a browser gets, and puts
 the budgets beside it. Each round is about other files, for the first save of a file has to be as fast as any. The budgets are the same at any size: what a save costs depends on what it touches. Look at the load of the machine first,
-and compare two versions by turns.
+and compare two versions by turns. With `--update` it measures instead how long it takes until the app stands on another version of a package (`package.mli`).
 
 **`same`** takes random steps: a save, several at once, the next one while the last is being worked on, one undone, all undone, a file moved,
-one deleted that others need, or all of that while `fennec dev` was not running, now and then with nothing built, as after a clone (`--fresh 100`: always). The same files lie in a second folder, where a plain `dune build` makes the server. After each step both have to name the
+one deleted that others need, or all of that while `fennec dev` was not running, now and then with nothing built, as after a clone (`--fresh 100`: always), or with a package that is another one now, as after `opam upgrade` (`--update`). The same files lie in a second folder, where a plain `dune build` makes the server. After each step both have to name the
 same broken files and the same failing tests, or serve the same pages and scripts. `--seed` repeats a run. With an odd one the
 app lies in a folder of its project, with an even one it is the project; `--below FOLDER` says it outright.
 

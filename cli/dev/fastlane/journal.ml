@@ -41,18 +41,50 @@ let append_line path s =
   let oc = open_out_gen [ Open_creat; Open_text; Open_append ] 0o644 path in
   Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc s; output_char oc '\n'; flush oc)
 
+let find_sub hay needle =
+  let lh = String.length hay and ln = String.length needle in
+  let rec go i = if ln = 0 then Some 0 else if i + ln > lh then None else if String.sub hay i ln = needle then Some i else go (i + 1) in
+  go 0
+
+let find_int_field line name =
+  let needle = "\"" ^ name ^ "\":" in
+  match find_sub line needle with
+  | None -> None
+  | Some i ->
+    let start = i + String.length needle in
+    let rec skip_ws j =
+      if j < String.length line && (line.[j] = ' ' || line.[j] = '\t') then skip_ws (j + 1) else j
+    in
+    let start = skip_ws start in
+    let rec scan j =
+      if j < String.length line && line.[j] >= '0' && line.[j] <= '9' then scan (j + 1) else j
+    in
+    let stop = scan start in
+    if stop = start then None else int_of_string_opt (String.sub line start (stop - start))
+
+let%test "find_int_field reads numeric fields" =
+  find_int_field "{\"id\":42,\"kind\":\"reload\"}" "id" = Some 42
+
+let event_id line = find_int_field line "id"
+
+(* Whoever waits for what comes after a number does so also when the dev server begins again in between. *)
+let last_id events =
+  let text = try In_channel.with_open_bin events In_channel.input_all with Sys_error _ -> "" in
+  List.fold_left (fun last line -> max last (Option.value (event_id line) ~default:0)) 0 (String.split_on_char '\n' text)
+
 let start ?dir ?port ?door ~root () =
   let dir = Option.value dir ~default:(dir_of ~root) in
   mkdir_p dir;
   let events = events_path ~dir in
   let errors = errors_path ~dir in
   let status = status_path ~dir in
+  let last = last_id events in
   write_file events "";
   write_file errors "";
   write_file status
     (Printf.sprintf "pid=%d\nroot=%s\nevents=%s\nerrors=%s\nstarted_at=%.3f\n%s%s" (Unix.getpid ()) root events errors
        (Unix.gettimeofday ()) (match port with None -> "" | Some p -> Printf.sprintf "port=%d\n" p) (match door with None -> "" | Some path -> "door=" ^ path ^ "\n"));
-  { dir; events; errors; next_id = 1; next_error_id = 1 }
+  { dir; events; errors; next_id = last + 1; next_error_id = 1 }
 
 let opt_field b name = function
   | None -> ()
@@ -76,6 +108,12 @@ let emit t ~kind ?summary ?trigger ?ms ?(fields = []) ?(findings = []) () =
   Buffer.add_char b '}';
   append_line t.events (Buffer.contents b)
 
+let%test "the ids go on in the next session" =
+  Hunt_unit.with_files [] (fun root ->
+      let session () = let t = start ~root () in emit t ~kind:"saved" (); emit t ~kind:"served" (); last_id t.events in
+      let first = session () in
+      (first, session ()) = (2, 4))
+
 (* append one finished-but-FAILED request to the separate error stream (see {!errors_path}). Called by
    the dev supervisor for each request that {!Paw.Access.is_error}; its own id space keeps the
    edit→verdict journal untouched. Effect-isolated upstream (the caller swallows any IO failure). *)
@@ -94,11 +132,6 @@ let emit_error t (a : Paw.Access.t) =
 
 (* first index of [needle] in [hay], or None — a local copy so this lib never depends back on the
    fennec_dev supervisor it plugs into. *)
-let find_sub hay needle =
-  let lh = String.length hay and ln = String.length needle in
-  let rec go i = if ln = 0 then Some 0 else if i + ln > lh then None else if String.sub hay i ln = needle then Some i else go (i + 1) in
-  go 0
-
 let find_string_field line name =
   let needle = "\"" ^ name ^ "\":\"" in
   match find_sub line needle with
@@ -114,25 +147,6 @@ let find_string_field line name =
         | _ -> scan (j + 1) false
     in
     scan start false
-
-let find_int_field line name =
-  let needle = "\"" ^ name ^ "\":" in
-  match find_sub line needle with
-  | None -> None
-  | Some i ->
-    let start = i + String.length needle in
-    let rec skip_ws j =
-      if j < String.length line && (line.[j] = ' ' || line.[j] = '\t') then skip_ws (j + 1) else j
-    in
-    let start = skip_ws start in
-    let rec scan j =
-      if j < String.length line && line.[j] >= '0' && line.[j] <= '9' then scan (j + 1) else j
-    in
-    let stop = scan start in
-    if stop = start then None else int_of_string_opt (String.sub line start (stop - start))
-
-let%test "find_int_field reads numeric fields" =
-  find_int_field "{\"id\":42,\"kind\":\"reload\"}" "id" = Some 42
 
 let unescape_json_string s =
   let b = Buffer.create (String.length s) in
@@ -164,7 +178,6 @@ let summarize_event line =
 let%test "summary parser reads escaped summary" =
   summarize_event "{\"kind\":\"reload\",\"summary\":\"file \\\"x\\\" reloaded\"}" = "file \"x\" reloaded"
 
-let event_id line = find_int_field line "id"
 let event_kind line = find_string_field line "kind" |> Option.map unescape_json_string
 
 (* ── runtime error stream: read + format (the inverse of {!emit_error}) ──────────────────────────
