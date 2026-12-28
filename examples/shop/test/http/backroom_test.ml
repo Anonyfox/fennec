@@ -22,7 +22,8 @@ let refused msg = [ status 200; body_contains ({|<p class="notice bad">|} ^ msg)
 let%http "the back room is the shopkeeper's" =
  fun () ->
   check "an anonymous visit is sent to sign in" (fun () ->
-      get "/" ~endpoint:"admin" ~expect:[ status_3xx; header_contains "location" "/login" ]);
+      get "/" ~endpoint:"admin" ~expect:[ status_3xx; header_contains "location" "/login" ];
+      get "/login" ~endpoint:"admin" ~expect:[ status 200; body_contains "Sign in — Back room</title>" ]);
   check "a buyer account is not a shopkeeper" (fun () ->
       submit "/signup" [ ("email", "buyer@dunes.example"); ("password", "buyer-test-pass") ] ~expect:[ status_3xx ];
       submit ~endpoint:"admin" "/login" [ ("login", "buyer@dunes.example"); ("password", "buyer-test-pass") ]

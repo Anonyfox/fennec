@@ -410,6 +410,18 @@ let optimistic ~text = Note.add (Text.shorten text)|}
 let%fixture page_ ?keeps text = is_clean ?keeps A_page "web/apps/shop/greet.mlx" text
 let%fixture payload = {|type t = { who : string } let codec = Sift.greet let view (p : t) = Fur.text (hello p.who) |}
 
+let%test "what a page says above its view is said with each drawing, in this order, and not at the start" =
+  let titles = {|let () = Head.title "Den" let () = Head.meta "noindex" |} in
+  let after first rest text =
+    let rec at i part = if i + String.length part > String.length text then -1 else if String.sub text i (String.length part) = part then i else at (i + 1) part in
+    let i = at 0 first in
+    i >= 0 && at i rest > i
+  in
+  let is_said made = after "above_the_view_0 ();" "above_the_view_1 ()" made && not (after "let () =" "Head" made) in
+  let form = {|type t = { who : string } let codec = Sift.greet |} ^ titles ^ {|let view () f = Fur.text "" let submit () t = ()|} in
+  let live = {|type t = { who : string } let codec = Sift.greet |} ^ titles ^ {|let view (p : t) = Fur.text p.who let load () = render { who = "" }|} in
+  List.for_all (fun made -> is_said made) [ on_the_server A_page "web/apps/shop/greet.mlx" form; on_the_server A_page "web/apps/shop/greet.mlx" live; in_the_browser A_page "web/apps/shop/greet.mlx" live ]
+
 let%test "of a page with a load the browser gets the view and what it uses" =
   List.for_all
     (fun load -> page_ ~keeps:[ "let view"; "let hello"; "let codec"; "let boot" ] ({|let key = "sk-secret" let hello who = "Hello, " ^ who |} ^ payload ^ load))

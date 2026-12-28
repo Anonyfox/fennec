@@ -43,6 +43,21 @@ let typed ~at str =
   in
   go ~proved:false ~loaded:None str
 
+(* A page says its title above its view, [let () = Head.title "Sign in"], and that is said each time it is drawn. As it stands there OCaml would do it once, at
+   the start, when there is no page. So it becomes a function where it is, and [first] calls all of them in front of the view. *)
+let with_each_drawing str =
+  let loc = Location.none in
+  let rec go calls above = function
+    | [] -> (str, Fun.id)
+    | item :: _ as rest when Tree.defines "view" item ->
+      (List.rev_append above rest, fun view -> List.fold_left (fun after call -> [%expr [%e call] (); [%e after]]) view calls)
+    | { pstr_desc = Pstr_value (Nonrecursive, [ { pvb_pat = [%pat? ()]; pvb_expr; _ } ]); _ } :: rest ->
+      let name = Printf.sprintf "above_the_view_%d" (List.length calls) in
+      go (evar ~loc name :: calls) ([%stri let [%p pvar ~loc name] = fun () -> [%e pvb_expr]] :: above) rest
+    | item :: rest -> go calls (item :: above) rest
+  in
+  go [] [] str
+
 let view_of_the_proof ~at str =
   let loc = Location.none in
   let in_the_page part = [%expr Fur.param_or [%e estring ~loc part] ""] in
@@ -50,7 +65,8 @@ let view_of_the_proof ~at str =
   | None -> str
   | Some vb ->
     let view = Called.call ~in_the_page ~at { views with plain = [ Access_file.proved ] } vb.pvb_expr in
-    typed ~at str @ [ [%stri let make () = fun () -> Fennec.Who.drawn (fun conn -> ignore conn; [%e view])] ]
+    let str, first = with_each_drawing str in
+    typed ~at str @ [ [%stri let make () = fun () -> Fennec.Who.drawn (fun conn -> ignore conn; [%e first view])] ]
 
 (* Nothing of such a page runs in the browser, so what somebody clicks there does nothing. *)
 let tell_of_what_nobody_runs =
@@ -82,7 +98,8 @@ let view_of_an_error str =
     | Some vb -> Called.call ~in_the_page:(evar ~loc) ~at:[ "status"; "why" ] { views with plain = []; usage = "let view ~status ~why = <main>…</main>, or without what it does not say" } vb.pvb_expr
   in
   tell_of_what_nobody_runs#structure str;
-  str @ [ [%stri let make ~status ~why = fun () -> fun () -> ignore status; ignore why; [%e view]] ]
+  let str, first = with_each_drawing str in
+  str @ [ [%stri let make ~status ~why = fun () -> fun () -> ignore status; ignore why; [%e first view]] ]
 
 let of_the_browser = List.filter (fun item -> match item.pstr_desc with Pstr_type _ -> true | _ -> false)
 
@@ -92,6 +109,7 @@ let on_the_server ~live ~at ~chrome str =
   Limit_of.refuse_elsewhere ~but:[ "submit" ] str;
   let takes = Action_file.takes str in
   let str, actions = Action_file.lower ~browser:false ~at str in
+  let str, first = with_each_drawing str in
   let load = Option.value (call ~at loads str) ~default:[%expr Fennec_fur_handler.Handler.Render [%e Access_file.proved]] in
   let limit = match binding "submit" str with Some vb -> Limit_of.take "submit" vb.pvb_attributes | None -> [] in
   let serve =
@@ -100,13 +118,13 @@ let on_the_server ~live ~at ~chrome str =
       let submit = if limit = [] then submit else [%expr [%e evar ~loc (Limit_of.of_ "submit")] conn (fun () -> [%e submit])] in
       let view = Option.get (call ~at views_a_form str) in
       [%expr
-        Fennec.Fur.Form.serve frame ~codec ~load:(fun () -> [%e load]) ~view:(fun data form -> [%e view]) ~submit:(fun sent -> [%e submit])]
+        Fennec.Fur.Form.serve frame ~codec ~load:(fun () -> [%e load]) ~view:(fun data form -> [%e first view]) ~submit:(fun sent -> [%e submit])]
     | None ->
       let view = Option.get (call ~at:(if live then [] else at) views str) in
       let live =
         if live then [%expr Some { Fennec.Fur.Handler.name = [%e estring ~loc (Tree.name_of_file str)]; script = [%e estring ~loc chrome.Chrome.script]; codec }] else [%expr None]
       in
-      [%expr Fennec.Fur.Handler.serve ?live:[%e live] frame ~load:(fun () -> [%e load]) ~view:(fun data -> [%e view])]
+      [%expr Fennec.Fur.Handler.serve ?live:[%e live] frame ~load:(fun () -> [%e load]) ~view:(fun data -> [%e first view])]
   in
   let answers = Chrome.answering chrome str [%expr [%e Action_file.around actions serve] conn] in
   let of_one vb =
@@ -120,12 +138,13 @@ let on_the_server ~live ~at ~chrome str =
 let in_the_browser ~at str =
   let loc = Location.none in
   let str, _ = Action_file.lower ~browser:true ~at str in
+  let str, first = with_each_drawing str in
   let name = estring ~loc (Tree.name_of_file str) in
   let of_one vb = if Tree.binds "load" vb then { vb with pvb_expr = For_the_server.only vb.pvb_expr } else vb in
   Tree.map_bindings of_one str
   @ [ [%stri
         let boot ~base =
-          Fur_csr.start_page ~base ~into:Fennec_fur_handler.Handler.root (fun () -> view (Fennec_fur_handler.Handler.payload codec ~name:[%e name]))] ]
+          Fur_csr.start_page ~base ~into:Fennec_fur_handler.Handler.root (fun () -> [%e first [%expr view (Fennec_fur_handler.Handler.payload codec ~name:[%e name])]])] ]
 
 let lower ~browser ~live ~at ~chrome str =
   if not browser then on_the_server ~live ~at ~chrome str else if live then in_the_browser ~at str else of_the_browser str
