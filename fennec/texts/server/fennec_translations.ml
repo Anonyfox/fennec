@@ -79,7 +79,21 @@ let app_says : (unit -> string option) Paw.Assigns.key = Paw.Assigns.key "fennec
 let chosen : string Paw.Assigns.key = Paw.Assigns.key "fennec.lang"
 let of_app conn says = ignore (Conn.assign conn app_says says)
 let cookie = "lang"
-let in_the_address conn = if not (several ()) then None else Conn.path_param conn "lang"
+
+(* where a page has its language, though there is no page: /de/nothing is not there in German *)
+let of_no_page path =
+  let after part =
+    let start = part ^ "/" in
+    if String.starts_with ~prefix:start path then
+      let rest = String.sub path (String.length start) (String.length path - String.length start) in
+      Some (List.hd (String.split_on_char '/' rest))
+    else None
+  in
+  List.find_opt is_one (List.filter_map after !below)
+
+let in_the_address conn =
+  if not (several ()) then None else match Conn.path_param conn "lang" with Some _ as lang -> lang | None -> of_no_page (Conn.path conn)
+
 let is_there conn = match in_the_address conn with Some lang -> is_one lang | None -> true
 
 let differs_by_visitor conn =
@@ -244,6 +258,14 @@ let%test "an address without a language leads to the one of the visitor, and one
   | Some answer -> Paw.Headers.get answer.headers "location" = Some "/s/de?a=1"
   | None -> false)
   && is_there (conn ~params:[ ("lang", "de") ] "/de") && not (is_there (conn ~params:[ ("lang", "xx") ] "/xx"))
+
+let%test "what is not there is told in the language of its address, if one stands where the pages have theirs" =
+  translated @@ fun () ->
+  let before = !below in
+  Fun.protect ~finally:(fun () -> below := before) @@ fun () ->
+  let browser = [ ("accept-language", "pt") ] in
+  below := [ "/s" ];
+  List.map (fun path -> reads (conn ~headers:browser path)) [ "/s/de/nothing"; "/s/de"; "/de/nothing"; "/s/xx/nothing"; "/s" ] = [ "Korb"; "Korb"; "Carrinho"; "Carrinho"; "Carrinho" ]
 
 let%test "a page has an address in each language" =
   translated @@ fun () ->
