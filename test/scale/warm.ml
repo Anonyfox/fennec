@@ -41,7 +41,7 @@ let at_random ~dir ~warm:first ~another ~build ~areas ~apps ~seed steps =
       let code, said = build () in
       let ours = match !latest with Some { wrong; _ } -> Steps.wrong_files (String.concat "\n" (List.map (fun (w : Fennec_loop.Side.wrong) -> w.said) wrong)) | None -> [] in
       let theirs = Steps.wrong_files said in
-      let bytes = if code = 0 then List.filter (fun (_, same) -> not same) (agrees ()) else [] in
+      let bytes = if code = 0 then List.filter (fun (_, verdict) -> verdict = Fennec_loop.Side.Another) (agrees ()) else [] in
       incr compared;
       (* while something is wrong in what the pages stand on, dune does not look at them *)
       let is_page file = String.starts_with ~prefix:"web/apps/" file in
@@ -143,7 +143,7 @@ let () =
          | Some { wrong = []; _ } ->
            ignore (build ());
            let compared = Fennec_loop.Warm.agrees warm in
-           Printf.printf ". dune: %d files, %s" (List.length compared) (match List.filter (fun (_, same) -> not same) compared with [] -> "the same" | others -> "OTHERWISE: " ^ String.concat ", " (List.map fst others))
+           Printf.printf ". dune: %d files, %s" (List.length compared) (match List.filter (fun (_, verdict) -> verdict = Fennec_loop.Side.Another) compared with [] -> "the same" | others -> "OTHERWISE: " ^ String.concat ", " (List.map fst others))
          | _ -> ());
         ignore (save kind.file before);
         ignore (page ());

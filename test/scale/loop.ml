@@ -89,7 +89,9 @@ let begun_again t ~after =
 
 let stop t =
   (try Unix.kill t.pid Sys.sigint with Unix.Unix_error _ -> ());
-  ignore (Unix.waitpid [] t.pid)
+  (try ignore (Unix.waitpid [] t.pid) with Unix.Unix_error (ECHILD, _, _) -> ());
+  let gave_up line = Fennec_dev.Scaffold.subst ~find:"could not go on by itself" ~repl:"" line <> line in
+  match List.find_opt gave_up (String.split_on_char '\n' (read t.output)) with Some line -> failwith line | None -> ()
 
 let start ?(is_right = true) ~fennec ~dir ~port () =
   (* the project has it, and the app can lie in a folder of that *)

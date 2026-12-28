@@ -28,22 +28,32 @@ let derive rules ~dune ~home =
 
 let archives t = List.filter_map (function Archive file -> Some file | Library _ -> None) t.own @ t.packages @ t.for_tests
 
-(* depth first, with those that nobody waits for from the last name to the first: that is how dune goes *)
-let sorted t ids =
-  let named = List.sort (fun (a, _) (b, _) -> String.compare a b) (List.map (fun id -> (Modules.full_name t id, id)) ids) in
-  let places = Hashtbl.create 256 and seen = Hashtbl.create 256 in
-  List.iteri (fun place (_, id) -> Hashtbl.replace places id place) named;
-  let by_name a b = Int.compare (Hashtbl.find places a) (Hashtbl.find places b) in
+(* As dune goes: depth first, with those that nobody waits for from the last name to the first. What a module waits for is what it names and all that the interfaces of those lead to, by the names of the units. *)
+let in_order t ~says ~objects =
+  let ids = List.filter (fun id -> (Modules.about t id).objects = objects) (Modules.all t) in
+  let is_in = Hashtbl.create 256 and seen = Hashtbl.create 256 in
+  List.iter (fun id -> Hashtbl.replace is_in id ()) ids;
+  let by name a b = String.compare (name a) (name b) in
+  let unit id = (Modules.about t id).name in
+  let named id file = List.filter (Hashtbl.mem is_in) (match (Modules.about t id).interface with None -> Modules.needs t id | Some _ -> Modules.meaning t id (says file)) in
+  let of_code id = named id (Modules.about t id).source in
+  let of_interface id = let about = Modules.about t id in named id (Option.value about.interface ~default:about.source) in
+  (* those whose interfaces lead to nothing that is not there yet *)
+  let settled = Hashtbl.create 256 in
   let rec go found id =
     if Hashtbl.mem seen id then found
     else begin
       Hashtbl.replace seen id ();
-      id :: List.fold_left go found (List.sort by_name (List.filter (Hashtbl.mem places) (Modules.needs t id)))
+      let all = Hashtbl.create 16 in
+      let rec reach id = if not (Hashtbl.mem all id || Hashtbl.mem settled id) then (Hashtbl.replace all id (); List.iter reach (of_interface id)) in
+      List.iter reach (of_code id);
+      let waits_for = List.of_seq (Hashtbl.to_seq_keys all) in
+      let found = List.fold_left go found (List.sort (by unit) waits_for) in
+      List.iter (fun id -> Hashtbl.replace settled id ()) waits_for;
+      id :: found
     end
   in
-  List.rev (List.fold_left go [] (List.rev_map snd named))
-
-let in_order t ~objects = sorted t (List.filter (fun id -> (Modules.about t id).objects = objects) (Modules.all t))
+  List.rev (List.fold_left go [] (List.rev (List.sort (by (Modules.full_name t)) ids)))
 
 let reached next ids =
   let seen = Hashtbl.create 64 in
@@ -67,13 +77,21 @@ let%fixture shop = [ ("access", [ "Order" ]); ("layout", []); ("money", []); ("o
 
 let%test "the order of dune" =
   let t, said, _ = app shop in
-  said (in_order t ~objects:"o") = [ "styles"; "layout"; "money"; "order"; "paid"; "access" ]
+  said (in_order t ~says:(Fun.const []) ~objects:"o") = [ "styles"; "layout"; "money"; "order"; "paid"; "access" ]
+
+let%test "all that a module comes to need is before it by name, as far as interfaces say it" =
+  let order interface =
+    let t, said, id = app [ ("address", []); ("basket", []); ("paper", [ "Address" ]); ("sale", [ "Basket"; "Paper" ]) ] in
+    ignore (Modules.put t { (Modules.about t (id "paper")) with interface });
+    said (in_order t ~says:(function "paper.ml" -> [ "Address" ] | _ -> []) ~objects:"o")
+  in
+  order None = [ "address"; "basket"; "paper"; "sale" ] && order (Some "paper.mli") = [ "basket"; "address"; "paper"; "sale" ]
 
 let%test "a folder is before one whose name goes on" =
   let t = Modules.create () in
   let put area = Modules.put t { objects = "o"; name = "pages__" ^ area ^ "__Index"; within = [ "Pages"; "Pages__" ^ area ]; is_folder = false; source = area; interface = None } in
   List.iter (fun area -> ignore (put area)) [ "Area200"; "Area20"; "Area3" ];
-  List.map (fun id -> (Modules.about t id).source) (in_order t ~objects:"o") = [ "Area3"; "Area200"; "Area20" ]
+  List.map (fun id -> (Modules.about t id).source) (in_order t ~says:(Fun.const []) ~objects:"o") = [ "Area3"; "Area200"; "Area20" ]
 
 let%test "who has to be looked at after a change, and what that takes" =
   let t, said, id = app shop in

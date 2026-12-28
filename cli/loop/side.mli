@@ -62,6 +62,9 @@ val compiled : t -> Modules.about -> string
 
 val modules : t -> Modules.t
 
+val in_order : t -> objects:string -> Modules.id list
+(** See {!Program.in_order}. *)
+
 val libraries : t -> string list
 (** Those that it has, by their folders of compiled modules. *)
 
@@ -71,9 +74,11 @@ val steps : t -> int * int
 val is_renamed : t -> bool
 (** Whether the pages and apps are others, or say something else of themselves, than when somebody asked last. *)
 
-val agrees : t -> missed:string list -> (string * bool) list
+type verdict = Same  (** byte for byte *) | Same_meaning  (** but for how OCaml has numbered things, and the digests that follow from it. With those of before it cannot be linked *) | Another
+
+val agrees : t -> missed:string list -> (string * verdict) list
 (** To be asked once dune has built the files as they are, [missed] among them, which {!save} was not told of, without an error. What dune has made since the last time is compared with
-    what was made here: each such module's file with whether both are the same, byte for byte. From then on dune's counts, for all of them. *)
+    what was made here: each such module's file with what came of it. From then on dune's counts, for all of them. *)
 
 (** {1 Files, for the neighbours}
     What is written here can be a link to one of dune's, and somebody may be reading it: so a file is never written into, but replaced. *)

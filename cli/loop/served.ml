@@ -7,6 +7,7 @@ type library = {
   command : command;
   mutable before : string; (* what the script begins with *)
   units : (string, Units.t) Hashtbl.t;
+  mutable is_ours : bool; (* one of them was made here *)
 }
 
 (* A script that a page loads. Its text is on disk: that of a large app has megabytes, and there can be a hundred apps. *)
@@ -37,6 +38,7 @@ type t = {
   picture : Picture.t;
   browser : Side.t;
   libraries : library list;
+  mutable order : int * string list list; (* the modules of each library as dune links them, at a version of [browser] *)
   pages : page list;
   pool : job Pool.t;
   settings : (string * string) list;
@@ -126,7 +128,9 @@ let take_units library script =
 
 let read_library t library =
   let file = of_dune t.places library.file in
-  if is_new t file then take_units library (read file)
+  (* a save that was undone leaves dune with the file that it had *)
+  if is_new t file || library.is_ours then take_units library (read file);
+  library.is_ours <- false
 
 let table_of names = let table = Hashtbl.create 64 in List.iter (fun name -> Hashtbl.replace table name ()) names; table
 
@@ -136,6 +140,17 @@ let read_page t page =
   page.entry <- None;
   page.begins_with <- (try read (of_dune t.places (run / (page.name ^ ".ml"))) with Sys_error _ -> "")
 
+(* The order of before, if it is another one now. It can be one although each module still finds before it what it needs: what a file names in its types alone counts for dune, and what it no longer names does too. *)
+let reordered t =
+  let version = Modules.version (Side.modules t.browser) and before = snd t.order in
+  if version = fst t.order then None
+  else begin
+    let name id = String.capitalize_ascii (Modules.about (Side.modules t.browser) id).name in
+    t.order <- (version, List.map (fun library -> List.map name (Side.in_order t.browser ~objects:(at t.places library.objects))) t.libraries);
+    (* at first there was none *)
+    if before = [] || snd t.order = before then None else Some before
+  end
+
 (* dune's web root instead of what is here: each file that was not already a link to it, and what [is_same] says of the two *)
 let take_all t ~is_same =
   let from file = of_dune t.places ("webroot" / file) in
@@ -143,11 +158,12 @@ let take_all t ~is_same =
   let there = table_of files in
   let gone = List.filter (fun file -> not (Hashtbl.mem there file)) (files_below t.root "") in
   let news = List.filter (fun file -> is_new t (from file) || Hashtbl.mem t.made file) files in
-  let compared = List.map (fun file -> (file, is_same file (t.root / file) (from file))) (gone @ news) in
+  let compared = List.map (fun file -> (file, if is_same file (t.root / file) (from file) then Side.Same else Another)) (gone @ news) in
   List.iter (take t) (gone @ news);
   Hashtbl.reset t.made;
   List.iter (read_library t) t.libraries;
   List.iter (read_page t) t.pages;
+  ignore (reordered t);
   compared
 
 let shapes_file t = t.own / "shapes.js"
@@ -178,11 +194,11 @@ let create (places : Side.places) ~standing ~picture ~scripts ~is_built ~ask ~br
     | Some rule -> { folder = rule.folder; run = rule.run }
     | None -> failwith ("dune has no rule for " ^ target)
   in
-  let library objects = { objects; file = script_of objects; command = command (at places (script_of objects)); before = ""; units = Hashtbl.create 256 } in
+  let library objects = { objects; file = script_of objects; command = command (at places (script_of objects)); before = ""; units = Hashtbl.create 256; is_ours = false } in
   let page name = { name; link = command (at places (run / (name ^ ".bc.js"))); compile_entry = command (at places (compiled_entry name)); make_entry = command (at places (made_entry name)); has = Hashtbl.create 1; begins_with = ""; entry = None } in
   let table () = Hashtbl.create 16 in
   let t =
-    { places; own; root = own / "webroot"; picture; browser; libraries = List.map library (libraries_for scripts ~is_there); pages = List.map page scripts; pool = Pool.create ~standing ~most:(max 2 (Domain.recommended_domain_count ())) (); settings = [ (Standing.not_listed, String.concat "\n" (Side.libraries browser)) ]; waits = Queue.create (); unmade = [];
+    { places; own; root = own / "webroot"; picture; browser; libraries = List.map library (libraries_for scripts ~is_there); order = (-1, []); pages = List.map page scripts; pool = Pool.create ~standing ~most:(max 2 (Domain.recommended_domain_count ())) (); settings = [ (Standing.not_listed, String.concat "\n" (Side.libraries browser)) ]; waits = Queue.create (); unmade = [];
       todo = table (); compiled_from = table (); restyle = table (); relink = table (); is_wanted = false; is_renamed = false; running = Hashtbl.create 16; changed = table (); not_made = table (); made = table (); seen = table (); sources = []; scripts = []; sheets = []; files = []; since = None; turn = 0; at_hand = []; entries = [] }
   in
   Side.make_folder t.root;
@@ -249,11 +265,8 @@ let entry_command t page =
   in
   go page.compile_entry.run
 
-let units_in_order t library =
-  let ids = Program.in_order (Side.modules t.browser) ~objects:(at t.places library.objects) in
-  List.filter_map (fun id -> Hashtbl.find_opt library.units (String.capitalize_ascii (Modules.about (Side.modules t.browser) id).name)) ids
-
-let write_library t library = Side.write (library_file t library) (Units.archive (library.before, units_in_order t library))
+let units_in_order t = List.map2 (fun library names -> (library, List.filter_map (Hashtbl.find_opt library.units) names)) t.libraries (snd t.order)
+let write_library t (library, units) = Side.write (library_file t library) (Units.archive (library.before, units))
 
 (* ---- what a save changes ---- *)
 
@@ -352,20 +365,22 @@ let heard_of_script t job name (ending : Pool.ending) =
       let before = Hashtbl.find_opt library.units name in
       if before <> Some unit then begin
         Hashtbl.replace library.units name unit;
+        library.is_ours <- true;
         Hashtbl.replace t.changed name ()
       end;
       (* whoever uses it was made for what it was like *)
       if Option.map (fun (unit : Units.t) -> unit.shape) before <> Some unit.shape then begin
         write_shapes t;
-        List.iter
-          (fun library ->
-            Hashtbl.iter
-              (fun user (its : Units.t) ->
-                if List.mem name its.needs && not (Hashtbl.mem t.todo user) then
-                  let own = String.uncapitalize_ascii user ^ ".cmo" in
-                  Hashtbl.replace t.todo user (library, t.places.own / context / at t.places library.objects / own))
-              library.units)
-          t.libraries
+        let again user from = if not (Hashtbl.mem t.todo user) then Hashtbl.replace t.todo user from in
+        let of_library library =
+          let compiled user = t.places.own / context / at t.places library.objects / (String.uncapitalize_ascii user ^ ".cmo") in
+          Hashtbl.iter (fun user (its : Units.t) -> if List.mem name its.needs then again user (library, compiled user)) library.units
+        in
+        List.iter of_library t.libraries;
+        (* and who has only begun to use it: nothing is made of that yet, or it is being made *)
+        let modules = Side.modules t.browser in
+        let begun id = let user = String.capitalize_ascii (Modules.about modules id).name in Option.iter (again user) (Hashtbl.find_opt t.compiled_from user) in
+        Option.iter (fun id -> List.iter begun (Modules.needed_by modules id)) (Modules.find modules ~objects:(at t.places library.objects) ~name)
       end
     | _ -> wrong_with t name ~file:cmo { ending with said = "js_of_ocaml has made no module of it" }
   end;
@@ -381,7 +396,7 @@ let start_library t =
   | library :: _ when t.is_wanted ->
     t.is_wanted <- false;
     let modules = Side.modules t.browser in
-    let ids = Program.in_order modules ~objects:(at t.places library.objects) in
+    let ids = Side.in_order t.browser ~objects:(at t.places library.objects) in
     let files = List.map (fun id -> Side.compiled t.browser (Modules.about modules id)) ids in
     let job = Archive { of_ = library.objects; turn = next t } in
     let file = archive_file t library.objects in
@@ -405,6 +420,7 @@ let heard_of_library t job of_ (ending : Pool.ending) =
   else begin
     Hashtbl.remove t.not_made of_;
     take_units library (read (new_file t job));
+    library.is_ours <- true;
     write_shapes t;
     t.unmade <- List.tl t.unmade;
     if t.unmade <> [] then t.is_wanted <- true
@@ -484,36 +500,39 @@ let source_of t name = match about t name with Some about when not about.is_fold
 let is_entry name = String.starts_with ~prefix:"Dune__exe__" name
 
 (* The script that a page has now, and its modules that have to run again: the changed ones, and those that use them, in the order of the page.
-   Those are run in the page that is open. Only what draws can be run twice: a collection would be there two times. *)
-let again t page (script : Units.page) =
+   Those are run in the page that is open. Only what draws can be run twice: a collection would be there two times. What it had not until now runs for the first time. *)
+let again t page (script : Units.page) ~had =
   let concerned = Hashtbl.create 16 in
   let is_drawn name = match about t name with Some about -> about.is_folder || Filename.extension about.source = ".mlx" | None -> false in
   let one name =
     let its = units_of t name in
     let is_concerned = Hashtbl.mem t.changed name || Option.fold ~none:false ~some:(fun (unit : Units.t) -> List.exists (Hashtbl.mem concerned) unit.needs) its in
     if is_concerned then Hashtbl.replace concerned name ();
-    if is_concerned || is_entry name then Some name else None
+    if is_concerned || is_entry name || not (Hashtbl.mem had name) then Some name else None
   in
   let names = List.filter_map one (Units.names script) in
-  if page.name <> islands && List.for_all (fun name -> is_entry name || is_drawn name) names then Some (List.filter_map (Units.find script) names) else None
+  if page.name <> islands && List.for_all (fun name -> is_entry name || is_drawn name || not (Hashtbl.mem had name)) names then Some (List.filter_map (Units.find script) names) else None
 
 let is_gone t name = about t name = None && List.exists (fun library -> Hashtbl.mem library.units name) t.libraries
 
 (* js_of_ocaml takes a quarter of a second for it *)
 let linked t page script =
   let entry = match page.entry with Some entry -> Some entry | None -> (match Units.read (read (of_dune t.places (made_entry page.name))) with _, [ unit ] -> Some unit | _ -> None | exception Sys_error _ -> None) in
-  Option.bind entry (fun entry -> Units.link_again script ~libraries:(List.map (units_in_order t) t.libraries) ~is_gone:(is_gone t) ~entry)
+  Option.bind entry (fun entry -> Units.link_again script ~libraries:(List.map snd (units_in_order t)) ~is_gone:(is_gone t) ~entry)
 
-let on_page t page =
+let on_page t ~before page =
   let own = t.root / script_file page.name in
   let changed = List.filter_map (fun name -> if Hashtbl.mem page.has name then units_of t name else None) (List.of_seq (Hashtbl.to_seq_keys t.changed)) in
-  if changed <> [] then begin
+  let has order = List.map (List.filter (Hashtbl.mem page.has)) order in
+  let is_reordered = Option.fold ~none:false ~some:(fun before -> has before <> has (snd t.order)) before in
+  if changed <> [] || is_reordered then begin
     let script = script_in t own and is_first = not (List.mem_assoc page.name t.scripts) in
     let is_new_entry = List.exists (fun (unit : Units.t) -> is_entry unit.name) changed in
-    match if List.for_all (Units.put script) changed then Some script else linked t page script with
+    match if (not is_reordered) && List.for_all (Units.put script) changed then Some script else linked t page script with
     | Some script ->
+      let had = page.has in
       page.has <- table_of (Units.names script);
-      t.scripts <- (page.name, if is_first && not is_new_entry then again t page script else None) :: List.remove_assoc page.name t.scripts;
+      t.scripts <- (page.name, if is_first && not is_new_entry then again t page script ~had else None) :: List.remove_assoc page.name t.scripts;
       put t (script_file page.name) (Units.script script);
       keep_at_hand t own script
     | None -> Hashtbl.replace t.relink page.name ()
@@ -579,7 +598,7 @@ let start_sheets t =
   List.iter one (List.of_seq (Hashtbl.to_seq_keys t.restyle))
 
 let start_links t =
-  if Hashtbl.length t.relink > 0 then List.iter (write_library t) t.libraries;
+  if Hashtbl.length t.relink > 0 then List.iter (write_library t) (units_in_order t);
   let one name =
     let page = of_name t name in
     let job = Link { page = name; turn = next t } in
@@ -605,8 +624,9 @@ let rec step t =
   start_waiting t;
   match t.since with
   | Some since when Hashtbl.length t.running = 0 && (not t.is_wanted) && Hashtbl.length t.todo = 0 && t.entries = [] && Hashtbl.length t.restyle = 0 ->
-    if Hashtbl.length t.changed > 0 || Hashtbl.length t.relink > 0 then begin
-      List.iter (on_page t) t.pages;
+    let before = reordered t in
+    if Hashtbl.length t.changed > 0 || Hashtbl.length t.relink > 0 || before <> None then begin
+      List.iter (on_page t ~before) t.pages;
       t.sources <- List.filter_map (source_of t) (List.of_seq (Hashtbl.to_seq_keys t.changed)) @ t.sources;
       Hashtbl.reset t.changed;
       start_links t;

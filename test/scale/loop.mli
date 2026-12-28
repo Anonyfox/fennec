@@ -42,3 +42,4 @@ val begun_again : t -> after:int -> int
 (** Waits until it has started itself again after this event, and gives the last one of before. *)
 
 val stop : t -> unit
+(** @raise Failure when it could not go on by itself at some time and left it to dune: nothing of that is wrong, only slow, so nobody else would see it *)

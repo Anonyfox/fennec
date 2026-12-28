@@ -297,15 +297,19 @@ let other_foundation t = are_new t.foundation
 let dune_has_built t =
   if other_foundation t <> [] || Warm.is_outgrown t.warm then `Anew
   else begin
-    let others = List.filter_map (fun (file, is_same) -> if is_same then None else Some file) (Warm.agrees t.warm) in
+    let compared = Warm.agrees t.warm in
+    let that_are verdict = List.filter_map (fun (file, its) -> if its = verdict then Some file else None) compared in
+    let others = that_are Another in
     let archives = are_new t.archives in
     t.archives <- stamps (List.map fst t.archives);
     let modules, others_of_pages = List.partition (fun file -> List.mem (Filename.extension file) [ ".cmo"; ".cmi" ]) others in
-    let loaded = List.filter_map (fun file -> let own = t.places.own / "default" / file in if Filename.extension file = ".cmo" && Sys.file_exists own then Some own else None) modules in
+    let loaded files = List.filter_map (fun file -> let own = t.places.own / "default" / file in if Filename.extension file = ".cmo" && Sys.file_exists own then Some own else None) files in
+    (* whatever is linked from now on has to be of one kind, and nothing else is to be done about it *)
+    Forks.changed t.parent (loaded (that_are Same_meaning));
     t.is_wrong <- false;
     t.answers <- [];
     t.is_page_another <- others_of_pages <> [];
-    is_changed t (loaded @ archives);
+    is_changed t (loaded modules @ archives);
     if modules <> [] then t.is_stale <- true;
     if t.is_page_another && t.saved = [] then t.saved <- others_of_pages;
     if t.is_stale || t.saved <> [] then t.to_tell <- t.to_tell @ test t;

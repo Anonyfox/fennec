@@ -423,6 +423,8 @@ let fetch t file =
 let names_in_source t file =
   if Hashtbl.mem t.named file then Option.value (Option.map Names.in_line (said_in (names_file t file))) ~default:[] else Option.value (Names.said t.names (Recipe.prepared file)) ~default:[]
 
+let in_order t ~objects = Program.in_order t.modules ~says:(names_in_source t) ~objects
+
 let prepare t (job : Work.job) (about : Modules.about) =
   let steps file =
     let { recipe; folders } = recipe t about file in
@@ -866,7 +868,30 @@ let create places ~picture ~context ~is_there ~is_built ~known ~ask ~pool =
 
 (* ---- dune has the last word ---- *)
 
-let same a b = match (read a, read b) with a, b -> String.equal a b | exception Sys_error _ -> false
+type verdict = Same | Same_meaning | Another
+
+(* OCaml counts the names that it meets, in a folder's module too. So the interface of a page that was compiled before another page came has other numbers than with it, and another digest, which
+   all have who go back to it. Of each pair, ours is the first. *)
+let verdicts t pairs =
+  let texts (ours, theirs) = match (read ours, read theirs) with texts -> Some texts | exception Sys_error _ -> None in
+  let but_for_digests file (ours, theirs) =
+    try (if Filename.extension file = ".cmi" then Imports.in_interface ours (Imports.of_interface theirs) else Imports.in_code ours (Imports.of_code theirs)) = theirs with Failure _ -> false
+  in
+  let first (file, pair) =
+    match texts pair with
+    | None -> (file, pair, Another)
+    | Some (ours, theirs) -> (file, pair, if String.equal ours theirs then Same else if but_for_digests file (ours, theirs) then Same_meaning else Another)
+  in
+  let first = List.map first pairs in
+  let asked = List.filter_map (fun (file, (ours, theirs), verdict) -> if verdict = Another && Filename.extension file = ".cmi" && Sys.file_exists ours then Some (file, [ ours; theirs ]) else None) first in
+  let abouts = if asked = [] then [] else Option.fold ~none:[] ~some:Readers.of_text (Pool.ask t.pool ~folder:(t.places.own / t.context) (compiler_of t :: "-about" :: List.concat_map snd asked) ()) in
+  let rec alike asked (abouts : Readers.about list) =
+    match (asked, abouts) with
+    | (file, _) :: asked, ours :: theirs :: abouts -> (if ours.face <> "" && ours.face = theirs.face then [ file ] else []) @ alike asked abouts
+    | _ -> []
+  in
+  let alike = alike asked abouts in
+  List.map (fun (file, _, verdict) -> (file, if verdict = Another && List.mem file alike then Same_meaning else verdict)) first
 
 let agrees t ~missed =
   bring_all t;
@@ -878,23 +903,20 @@ let agrees t ~missed =
   let of_library objects =
     let looked file =
       let from = of_dune t (objects / file) and own = there t (objects / file) in
-      if is_compiled file && (is_new t from || Hashtbl.mem t.touched (objects / file)) then begin
-        let is_same = same from own in
-        if not is_same then link from own;
-        Some (objects / file, is_same)
-      end
-      else None
+      if is_compiled file && (is_new t from || Hashtbl.mem t.touched (objects / file)) then Some (objects / file, (own, from)) else None
     in
-    let of_dune = names_in (of_dune t objects) in
+    let there_too = names_in (of_dune t objects) in
     (* what is there only here is a mistake as well *)
-    let too_much = List.filter (fun file -> is_compiled file && not (Array.mem file of_dune)) (Array.to_list (names_in (there t objects))) in
+    let too_much = List.filter (fun file -> is_compiled file && not (Array.mem file there_too)) (Array.to_list (names_in (there t objects))) in
     List.iter (fun file -> remove (there t (objects / file))) too_much;
-    List.filter_map looked (Array.to_list of_dune) @ List.map (fun file -> (objects / file, false)) too_much
+    let compared = verdicts t (List.filter_map looked (Array.to_list there_too)) in
+    List.iter (fun (file, verdict) -> if verdict <> Same then link (of_dune t file) (there t file)) compared;
+    compared @ List.map (fun file -> (objects / file, Another)) too_much
   in
   let compared = List.concat_map of_library t.libraries in
   Hashtbl.reset t.imports;
   (* What was thought of a module is so if it was right. All that was made here goes back to what they were when this began. *)
-  if List.exists (fun (_, is_same) -> not is_same) compared then (Hashtbl.reset t.faces; Hashtbl.reset t.abouts; Hashtbl.reset t.kept; Queue.clear t.kept_since);
+  if List.exists (fun (_, verdict) -> verdict <> Same) compared then (Hashtbl.reset t.faces; Hashtbl.reset t.abouts; Hashtbl.reset t.kept; Queue.clear t.kept_since);
   (* most are links to what dune has made, and that is what it was *)
   let prepared = Hashtbl.fold (fun file () all -> file :: all) t.prepared [] in
   List.iter (fun file -> if stamp (there t file) <> stamp (of_dune t file) then (remove (there t file); Hashtbl.remove t.prepared file)) prepared;

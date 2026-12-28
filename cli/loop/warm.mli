@@ -78,5 +78,5 @@ val is_outgrown : t -> bool
 val is_behind : t -> bool
 (** Whether it waits for dune, since a save that it does not know. *)
 
-val agrees : t -> (string * bool) list
+val agrees : t -> (string * Side.verdict) list
 (** See {!Side.agrees}. What is under way is given up. *)

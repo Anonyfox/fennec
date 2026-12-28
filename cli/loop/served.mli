@@ -54,7 +54,7 @@ val step : t -> answer option
 
 val is_working : t -> bool
 
-val agrees : t -> (string * bool) list
+val agrees : t -> (string * Side.verdict) list
 (** Dune has built it all: each file that was made here or that dune has made anew, and whether both say the same. From then on dune's count. *)
 
 val is_same_script : string -> string -> bool

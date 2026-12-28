@@ -37,6 +37,17 @@ let between model =
   in
   (what, file, Some (Option.value (Hashtbl.find_opt model.first file) ~default:"" ^ more))
 
+(* The same for what a browser loads, where the order of its modules can become another one: a card shows what one of an area before says, or a collection asks another one. *)
+let between_loaded model =
+  let below n = Random.State.int model.random n in
+  let i = 1 + below (model.areas - 1) in
+  let file, other =
+    if below 2 = 0 then (Printf.sprintf "collections/%s/item%d.ml" (Grown.folder i) i, Printf.sprintf "Item%d.label" (below i))
+    else (Printf.sprintf "web/components/%s/card%d_%d.mlx" (Grown.folder i) i (below 3), Printf.sprintf "Card%d_%d.size" (below i) (below 3))
+  in
+  model.number <- model.number + 1;
+  ("uses in a browser", file, Some (Option.value (Hashtbl.find_opt model.first file) ~default:"" ^ Printf.sprintf "let used () = ignore %s; %d\n" other model.number))
+
 let next model =
   let { areas; first; current; random; _ } = model in
   let below n = Random.State.int random n in
@@ -69,7 +80,8 @@ let next model =
     let name = card i in
     let old = Printf.sprintf "web/components/%s/%s" (Grown.folder i) name in
     match Hashtbl.find_opt current old with Some text -> [ ("moved", old, None); ("to here", "web/components/moved/" ^ name, Some text) ] | None -> [ save model ])
-  | n, _ when n < 72 -> [ between model ]
+  | n, _ when n < 69 -> [ between model ]
+  | n, _ when n < 75 && areas > 1 -> [ between_loaded model ]
   | n, _ when n < 82 && model.had <> [] -> let file, text = any model.had in [ ("as it was once", file, Some text) ]
   | _ -> [ save model ]
 

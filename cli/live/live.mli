@@ -59,7 +59,7 @@ val is_up : t -> bool
 (** The server that has the last save says that it listens. *)
 
 val dune_has_built : t -> [ `Same | `Otherwise of string list | `Anew ]
-(** Dune has built the files as they are, without an error, and nobody is working on anything. [`Otherwise]: these files are not what was made here, or were not made here at all, as
+(** Dune has built the files as they are, without an error, and nobody is working on anything. [`Same]: all means the same. [`Otherwise]: these files are not what was made here, or were not made here at all, as
     after a save that was [`Unknown]; dune's count from now on, and what follows of them comes with the next {!step}. [`Anew]: the framework, a package or this program is
     another one, or its dune says something else or it has another set of scripts, so all has to begin anew with {!create}. *)
 

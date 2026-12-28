@@ -84,7 +84,7 @@ let files (t : t) is_in =
   let modules = Side.modules t.server in
   let part = function
     | Program.Archive file -> [ (None, file) ]
-    | Library objects -> List.map (fun id -> (Some id, Side.compiled t.server (Modules.about modules id))) (Program.in_order modules ~objects)
+    | Library objects -> List.map (fun id -> (Some id, Side.compiled t.server (Modules.about modules id))) (Side.in_order t.server ~objects)
   in
   if fst t.order <> Modules.version modules then t.order <- (Modules.version modules, List.concat_map part t.program.own);
   List.filter_map (fun (id, file) -> if Option.fold ~none:true ~some:is_in id then Some file else None) (snd t.order)
