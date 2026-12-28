@@ -165,6 +165,13 @@ let of_app name =
     (Printf.sprintf "web/apps/%s/index.mlx" name, Printf.sprintf "let view = <h1>%s</h1>\n" name);
     (Printf.sprintf "web/apps/%s/style.css" name, Printf.sprintf ".%s {\n  max-width: 60rem;\n}\n" name) ]
 
+(* What stands on pages without a script: an island, what it shows and could show, and a component that reads on the server. *)
+let islands =
+  let part name = (Printf.sprintf "web/components/islands/%s.mlx" name, Printf.sprintf "let make () = <b>%s</b>\n" name) in
+  [ ("web/components/islands/dial.mlx", "let make () =\n  let n = signal 1 in\n  <p><button onClick={n := !n + 1}>{string_of_int !n}</button><Needle /></p>\n\nlet island = Island.plain __FILE__ make\n");
+    part "needle"; part "scale"; ("web/components/islands/worth.mlx", "let make () = <p>{string_of_int (Flow0_3.total_0 ~limit:10 [ 1; 2 ])}</p>\n");
+    ("web/apps/app0/dials.mlx", "type t = { turn : int } [@@deriving model]\nlet view () (_ : Form.ctx) = <form method=\"post\"><Dial.island /><Worth /></form>\nlet submit () (_ : t) = redirect \"/\"\n") ]
+
 let files ~areas ~apps =
   let apps = min areas apps in
   let names = List.init apps (Printf.sprintf "app%d") in
@@ -172,8 +179,9 @@ let files ~areas ~apps =
   let common = [ "dune-project"; "dune-workspace"; "dune"; Fennec_dev.App_dune.path; "web/theme.css"; "public/robots.txt" ] in
   List.filter (fun (file, _) -> List.mem file common) (Fennec_dev.New_app.files ~name:"scale")
   @ (("server.ml", server) :: List.concat_map of_app names)
+  @ islands
   @ List.concat (List.init areas (of_area ~apps))
 
 let%test "twelve modules for each area, and an app with all it needs" =
   let count = List.length (files ~areas:40 ~apps:3) in
-  count = (40 * 12) + (3 * 3) + 7 && not (List.exists (fun (_, text) -> Hunt_unit.contains text "{i}" || Hunt_unit.contains text "{App}") (files ~areas:2 ~apps:2))
+  count = (40 * 12) + (3 * 3) + 7 + List.length islands && not (List.exists (fun (_, text) -> Hunt_unit.contains text "{i}" || Hunt_unit.contains text "{App}") (files ~areas:2 ~apps:2))

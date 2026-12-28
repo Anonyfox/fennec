@@ -60,6 +60,8 @@ let text =
       "; All of the server's runs, also what nobody names: a schedule, a reaction. A page has only what it names, and what its functions for";
       "; the server have left behind is no mistake of anybody.";
       constant "fennec.side" ~for_the_server:"server" ~for_the_browser:"browser";
+      "; which components the browser has nothing of, since only the server draws them. That is the same after nearly every edit";
+      "(rule (target fennec.unseen) " ^ server ^ " (action (write-file fennec.unseen \"\")))";
       constant "link.flags" ~for_the_server:"(-linkall)" ~for_the_browser:"()";
       constant "side.flags" ~for_the_server:"()" ~for_the_browser:"(-w -a)";
       "";
@@ -68,7 +70,7 @@ let text =
       " (deps server.ml (source_tree texts) (source_tree collections) (source_tree lib) (source_tree workflows) (source_tree services) (source_tree migrations) (source_tree seed) (source_tree web) \
        (glob_files public/*))";
       " (action (run %{bin:fennec} app-files server)))";
-      "(rule (targets fennec.facts shared.ml paths.ml) " ^ browser;
+      "(rule (targets fennec.facts fennec.unseen shared.ml paths.ml) " ^ browser;
       " (deps (glob_files texts/*.po) (source_tree collections) (source_tree lib) (source_tree workflows) (source_tree services) (source_tree migrations) (source_tree seed) (source_tree web) \
        (glob_files public/*))";
       " (action (run %{bin:fennec} app-files browser)))";
@@ -92,7 +94,7 @@ let text =
       "";
       "; all modules that others can name";
       "(library (name app) (wrapped false) (modules :standard \\ server routes assets console) (library_flags (:include link.flags)) (libraries side)";
-      " (inline_tests (backend hunt.ppx) " ^ server ^ ") (instrumentation (backend hunt.ppx)) " ^ ppx ^ " (preprocessor_deps fennec.side) " ^ flags "" ^ ")";
+      " (inline_tests (backend hunt.ppx) " ^ server ^ ") (instrumentation (backend hunt.ppx)) " ^ ppx ^ " (preprocessor_deps fennec.side fennec.unseen) " ^ flags "" ^ ")";
       "; what has an address. Each app has names of its own";
       "(subdir web/apps (include_subdirs qualified)";
       " (library (name pages) (library_flags (:include ../../link.flags)) (libraries app side)";

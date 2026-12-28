@@ -79,13 +79,15 @@ let in_apps file = String.starts_with ~prefix:"web/apps/" file
 let makers =
   let names text file = match text with None -> "" | Some text -> if in_apps file then "there " ^ Says.outline text else "there" in
   let styles text file = if Filename.extension file <> ".mlx" then "" else Option.fold ~none:"" ~some:(fun text -> String.concat "\000" (List.map snd (Fur_tools.Styles.in_source text))) text in
+  let said text file = if String.starts_with ~prefix:"web/emails/" file then "" else names text file ^ String.concat " " (Option.fold ~none:[] ~some:Says.names text) in
   let names_of side picture = Fennec_plumbing.Made.names side (Picture.model picture) in
   let sheet picture = [ ("styles.ml", Fennec_plumbing.Made.styles ~wrong_in ~within:(Picture.home picture) (Picture.tree picture)) ] in
   [ { mode = "server"; on = "default"; goes_to = Fun.id; reads = names; make = names_of On_the_server };
     { mode = "browser"; on = "browser"; goes_to = Fun.id; reads = names; make = names_of In_the_browser };
+    { mode = "unseen"; on = "browser"; goes_to = Fun.id; reads = said; make = (fun picture -> [ (Reached.file, Reached.unseen (Picture.tree picture) (Picture.model picture)) ]) };
     { mode = "styles"; on = "default"; goes_to = Fun.id; reads = styles; make = sheet } ]
 
-let made = [ facts; "shared.ml"; "paths.ml"; "frames.ml"; "routes.ml"; "routes.mli"; "styles.ml" ]
+let made = [ facts; Reached.file; "shared.ml"; "paths.ml"; "frames.ml"; "routes.ml"; "routes.mli"; "styles.ml" ]
 
 let made_by_dune = [ "assets.ml"; "server.mli" ]
 

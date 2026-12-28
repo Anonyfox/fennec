@@ -10,6 +10,8 @@ let locate ~loc file =
 
 let read folder file = In_channel.with_open_bin (Filename.concat folder file) In_channel.input_all
 let side folder = Facts.side_of (read folder Facts.side_file)
+(* the server has none *)
+let is_unseen folder path = Reached.is_unseen (read folder Reached.file) (String.concat "/" path)
 let facts folder = Facts.of_string (read folder Facts.file)
 
 (* nobody has written these lines, so nobody is told of them *)
@@ -81,6 +83,7 @@ let interface signature =
     | Error why -> Location.raise_errorf ~loc:first.psig_loc "fennec: %s" why
     | Ok Made -> signature
     | Ok (On_the_server | Migration | Seed | Email) when browser -> []
+    | Ok Component when browser && is_unseen folder path -> []
     | Ok (Page _) when browser && not (Sys.file_exists (Filename.remove_extension file ^ ".mlx")) -> []
     | Ok (Component | Method | Publication | Email | Page _) ->
       let fur = psig_open ~loc (open_infos ~loc ~expr:{ txt = Lident "Fennec_fur"; loc } ~override:Override) in

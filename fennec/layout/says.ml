@@ -120,3 +120,48 @@ let%test "a function is read with its labels, over several lines" =
 
 let%test "so are the actions of a page" =
   actions "let%action[@limit 5, 1. /. 60.] report ~slug () (reason : Report.reason) =\n  stay ()\nlet x = 1\nlet%action leave () = stay ()" = [ ("report", [ "slug" ]); ("leave", []) ]
+
+let is_of_a_name = function 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '\'' -> true | _ -> false
+
+(* behind a comment that begins here, or nowhere if none ends *)
+let behind_a_comment text at =
+  let n = String.length text in
+  let rec go at depth =
+    if at + 1 >= n then None
+    else if text.[at] = '(' && text.[at + 1] = '*' then go (at + 2) (depth + 1)
+    else if text.[at] = '*' && text.[at + 1] = ')' then if depth = 1 then Some (at + 2) else go (at + 2) (depth - 1)
+    else go (at + 1) depth
+  in
+  go at 0
+
+(* It is read letter by letter, since every save asks. A name counts where a module can stand: behind [<], in front of a dot and in a line about modules. *)
+let names text =
+  let n = String.length text and found = Hashtbl.create 16 in
+  let line_says at =
+    let from = match String.rindex_from_opt text at '\n' with Some i -> i + 1 | None -> 0 in
+    let line = String.sub text from (at - from) in
+    List.exists (fun word -> let k = String.length word in let rec is at = at + k <= String.length line && (String.sub line at k = word || is (at + 1)) in is 0) [ "module "; "open "; "open! "; "include " ]
+  in
+  let rec stop at = if at < n && is_of_a_name text.[at] then stop (at + 1) else at in
+  let rec go at =
+    if at < n then
+      match text.[at] with
+      | '(' when at + 1 < n && text.[at + 1] = '*' -> go (Option.value (behind_a_comment text at) ~default:(at + 2))
+      | 'A' .. 'Z' ->
+        let last = stop at in
+        let is_opened = at > 0 && text.[at - 1] = '<' in
+        let has_a_part = last + 1 < n && text.[last] = '.' && (match text.[last + 1] with 'a' .. 'z' | 'A' .. 'Z' | '_' | '(' | '[' | '{' -> true | _ -> false) in
+        if is_opened || has_a_part || line_says at then Hashtbl.replace found (String.sub text at (last - at)) ();
+        go last
+      | c when is_of_a_name c -> go (stop at)
+      | _ -> go (at + 1)
+  in
+  go 0;
+  List.sort compare (List.of_seq (Hashtbl.to_seq_keys found))
+
+let names_of_types text = names (String.concat "\n" (List.filter (fun item -> List.exists (fun word -> String.starts_with ~prefix:word item) [ "type "; "module "; "open "; "include " ]) (List.map (fun (line, more) -> String.concat "\n" (line :: more)) (items (String.split_on_char '\n' text)))))
+
+let%test "the modules that a text names" =
+  names "open Mark\nmodule C = Cards (* <Old /> (* Older.x *) *)\nlet a = <Card kind=Small>Total. <Row.island /></Card>\nlet b = Shop.Price.(of_ 1) + let open Sums in \"(*\" ^ \"it's\" ^ Money.zero"
+  = [ "C"; "Card"; "Cards"; "Mark"; "Money"; "Price"; "Row"; "Shop"; "Sums" ]
+  && names_of_types "type t = { kind : Kind.t;\n  size : Size.t }\nlet view = <Card />" = [ "Kind"; "Size" ]

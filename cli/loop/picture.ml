@@ -1,7 +1,7 @@
 open Fennec_layout
 
 (* What a file says and what is in a folder is asked for all of them after every save, and is remembered until it is something else. *)
-type t = { home : string; folders : (string, (string, unit) Hashtbl.t) Hashtbl.t; texts : (string, string) Hashtbl.t; says : (string, Says.page) Hashtbl.t; in_order : (string, string list) Hashtbl.t; mutable model : (Model.t, string) result option; mutable before : Model.t option; others : (string, unit) Hashtbl.t (* the folders that are others than in it *) }
+type t = { home : string; folders : (string, (string, unit) Hashtbl.t) Hashtbl.t; texts : (string, string) Hashtbl.t; says : (string, Says.page) Hashtbl.t; names : (string, string list) Hashtbl.t; in_order : (string, string list) Hashtbl.t; mutable model : (Model.t, string) result option; mutable before : Model.t option; others : (string, unit) Hashtbl.t (* the folders that are others than in it *) }
 
 let home t = t.home
 let looked_at = List.filter (fun folder -> not (List.mem folder [ "test"; "vendor"; "private" ])) Place.folders
@@ -61,6 +61,7 @@ let put t file text =
     let is_there = match Hashtbl.find_opt t.folders (above file) with Some names -> Hashtbl.mem names (Filename.basename file) | None -> false in
     if part_of file <> "" || is_there <> (text <> None) then Hashtbl.replace t.others (part_of file) ();
     Hashtbl.remove t.says file;
+    Hashtbl.remove t.names file;
     match text with
     | Some text -> there t file; if is_read file then Hashtbl.replace t.texts file text
     | None -> gone t file; Hashtbl.remove t.texts file
@@ -73,7 +74,8 @@ let tree t =
   { App_files.entries = (fun folder -> if Hashtbl.mem t.folders folder then remembered t.in_order folder (sorted folder) else []);
     is_folder = Hashtbl.mem t.folders;
     read = Hashtbl.find_opt t.texts;
-    says = (fun file -> remembered t.says file (fun () -> Says.page (Option.value (Hashtbl.find_opt t.texts file) ~default:""))) }
+    says = (fun file -> remembered t.says file (fun () -> Says.page (Option.value (Hashtbl.find_opt t.texts file) ~default:"")));
+    names = (fun file -> remembered t.names file (fun () -> Says.names (Option.value (Hashtbl.find_opt t.texts file) ~default:""))) }
 
 let files t =
   let inside folder names all = Hashtbl.fold (fun name () all -> let path = if folder = "" then name else folder ^ "/" ^ name in if Hashtbl.mem t.folders path then all else path :: all) names all in
@@ -89,7 +91,7 @@ let model t =
 let create ~root ~home =
   let folder = if home = "" then root else Filename.concat root home in
   let disk = App_files.on_disk folder in
-  let t = { home; folders = Hashtbl.create 64; texts = Hashtbl.create 256; says = Hashtbl.create 256; in_order = Hashtbl.create 64; model = None; before = None; others = Hashtbl.create 8 } in
+  let t = { home; folders = Hashtbl.create 64; texts = Hashtbl.create 256; says = Hashtbl.create 256; names = Hashtbl.create 256; in_order = Hashtbl.create 64; model = None; before = None; others = Hashtbl.create 8 } in
   let rec below path =
     let one name =
       let path = path ^ "/" ^ name in

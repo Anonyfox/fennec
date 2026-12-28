@@ -1,4 +1,4 @@
-type t = { entries : string -> string list; is_folder : string -> bool; read : string -> string option; says : string -> Says.page }
+type t = { entries : string -> string list; is_folder : string -> bool; read : string -> string option; says : string -> Says.page; names : string -> string list }
 
 let on_disk root =
   let at path = if path = "" then root else Filename.concat root path in
@@ -13,7 +13,8 @@ let on_disk root =
   { entries;
     is_folder = (fun path -> match Sys.is_directory (at path) with is -> is | exception Sys_error _ -> false);
     read;
-    says = (fun file -> Says.page (Option.value (read file) ~default:"")) }
+    says = (fun file -> Says.page (Option.value (read file) ~default:""));
+    names = (fun file -> Says.names (Option.value (read file) ~default:"")) }
 
 let is_there t path = List.mem (Filename.basename path) (t.entries (match Filename.dirname path with "." -> "" | folder -> folder))
 let text t file = Option.value (t.read file) ~default:""

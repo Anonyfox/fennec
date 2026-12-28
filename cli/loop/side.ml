@@ -392,7 +392,7 @@ let put_text t file text =
     if of_module t file text then around t [ file ];
     let of_app = Option.get (in_app t.places.home file) in
     List.iter (fun (maker : Shape.maker) -> if maker.reads before of_app <> maker.reads text of_app then begin
-          if maker.mode <> "styles" then t.is_renamed <- true;
+          if maker.mode <> "styles" && maker.mode <> "unseen" then t.is_renamed <- true;
           Hashtbl.replace t.making maker.mode ()
         end)
       (makers t)
@@ -690,6 +690,12 @@ let take_over ?since t goes_to text =
       let changed id = List.iter (fun file -> Hashtbl.replace t.stale file ()) (sources (Modules.about t.modules id)); Work.changed t.work id in
       List.iter changed (List.filter is_concerned (Modules.all t.modules))
     end
+    else if goes_to = Fennec_layout.Reached.file then begin
+      write (there t file) text;
+      let others = List.map (at t.places.home) (Fennec_layout.Reached.changed ~before:(Option.value before ~default:"") ~now:text) in
+      let is_concerned id = List.exists (fun file -> List.mem file others) (sources (Modules.about t.modules id)) in
+      if others <> [] then List.iter (fun id -> List.iter (fun file -> Hashtbl.replace t.stale file ()) (sources (Modules.about t.modules id)); Work.changed t.work id) (List.filter is_concerned (Modules.all t.modules))
+    end
     else (Hashtbl.replace t.stale file (); write (there t file) text; if of_module ?since t file (Some text) then around ?since t [ file ])
 
 let make ?since t =
@@ -855,7 +861,7 @@ let create places ~picture ~context ~is_there ~is_built ~known ~ask ~pool =
   let begin_ = function Some (Recipe.Word program :: _) -> Pool.begin_ pool ~folder:own program | _ -> () in
   Hashtbl.iter (fun _ { recipe; _ } -> List.iter begin_ [ recipe.pre; recipe.ppx; Some recipe.compile ]) t.recipes;
   if is_built then mirror t;
-  List.iter (fun file -> let path = at places.home file in if Sys.file_exists (of_dune t path) then link (of_dune t path) (there t path)) [ Fennec_layout.Facts.side_file; Shape.facts ];
+  List.iter (fun file -> let path = at places.home file in if Sys.file_exists (of_dune t path) then link (of_dune t path) (there t path)) [ Fennec_layout.Facts.side_file; Shape.facts; Fennec_layout.Reached.file ];
   t
 
 (* ---- dune has the last word ---- *)

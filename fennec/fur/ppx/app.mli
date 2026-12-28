@@ -11,6 +11,9 @@ val side : string -> Fennec_layout.Facts.side
 
 (** What a page has to know of the whole app. It is made anew when any file of the app changes, so nothing but a page asks for it: a component
     would wait for it with every edit. *)
+val is_unseen : string -> string list -> bool
+(** Whether this component, by its path in the app of this folder, is one that the browser does not get, {!Fennec_layout.Reached}. *)
+
 val facts : string -> Fennec_layout.Facts.t
 
 (** The file with Fur opened, as those of [web/] have it. *)

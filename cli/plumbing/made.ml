@@ -29,8 +29,10 @@ let names (side : Facts.side) model =
 let write_all = List.iter (fun (file, text) -> write file text)
 
 let write_names (side : Facts.side) =
-  let model = Model.read "." in
+  let tree = App_files.on_disk "." in
+  let model = Model.of_tree tree in
   write_all (names side model);
+  if side = In_the_browser then write Reached.file (Reached.unseen tree model);
   if side = On_the_server && model.langs <> [] then
     (* what is wrong in one of them is told by whoever makes it into code *)
     match Fennec_translating.Texts.read "texts" with

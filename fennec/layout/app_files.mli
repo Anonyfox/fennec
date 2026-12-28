@@ -5,6 +5,7 @@ type t = {
   is_folder : string -> bool;
   read : string -> string option;
   says : string -> Says.page;  (** of its text, or of an empty one. Who has the files in memory can remember it *)
+  names : string -> string list;  (** the modules that its text says, {!Says.names} *)
 }
 
 val on_disk : string -> t

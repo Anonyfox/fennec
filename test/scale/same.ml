@@ -141,19 +141,18 @@ let () =
       (match List.filter (fun name -> not (List.mem name !told_failing)) truth.failing with [] -> () | more -> problem "it has not said that these fail: %s" (names more));
       Plain.serving plain (fun () ->
           List.iter
-            (fun i ->
-              let page = Grown.page ~apps i in
+            (fun addresses ->
               List.iter
                 (fun address ->
                   let ours = shown (Loop.get ~port:!port address) and theirs = shown (Loop.get ~port:plain.port address) in
                   if ours <> theirs then problem "%s is another page (%d, and %d with dune):\n%s\n\n%s" address (fst ours) (fst theirs) (snd ours) (snd theirs))
-                [ page; page ^ "/new"; page ^ "/extra"; Package.page ])
-            (List.init areas Fun.id);
+                addresses)
+            ([ "/app0/dials" ] :: List.init areas (fun i -> let page = Grown.page ~apps i in [ page; page ^ "/new"; page ^ "/extra"; Package.page ]));
           List.iter
             (fun file ->
               let ours = body (Loop.get ~port:!port file) and theirs = body (Loop.get ~port:plain.port file) in
               if not (ours = theirs || (Filename.basename file = "main.js" && Fennec_loop.Served.is_same_script ours theirs)) then problem "%s is another file: %d bytes, and %d with dune, %s" file (String.length ours) (String.length theirs) (parting ours theirs))
-            (List.concat (List.init apps (fun k -> [ Printf.sprintf "/_apps/app%d/main.js" k; Printf.sprintf "/_apps/app%d/main.css" k ]))))
+            ("/_apps/fur_islands/main.js" :: List.concat (List.init apps (fun k -> [ Printf.sprintf "/_apps/app%d/main.js" k; Printf.sprintf "/_apps/app%d/main.css" k ]))))
     end;
     List.rev !problems
   in

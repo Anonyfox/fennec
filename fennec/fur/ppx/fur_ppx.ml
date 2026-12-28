@@ -144,6 +144,7 @@ let file_of_app str =
     | Made -> str
     | Server -> open_names (lower_file ~browser:false Component str)
     | On_the_server | Migration | Seed | Email when browser -> []
+    | Component when browser && App.is_unseen folder path -> []
     | Migration -> open_names (lower_file ~browser Component (Start_file.migration ~file:(String.concat "/" path) str))
     | Seed -> open_names (lower_file ~browser Component (Start_file.seed ~file:(String.concat "/" path) str))
     | On_the_server | Shared -> open_names (lower_file ~browser Component str)
@@ -479,11 +480,12 @@ let%test "a file of the app that is called like a name of Fennec is told, and on
   && not (is_refused (told "web/components/order_form.mlx") || is_refused (told "collections/filter.ml"))
 
 (* a file of an app, as each side gets it; the app has these other files *)
-let%fixture of_app ?(others = []) path ~browser text =
+let%fixture of_app ?(others = []) ?(unseen = "") path ~browser text =
   let files = [ ("web/apps/shop/layout.mlx", "let view = outlet ()"); ("web/apps/press/layout.mlx", "let static = true"); ("web/emails/layout.mlx", "let from = \"\"") ] @ others @ [ (path, text) ] in
   Hunt_unit.with_files files @@ fun folder ->
   let write file text = Out_channel.with_open_bin (Filename.concat folder file) (fun out -> output_string out text) in
   write Facts.file Facts.(to_string (of_model (Model.read folder)));
+  write Reached.file unseen;
   write Facts.side_file (if browser then "browser" else "server");
   let source = Lexing.from_string text in
   Lexing.set_filename source (Filename.concat folder path);
@@ -498,6 +500,10 @@ let%test "what is the server's by its folder is empty in the browser" =
       of_app ~browser:true = "" && Hunt_unit.contains (of_app ~browser:false) "secret")
     [ ("workflows/ordering.ml", ""); ("services/deep/stripe.ml", ""); ("migrations/names.ml", {|let%ensure "names" = ()|}); ("seed/demo.ml", "let seed () = ()"); ("web/emails/welcome_mail.mlx", "let subject = key");
       ("web/apps/press/index.mlx", ""); ("web/apps/shop/feed.ml", "let get ~conn () = conn") ]
+
+let%test "a component that nothing in the browser shows is empty there, and may read on the server" =
+  let of_app = of_app "web/components/totals.mlx" ~unseen:"web/components/totals.mlx\n" "let make () = Fur.text (Billing.total ())" in
+  of_app ~browser:true = "" && Hunt_unit.contains (of_app ~browser:false) "Billing.total"
 
 let%test "what both sides have is there on both, with the names that belong to its folder" =
   let both path that = List.for_all (fun browser -> let text = of_app path ~browser "let view = text \"x\"" in List.for_all (fun (part, is) -> Hunt_unit.contains text part = is) that) [ true; false ] in

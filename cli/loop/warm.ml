@@ -27,7 +27,7 @@ let create (places : Side.places) ?known ?build ~ask () =
   let side context ~is_there = Side.create places ~picture ~context ~is_there ~is_built ~known:!rules ~ask ~pool in
   let server = side "default" ~is_there:(Fun.const true) in
   let program = program_by places !rules in
-  let browser = side "browser" ~is_there:(if is_built then Fun.const (scripts <> []) else Served.are_linked places ~scripts !rules) in
+  let browser = side "browser" ~is_there:(Served.are_linked places ~scripts !rules) in
   let served = Served.create places ~standing ~picture ~scripts ~is_built ~ask:(fun _ -> !rules) ~browser in
   { places; picture; scripts; server; browser; served; pool; root = places.root; home = places.home; since = (if is_built then None else Some (Unix.gettimeofday ())); program; rules = !rules; order = (-1, []); is_behind = false; missed = []; handed_over = [] }
 

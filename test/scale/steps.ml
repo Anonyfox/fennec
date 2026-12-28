@@ -55,9 +55,14 @@ let next model =
       if String.ends_with ~suffix:without text then ("with a script again", file, Hashtbl.find_opt first file) else ("without a script", file, Some (text ^ without))
     in
     List.map turned layouts
-  | n, _ when n < 49 -> List.init (2 + below 3) (fun _ -> save model)
-  | n, _ when n < 52 -> let i = below areas in [ ("delete", Printf.sprintf "web/components/%s/%s" (Grown.folder i) (card i), None) ]
-  | n, _ when n < 60 -> (
+  (* the island shows another component, one that reads on the server, or its own again *)
+  | n, _ when n < 45 ->
+    let file = "web/components/islands/dial.mlx" in
+    let shows = if below 8 = 0 then "<Worth />" else any [ "<Scale />"; "<Scale /><Needle />"; "<Needle />" ] in
+    [ ("the island shows " ^ shows, file, Option.map (Fennec_dev.Scaffold.subst ~find:"<Needle />" ~repl:shows) (Hashtbl.find_opt first file)) ]
+  | n, _ when n < 52 -> List.init (2 + below 3) (fun _ -> save model)
+  | n, _ when n < 55 -> let i = below areas in [ ("delete", Printf.sprintf "web/components/%s/%s" (Grown.folder i) (card i), None) ]
+  | n, _ when n < 62 -> (
     let i = below areas in
     let name = card i in
     let old = Printf.sprintf "web/components/%s/%s" (Grown.folder i) name in
