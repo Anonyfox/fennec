@@ -169,3 +169,24 @@ CAMLprim value fennec_bk_image_process(value input, value format, value opts) {
   fennec_image_free(out, out_len);
   CAMLreturn(res);
 }
+
+/* ---- brotli, for the files of a release ---- */
+
+extern unsigned char *fennec_brotli(const unsigned char *input, int input_len, int *out_len);
+
+/* It takes a second for a large file, so others go on meanwhile, and it works on a copy that the GC does not move. */
+CAMLprim value fennec_bk_brotli(value input) {
+  CAMLparam1(input);
+  CAMLlocal1(res);
+  int len = (int)caml_string_length(input), out_len = 0;
+  unsigned char *copy = caml_stat_alloc(len + 1);
+  memcpy(copy, String_val(input), len);
+  caml_release_runtime_system();
+  unsigned char *out = fennec_brotli(copy, len, &out_len);
+  caml_acquire_runtime_system();
+  caml_stat_free(copy);
+  if (out == NULL) caml_failwith("brotli: this cannot be compressed");
+  res = caml_alloc_initialized_string(out_len, (char *)out);
+  fennec_image_free(out, out_len);
+  CAMLreturn(res);
+}

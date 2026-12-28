@@ -38,3 +38,5 @@ webp = { version = "0.3", default-features = false }
 # Defaults OFF: no text shaping / system fonts (heavy; an SVG with <text> is refused with a clear error
 # instead of rendering wrong), no embedded raster images, no svgz.
 resvg = { version = "0.45", default-features = false }
+# What a release serves to browsers, made as small as it gets once and for all (`fennec release`).
+brotli = { version = "8", default-features = false, features = ["std"] }

@@ -3,8 +3,9 @@
 //! Exposed as a C staticlib statically linked into the OCaml binary.
 //!
 //! This staticlib also carries fs-watching (`notify`, for the dev supervisor) and local image
-//! processing (`mod image`, for `fennec image`). Each is an isolated `#[no_mangle]` C surface.
+//! processing (`mod image`, for `fennec image`) and brotli (`mod brotli`, for the files of a release). Each is an isolated `#[no_mangle]` C surface.
 
+mod brotli;
 mod image;
 use lightningcss::bundler::{Bundler, FileProvider};
 use lightningcss::error::Error;

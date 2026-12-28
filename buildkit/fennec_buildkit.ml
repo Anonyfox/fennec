@@ -187,3 +187,9 @@ module Image = struct
     in
     fails ~input:"not an image" "png" && fails "tiff" && not (fails "png")
 end
+
+(** [brotli text] is the smallest form of it that a browser reads. It takes a second for half a megabyte, so it is for what is made once. *)
+external brotli : string -> string = "fennec_bk_brotli"
+
+let%test "a text gets small, and the empty one has a form, too" =
+  String.length (brotli (String.concat "" (List.init 400 (fun _ -> "a fox in the desert "))))  < 80 && String.length (brotli "") = 1
