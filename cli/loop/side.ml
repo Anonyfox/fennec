@@ -899,9 +899,11 @@ let agrees t ~missed =
   let prepared = Hashtbl.fold (fun file () all -> file :: all) t.prepared [] in
   List.iter (fun file -> if stamp (there t file) <> stamp (of_dune t file) then (remove (there t file); Hashtbl.remove t.prepared file)) prepared;
   let is_there file = Sys.file_exists (t.places.root / file) in
-  List.iter (fun file -> remove (there t file); if is_there file then if Sys.file_exists (of_dune t file) then link (of_dune t file) (there t file) else write (there t file) (read (t.places.root / file))) missed;
+  (* a text in private/ has no folder here yet: nobody asks for one until it is edited *)
+  let link_dunes file = make_folder (Filename.dirname (there t file)); link (of_dune t file) (there t file) in
+  List.iter (fun file -> remove (there t file); if is_there file then if Sys.file_exists (of_dune t file) then link_dunes file else write (there t file) (read (t.places.root / file))) missed;
   let made = if t.libraries = [] then [] else List.map (at t.places.home) Shape.made in
-  List.iter (fun file -> remove (there t file); if Sys.file_exists (of_dune t file) then link (of_dune t file) (there t file)) made;
+  List.iter (fun file -> remove (there t file); if Sys.file_exists (of_dune t file) then link_dunes file) made;
   Hashtbl.reset t.making;
   Hashtbl.reset t.not_made;
   Work.settle t.work;

@@ -168,6 +168,8 @@ let () =
       if not is_so then Printf.printf "a new text in a component did not reach the open pages: %s\n%!" told.summary;
       is_so
     in
+    (* one that has just been made for the first time may have pages before it has their scripts, and those are loaded again *)
+    List.iter (fun app -> ignore (Loop.get ~port:!port (Printf.sprintf "/_apps/app%d/main.js" app))) (List.init apps Fun.id);
     List.for_all told [ save_text.change 1 was; was ]
   in
   (* nobody looks, and all of it is there when somebody does again. Now and then dune has not come to an end before *)

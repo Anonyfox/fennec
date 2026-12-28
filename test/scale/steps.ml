@@ -60,6 +60,8 @@ let next model =
     let file = "web/components/islands/dial.mlx" in
     let shows = if below 8 = 0 then "<Worth />" else any [ "<Scale />"; "<Scale /><Needle />"; "<Needle />" ] in
     [ ("the island shows " ^ shows, file, Option.map (Fennec_dev.Scaffold.subst ~find:"<Needle />" ~repl:shows) (Hashtbl.find_opt first file)) ]
+  (* a text that the server reads: nothing is compiled from it *)
+  | n, _ when n < 47 -> model.number <- model.number + 1; [ ("a text", "private/texts/terms.md", Some (Printf.sprintf "# Terms %d\n" model.number)) ]
   | n, _ when n < 52 -> List.init (2 + below 3) (fun _ -> save model)
   | n, _ when n < 55 -> let i = below areas in [ ("delete", Printf.sprintf "web/components/%s/%s" (Grown.folder i) (card i), None) ]
   | n, _ when n < 62 -> (

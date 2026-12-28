@@ -178,10 +178,10 @@ let files ~areas ~apps =
   let server = Printf.sprintf "let () = Fennec.serve [ Fennec.endpoint \"all\" [ %s ] ]\n" (String.concat "; " (List.map (( ^ ) "Routes.") names)) in
   let common = [ "dune-project"; "dune-workspace"; "dune"; Fennec_dev.App_dune.path; "web/theme.css"; "public/robots.txt" ] in
   List.filter (fun (file, _) -> List.mem file common) (Fennec_dev.New_app.files ~name:"scale")
-  @ (("server.ml", server) :: List.concat_map of_app names)
+  @ (("server.ml", server) :: ("private/texts/terms.md", "# Terms\n") :: List.concat_map of_app names)
   @ islands
   @ List.concat (List.init areas (of_area ~apps))
 
 let%test "twelve modules for each area, and an app with all it needs" =
   let count = List.length (files ~areas:40 ~apps:3) in
-  count = (40 * 12) + (3 * 3) + 7 + List.length islands && not (List.exists (fun (_, text) -> Hunt_unit.contains text "{i}" || Hunt_unit.contains text "{App}") (files ~areas:2 ~apps:2))
+  count = (40 * 12) + (3 * 3) + 8 + List.length islands && not (List.exists (fun (_, text) -> Hunt_unit.contains text "{i}" || Hunt_unit.contains text "{App}") (files ~areas:2 ~apps:2))
