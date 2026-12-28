@@ -66,13 +66,22 @@ let of_months =
     ((fun month -> "{n} " ^ month ^ " {n2}"), "stycznia lutego marca kwietnia maja czerwca lipca sierpnia września października listopada grudnia", "sty lut mar kwi maj cze lip sie wrz paź lis gru", fun month -> "{n} " ^ month) ]
 
 let long_days = List.mapi (fun i month -> (month ^ " {n}, {n2}", List.map (fun (say, long, _, _) -> say (List.nth (String.split_on_char ' ' long) i)) of_months)) months
+
+(* The same without its year: each of them is "{n}", the month and "{n2}" *)
+let month_days =
+  let without_year long =
+    let month = List.hd (Fennec_texts.words long) in
+    "{n}" ^ (if String.ends_with ~suffix:" de " month then String.sub month 0 (String.length month - 4) else String.sub month 0 (String.length month - 1))
+  in
+  List.map (fun (text, others) -> (Filename.chop_suffix text ", {n2}", List.map without_year others)) long_days
+
 let short_days = List.mapi (fun i month -> (String.sub month 0 3 ^ " {n}, {n2}:{n3}", List.map (fun (_, _, short, say) -> say (List.nth (String.split_on_char ' ' short) i) ^ ", {n2}:{n3}") of_months)) months
 
 let days_ago =
   [ ("today", [ "heute"; "aujourd'hui"; "hoy"; "oggi"; "vandaag"; "hoje"; "dzisiaj" ]); ("yesterday", [ "gestern"; "hier"; "ayer"; "ieri"; "gisteren"; "ontem"; "wczoraj" ]);
     ("{n} days ago", [ "vor {n} Tagen"; "il y a {n} jours"; "hace {n} días"; "{n} giorni fa"; "{n} dagen geleden"; "há {n} dias"; "{n} dni temu" ]) ]
 
-let groups = [ ([ "let view" ], wrong); ([ "let submit"; "let%action"; "Form." ], forms); ([ "Accounts"; "signed_in" ], accounts); ([ "pwa" ], offline); ([ "Time.long" ], long_days); ([ "Time.short" ], short_days); ([ "Time.ago" ], days_ago) ]
+let groups = [ ([ "let view" ], wrong); ([ "let submit"; "let%action"; "Form." ], forms); ([ "Accounts"; "signed_in" ], accounts); ([ "pwa" ], offline); ([ "Time.long" ], long_days); ([ "Time.month_day" ], month_days); ([ "Time.short" ], short_days); ([ "Time.ago" ], days_ago) ]
 
 let said has =
   List.concat_map (fun (words, group) -> if List.exists has words then List.map (fun (text, _) : Said.t -> { text; many = None; context = None; file = place; line = 0 }) group else []) groups
@@ -81,7 +90,7 @@ let is_own (said : Said.t) = said.file = place
 let table = lazy (let table = Hashtbl.create 64 in List.iter (fun (_, group) -> List.iter (fun (text, others) -> Hashtbl.replace table text others) group) groups; table)
 
 let in_a_script text =
-  if List.mem_assoc text long_days || List.mem_assoc text short_days then
+  if List.mem_assoc text long_days || List.mem_assoc text month_days || List.mem_assoc text short_days then
     (* put together of the full name of its month *)
     List.find (String.starts_with ~prefix:(String.sub text 0 3)) months
   else List.fold_left (fun a b -> if String.length b > String.length a then b else a) "" (Fennec_texts.words text)
@@ -91,7 +100,7 @@ let translated ~lang text =
 
 let%test "a page gets the days that its script says" =
   List.map in_a_script [ "Sep {n}, {n2}:{n3}"; "May {n}, {n2}"; "must be at most {n} characters"; "yesterday" ] = [ "September"; "May"; "must be at most "; "yesterday" ]
-  && translated ~lang:"de" "March {n}, {n2}" = Some "{n}. März {n2}" && translated ~lang:"es" "Aug {n}, {n2}:{n3}" = Some "{n} ago, {n2}:{n3}"
+  && translated ~lang:"de" "March {n}, {n2}" = Some "{n}. März {n2}" && translated ~lang:"pt" "March {n}" = Some "{n} de março" && translated ~lang:"de" "May {n}" = Some "{n}. Mai" && translated ~lang:"es" "Aug {n}, {n2}:{n3}" = Some "{n} ago, {n2}:{n3}"
 
 let%test "each sentence is there in each language, with what it has to be given" =
   List.for_all
