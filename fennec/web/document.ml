@@ -13,11 +13,18 @@ let body (ctx : Doc.ctx) =
 
 module Translations = Fennec_translations
 
+let alternate (lang, href) = h "link" [ attr "rel" "alternate"; attr "hreflang" lang; attr "href" href ] []
+
+(* The first language is the one that somebody gets whose own is not there, and "x-default" says so *)
+let in_languages = function [] -> [] | (_, first) :: _ as several -> List.map alternate (several @ [ ("x-default", first) ])
+
+let%test "a page says where it is in other languages, and where for everybody else" =
+  in_languages [] = []
+  && String.concat "" (List.map to_html (in_languages [ ("en", "/en"); ("de", "/de") ]))
+     = {|<link rel="alternate" hreflang="en" href="/en"/><link rel="alternate" hreflang="de" href="/de"/><link rel="alternate" hreflang="x-default" href="/en"/>|}
+
 (* for whoever looks for the same page in a language of their own, and for the menu of them in a page that is live *)
-let alternates () =
-  match Paw.Conn.current () with
-  | None -> []
-  | Some conn -> List.map (fun (lang, href) -> h "link" [ attr "rel" "alternate"; attr "hreflang" lang; attr "href" href ] []) (Translations.alternates conn)
+let alternates () = match Paw.Conn.current () with None -> [] | Some conn -> in_languages (Translations.alternates conn)
 
 let langs () = match Fennec_texts.all () with [ _ ] -> [] | several -> [ attr "data-langs" (String.concat " " several) ]
 
