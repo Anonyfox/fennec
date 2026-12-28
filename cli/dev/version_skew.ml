@@ -17,6 +17,13 @@ let normalize v =
   let v = if String.ends_with ~suffix:"-dirty" v then String.sub v 0 (String.length v - 6) else v in
   if String.length v > 1 && v.[0] = 'v' then String.sub v 1 (String.length v - 1) else v
 
+(* Git writes as many letters of a commit as it needs in the clone where it is asked, so one commit can have more here than there *)
+let is_same a b =
+  let a = normalize a and b = normalize b in
+  let short, long = if String.length a <= String.length b then (a, b) else (b, a) in
+  let is_commit v = match String.rindex_opt v '-' with Some at -> at + 1 < String.length v && v.[at + 1] = 'g' && String.length v - at > 8 | None -> false in
+  short = long || (is_commit short && String.starts_with ~prefix:short long)
+
 (* the [(version X)] of a dune-package file's text *)
 let version_of_dune_package text =
   String.split_on_char '\n' text
@@ -71,12 +78,16 @@ let skew ~cli ~lib ~in_source =
   match lib with
   | _ when in_source || cli = "unknown" -> None
   | None -> None
-  | Some lib when normalize lib = normalize cli -> None
+  | Some lib when is_same lib cli -> None
   | Some lib -> Some (message ~cli ~lib)
 
 let%test "skew: equal identities (modulo -dirty and a leading v) are no skew" =
   skew ~cli:"v0.1.0-3-gabc" ~lib:(Some "v0.1.0-3-gabc-dirty") ~in_source:false = None
   && skew ~cli:"0.2.0" ~lib:(Some "v0.2.0") ~in_source:false = None
+
+let%test "skew: one commit that git has written shorter elsewhere is none, a longer number is" =
+  let skew cli lib = skew ~cli ~lib:(Some lib) ~in_source:false in
+  skew "v0.0.1-1389-g5cb56aa6" "v0.0.1-1389-g5cb56aa" = None && skew "v0.0.1-1389-g5cb56aa" "v0.0.1-1389-g5cb56aa6-dirty" = None && skew "v0.1.1" "v0.1.10" <> None && skew "v0.1.0" "v0.1.0-3-g5cb56aa" <> None
 
 let%test "skew: a different library version warns, naming both" =
   match skew ~cli:"v0.1.0-9-gdef" ~lib:(Some "v0.1.0-3-gabc") ~in_source:false with
