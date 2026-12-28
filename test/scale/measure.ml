@@ -4,13 +4,17 @@ open Scale
 let median times = match List.sort compare times with [] -> nan | sorted -> List.nth sorted (List.length sorted / 2)
 let ms since = (Unix.gettimeofday () -. since) *. 1000.
 
-(* With dune come to rest in between, for somebody who updates has worked with the app before *)
+(* until dune has built what is there, which it does behind a start: it is written down then *)
+let rest ~dir ~since =
+  Unix.putenv "FENNEC_DEV_PROFILE" (Fennec_dev.Build_dir.dev_loop_profile ~debug:false);
+  let is_written () = Unix.sleepf 1.; match Unix.stat (Fennec_dev.Build_dir.in_build_root ~root:dir ".fennec-left-off") with { st_mtime; _ } -> st_mtime > since | exception Unix.Unix_error _ -> false in
+  if not (Loop.until ~limit:1800. is_written) then failwith "dune has not come to an end"
+
+(* With dune at rest in between, for somebody who updates has worked with the app before *)
 let after_an_update ~fennec ~dir ~port files =
   let package = Package.start ~folder:(Filename.concat dir "installed") and its = Package.files ~below:"" in
   Loop.write dir (its @ List.filter (fun (file, _) -> not (List.mem_assoc file its)) files);
   let start = Loop.start ~fennec ~dir ~port in
-  (* where its build is *)
-  Unix.putenv "FENNEC_DEV_PROFILE" (Fennec_dev.Build_dir.dev_loop_profile ~debug:false);
   let is_there () = let _, page = Loop.get ~port Package.page in Fennec_dev.Diagnostics.find_sub page (Printf.sprintf "<p>%d" (Package.number package)) <> None in
   let timed what act =
     let begun = Unix.gettimeofday () in
@@ -19,9 +23,7 @@ let after_an_update ~fennec ~dir ~port files =
     Printf.printf "%-52s %6.1f s\n%!" what (ms begun /. 1000.);
     result
   in
-  (* it is written down then *)
-  let is_at_rest since () = Unix.sleepf 1.; match Unix.stat (Fennec_dev.Build_dir.in_build_root ~root:dir ".fennec-left-off") with { st_mtime; _ } -> st_mtime > since | exception Unix.Unix_error _ -> false in
-  let rest () = if not (Loop.until ~limit:900. (is_at_rest (Unix.gettimeofday ()))) then failwith "dune has not come to an end" in
+  let rest () = rest ~dir ~since:(Unix.gettimeofday ()) in
   let loop = ref (timed "it serves" start) in
   Fun.protect ~finally:(fun () -> Loop.stop !loop) @@ fun () ->
   rest ();
@@ -51,7 +53,9 @@ let () =
   let begun = Unix.gettimeofday () in
   let loop = Loop.start ~fennec:!fennec ~dir ~port:!port () in
   Fun.protect ~finally:(fun () -> Loop.stop loop; Loop.write dir files) @@ fun () ->
-  Printf.printf "it serves after %.1f s\n\n%-32s %7s %9s %9s %9s %9s\n%!" (ms begun /. 1000.) "save, median in ms" "budget" "told" "longest" "dune" "seen";
+  let serves = ms begun /. 1000. in
+  rest ~dir ~since:begun;
+  Printf.printf "it serves after %.1f s\n\n%-32s %7s %9s %9s %9s %9s\n%!" serves "save, median in ms" "budget" "told" "longest" "dune" "seen";
   let named save = !only = "" || Fennec_dev.Scaffold.subst ~find:!only ~repl:"" save.Saves.name <> save.name in
   let number = ref (int_of_float (Unix.time ()) mod 100_000 * 100) in
   let missed = ref 0 in
