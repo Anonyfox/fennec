@@ -23,8 +23,21 @@ let%test "a page says where it is in other languages, and where for everybody el
   && String.concat "" (List.map to_html (in_languages [ ("en", "/en"); ("de", "/de") ]))
      = {|<link rel="alternate" hreflang="en" href="/en"/><link rel="alternate" hreflang="de" href="/de"/><link rel="alternate" hreflang="x-default" href="/en"/>|}
 
+(* The site has one address, and the program hears another one behind a proxy. A page that says its canonical address has said it *)
+let origin tags =
+  let of_address address =
+    match String.split_on_char '/' address with (("http:" | "https:") as scheme) :: "" :: host :: _ when host <> "" -> Some (scheme ^ "//" ^ host) | _ -> None
+  in
+  let said = function Head.Link attrs when List.assoc_opt "rel" attrs = Some "canonical" -> Option.bind (List.assoc_opt "href" attrs) of_address | _ -> None in
+  List.find_map said tags
+
+let%test "the origin of a site is that of the canonical address" =
+  let of_ href = origin [ Head.Tag.title "Den"; Head.Tag.link ~rel:"icon" "https://cdn.example/a.svg"; Head.Tag.link ~rel:"canonical" href ] in
+  of_ "https://den.example/en/dens" = Some "https://den.example" && of_ "https://den.example" = Some "https://den.example" && of_ "/en/dens" = None && origin [] = None
+
 (* for whoever looks for the same page in a language of their own, and for the menu of them in a page that is live *)
-let alternates () = match Paw.Conn.current () with None -> [] | Some conn -> in_languages (Translations.alternates conn)
+let alternates () =
+  match Paw.Conn.current () with None -> [] | Some conn -> in_languages (Translations.alternates ?origin:(origin Head.(resolve (peek (sources ())))) conn)
 
 let langs () = match Fennec_texts.all () with [ _ ] -> [] | several -> [ attr "data-langs" (String.concat " " several) ]
 

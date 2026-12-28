@@ -172,10 +172,10 @@ let embed ~written_in:source several =
   files := List.map (fun (lang, form, packed) -> { lang; form; packed; texts = Atomic.make None; names = Atomic.make None }) several;
   tell ()
 
-let alternates conn =
+let alternates ?origin conn =
   if not (several ()) then []
   else
-    let start = Conn.scheme conn ^ "://" ^ Option.value (Conn.req_header conn "host") ~default:(Conn.host conn) in
+    let start = Option.value origin ~default:(Conn.scheme conn ^ "://" ^ Option.value (Conn.req_header conn "host") ~default:(Conn.host conn)) in
     List.filter_map (fun lang -> Option.map (fun path -> (lang, start ^ path)) (in_language conn lang)) (all ())
 
 let without_lang conn =
@@ -271,6 +271,7 @@ let%test "a page has an address in each language" =
   translated @@ fun () ->
   alternates (conn ~route:"/:lang/about" ~params:[ ("lang", "de") ] "/de/about")
   = [ ("en", "http://shop.example/en/about"); ("de", "http://shop.example/de/about"); ("pt-BR", "http://shop.example/pt-BR/about") ]
+  && List.hd (alternates ~origin:"https://shop.de" (conn ~route:"/:lang/about" ~params:[ ("lang", "de") ] "/de/about")) = ("en", "https://shop.de/en/about")
   && alternates (conn ~route:"/about" "/about") = []
 
 let%test "a page that differs by its visitor says so to whoever keeps it, and one that does not says nothing" =

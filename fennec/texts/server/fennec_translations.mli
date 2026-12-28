@@ -50,5 +50,5 @@ val one_form : Paw.t
 val to_its_language : string -> Paw.t
 (** From [/] to [/de], for an app whose pages are all below [lang_/]. Its pattern is given: ["/shop/:lang"]. *)
 
-val alternates : Paw.Conn.t -> (string * string) list
+val alternates : ?origin:string -> Paw.Conn.t -> (string * string) list
 (** The same page in each language with its whole address, where the address has one. *)

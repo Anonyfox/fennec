@@ -50,7 +50,7 @@ let styles ?(wrong_in = wrong_in) ?(within = "") (tree : App_files.t) =
     in
     Option.iter say (wrong_in sheet)
   in
-  let files = List.filter_map (fun file -> if Filename.check_suffix file ".mlx" then Some (file, App_files.text tree file) else None) (App_files.files tree "web") in
+  let files = List.filter_map (fun file -> if List.mem (Filename.extension file) [ ".mlx"; ".ml" ] then Some (file, App_files.text tree file) else None) (App_files.files tree "web") in
   let text = Fur_tools.Styles.module_text ~check ~in_pages:(fun file -> not (String.starts_with ~prefix:"web/emails/" file)) ?tokens:(tree.read "web/theme.css") files in
   if !wrong <> [] then failwith (String.concat "\n" (List.rev !wrong));
   (* a mail has its styles in each element, so whoever draws one has to know them *)

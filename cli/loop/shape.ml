@@ -78,7 +78,12 @@ let in_apps file = String.starts_with ~prefix:"web/apps/" file
 
 let makers =
   let names text file = match text with None -> "" | Some text -> if in_apps file then "there " ^ Says.outline text else "there" in
-  let styles text file = if Filename.extension file <> ".mlx" then "" else Option.fold ~none:"" ~some:(fun text -> String.concat "\000" (List.map snd (Fur_tools.Styles.in_source text))) text in
+  (* what a component shows matters for the styles that an island needs *)
+  let styles text file =
+    if String.starts_with ~prefix:"web/" file && List.mem (Filename.extension file) [ ".mlx"; ".ml" ] then
+      Option.fold ~none:"" ~some:(fun text -> String.concat "\000" ((if Fur_tools.Styles.is_island text then [ "an island" ] else []) @ Fur_tools.Styles.mentioned text @ List.map snd (Fur_tools.Styles.in_source text))) text
+    else ""
+  in
   let said text file = if String.starts_with ~prefix:"web/emails/" file then "" else names text file ^ String.concat " " (Option.fold ~none:[] ~some:Says.names text) in
   let names_of side picture = Fennec_plumbing.Made.names side (Picture.model picture) in
   let sheet picture = [ ("styles.ml", Fennec_plumbing.Made.styles ~wrong_in ~within:(Picture.home picture) (Picture.tree picture)) ] in
@@ -113,4 +118,4 @@ let%test "a maker has to run again only for what it reads" =
   let page = "web/apps/shop/index.mlx" and card = "web/components/card.mlx" in
   let same mode file a b = reads mode a file = reads mode b file in
   same "server" page (Some "let view = 1") (Some "let view = 2") && (not (same "server" page (Some "let load = 1") (Some "let view = 2"))) && (not (same "server" card None (Some "")))
-  && same "styles" card None (Some "let a = 1") && not (same "styles" card None (Some "[%%style {|a{}|}]"))
+  && same "styles" card None (Some "let a = 1") && not (same "styles" card None (Some "[%%style {|a{}|}]")) && not (same "styles" card (Some "let a = <Card />") (Some "let a = <Mark />"))
