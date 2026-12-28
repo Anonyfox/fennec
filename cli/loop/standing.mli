@@ -18,4 +18,7 @@ val not_listed : string
 (** The setting that names folders, a line for each, which the compiler is given with [-I] and does not have to list: the one that stands by looks for each module there when it is meant. Any
     other compiler does as ever. Many files can change in such a folder meanwhile. *)
 
+val names : string
+(** The setting that names a file into which the preprocessor writes which modules are named in what it has made. One that knows nothing of it writes none, and they are asked for as ever. *)
+
 val close : t -> unit

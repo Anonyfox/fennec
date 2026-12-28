@@ -10,19 +10,22 @@ let shared side model =
   let is_there (name, _) = side = On_the_server || not (List.mem name [ "Fennec"; "Paw" ]) in
   made ^ lines (List.map (fun (name, what) -> Printf.sprintf "module %s = %s\n" name what) (List.filter is_there (Model.covered model)))
 
+(* There can be a thousand of them, and all are compiled again with each new page. So the ones without a part that changes are written as what the compiler has least to do with, by something that no page can be called. *)
 let paths (model : Model.t) =
   let path { name; base; pattern; holes; _ } =
-    Printf.sprintf "  let %s %s = Fur.Router.at %S %S [%s]\n" name
-      (if holes = [] then "()" else String.concat " " (List.map (fun (_, hole) -> "~" ^ hole) holes))
-      base pattern
-      (String.concat "; " (List.map (fun (hole, value) -> Printf.sprintf "(%S, %s)" hole value) holes))
+    if holes = [] then Printf.sprintf "  let %s = %S ^/ %S\n" name base pattern
+    else
+      Printf.sprintf "  let %s %s = Fur.Router.at %S %S [%s]\n" name
+        (String.concat " " (List.map (fun (_, hole) -> "~" ^ hole) holes))
+        base pattern
+        (String.concat "; " (List.map (fun (hole, value) -> Printf.sprintf "(%S, %s)" hole value) holes))
   in
   let all = addresses model in
   let app (app : Model.app) =
     let name = String.capitalize_ascii app.name in
     Printf.sprintf "module %s = struct\n%send\n" name (lines (List.map path (List.filter (fun (address : address) -> address.app = name) all)))
   in
-  made ^ lines (List.map app model.apps)
+  made ^ "let ( ^/ ) base pattern () = Fur.Router.at base pattern []\n" ^ lines (List.map app model.apps)
 
 let absolute (app : Model.app) (page : Model.page) =
   match Routes.pattern page.segments with "/" when app.base <> "" -> app.base | pattern -> app.base ^ pattern
@@ -242,7 +245,7 @@ let%test "the frame of an app knows what there is for it" =
 let%test "an address is a function, with the base of its app" =
   let paths = paths (shop []) in
   List.for_all (Hunt_unit.contains paths)
-    [ "module Shop = struct\n"; "let root () = Fur.Router.at \"/s\" \"/\" []\n"; "let new_ () ="; "let products_id ~id = Fur.Router.at \"/s\" \"/products/:id\" [(\"id\", id)]\n" ]
+    [ "module Shop = struct\n"; "let root = \"/s\" ^/ \"/\"\n"; "let new_ ="; "let products_id ~id = Fur.Router.at \"/s\" \"/products/:id\" [(\"id\", id)]\n" ]
 
 let%test "a page finds what it covers, and in the browser only what is there" =
   let model = shop [ ("web/apps/shop/fennec.mlx", "") ] in

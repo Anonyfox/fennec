@@ -16,5 +16,5 @@ val of_text : string -> about list
 val unknown : string -> about
 (** One of which that is known only: its text as it is. *)
 
-val who : Modules.t -> about:(Modules.id -> about) -> users:Modules.id list -> means_another:bool -> Modules.id -> Modules.id list
-(** Of its [users], who all go back to it, those that have to be compiled again now that it is another one. *)
+val who : Modules.t -> about:(Modules.id -> about) -> users:Modules.id list -> means_another:bool -> ?others:string list -> Modules.id -> Modules.id list
+(** Of its [users], who all go back to it, those that have to be compiled again now that it is another one. When it is the module of a folder, [others] are the names in it that have come, gone or mean another module. *)

@@ -60,7 +60,7 @@ let load to_all unlisted ~allow_hidden ~unit_name =
       if Filename.is_relative filename then
         match Hashtbl.find_opt of_app (stamp filename) with Some cmi -> cmi | None -> tell to_all 'm' (Filename.concat (Sys.getcwd ()) filename); Cmi_format.read_cmi filename
       else
-        let file = try Unix.readlink filename with Unix.Unix_error _ -> filename in
+        let file = match Unix.readlink filename with goes_to when not (Filename.is_relative goes_to) -> goes_to | _ | (exception Unix.Unix_error _) -> filename in
         match Hashtbl.find_opt of_packages file with Some cmi -> cmi | None -> tell to_all 'p' file; Cmi_format.read_cmi file
     in
     Some { Interface.filename; cmi; visibility }
@@ -173,6 +173,8 @@ let rec write_about = function
   | _ :: rest -> write_about rest
   | [] -> ()
 
+external stay_here : unit -> unit = "fennec_stay_here" [@@noalloc]
+
 let () =
   Gc.set { (Gc.get ()) with minor_heap_size = 4 * 1024 * 1024; space_overhead = 1000 };
   let news, to_all = Unix.pipe ~cloexec:true () in
@@ -181,6 +183,7 @@ let () =
   | [] -> exit 2
   | _ :: "-about" :: interfaces -> List.iter (fun interface -> prerr_string (try about interface with _ -> "\n\n")) interfaces
   | words ->
+    stay_here ();
     let unlisted, words = without_unlisted words in
     Interface.load := load to_all unlisted;
     let code = Maindriver.main (Array.of_list words) Format.err_formatter in

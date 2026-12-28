@@ -26,19 +26,11 @@ let derive rules ~dune ~home =
     let stubs = List.concat_map (fun (linked : Recipe.linked) -> linked.stubs) (server :: Option.to_list tests) in
     { ocamlc = server.program; packages = List.map whole packages; stubs = List.sort_uniq compare (List.map whole stubs); for_tests = List.map whole for_tests; own = List.map part own @ [ Library (at home Shape.server) ] }
 
-let missing t = List.filter (fun file -> not (Sys.file_exists file)) (List.filter_map (function Archive file -> Some file | Library _ -> None) t.own @ t.packages @ t.for_tests)
-
-(* what it is called in its folder, behind the names of the folders: [area20] is before [area200], and [Area20__Index] would be behind [Area200__Index] *)
-let full_name (about : Modules.about) =
-  let folders = Modules.path about.within in
-  if about.is_folder then folders
-  else
-    let before = match List.rev about.within with [] -> 0 | folder :: _ -> String.length folder + 2 in
-    folders @ [ String.capitalize_ascii (String.sub about.name before (String.length about.name - before)) ]
+let archives t = List.filter_map (function Archive file -> Some file | Library _ -> None) t.own @ t.packages @ t.for_tests
 
 (* depth first, with those that nobody waits for from the last name to the first: that is how dune goes *)
 let sorted t ids =
-  let named = List.sort compare (List.map (fun id -> (full_name (Modules.about t id), id)) ids) in
+  let named = List.sort (fun (a, _) (b, _) -> String.compare a b) (List.map (fun id -> (Modules.full_name t id, id)) ids) in
   let places = Hashtbl.create 256 and seen = Hashtbl.create 256 in
   List.iteri (fun place (_, id) -> Hashtbl.replace places id place) named;
   let by_name a b = Int.compare (Hashtbl.find places a) (Hashtbl.find places b) in

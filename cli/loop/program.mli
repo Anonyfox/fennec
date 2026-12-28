@@ -24,8 +24,8 @@ val derive : Recipe.rule list -> dune:string -> home:string -> t
 (** [dune] is its build folder.
     @raise Failure when the app has no server as Fennec makes one *)
 
-val missing : t -> string list
-(** The archives that are to be made yet: the project can have a package in it, or be the one that has Fennec. *)
+val archives : t -> string list
+(** All that have to be there before the app is compiled. The project can have a package in it, or be the one that has Fennec: then they are dune's to make. *)
 
 val in_order : Modules.t -> objects:string -> Modules.id list
 (** The modules of a library, each after what it needs, and else as dune does it: what a module does when it is loaded happens in the same order. *)

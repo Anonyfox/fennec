@@ -42,6 +42,9 @@ val names : t -> id -> string list -> unit
 val path : string list -> string list
 (** What the folders of [within] are called, each in the one around it: [Pages], [Shop]. *)
 
+val full_name : t -> id -> string
+(** With its folders. In the order of these texts dune has the modules of a library that do not need each other. *)
+
 val needs : t -> id -> id list
 (** The modules of the app that it names itself, and those of the folders it is in. *)
 

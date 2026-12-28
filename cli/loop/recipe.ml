@@ -58,6 +58,10 @@ let is_library_in_c path = let name = Filename.basename path in String.starts_wi
 
 let below prefix path = if String.starts_with ~prefix path then Some (String.sub path (String.length prefix) (String.length path - String.length prefix)) else None
 
+let plain path =
+  let one place = function ".." -> (match place with _ :: above -> above | [] -> []) | "." | "" -> place | part -> part :: place in
+  String.concat "/" (List.rev (List.fold_left one [] (String.split_on_char '/' path)))
+
 let rules ~root text =
   let files context targets =
     let rec all = function List inner -> List.concat_map all inner | Atom path -> Option.to_list (below (Filename.concat root context ^ "/") path) in

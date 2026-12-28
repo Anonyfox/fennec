@@ -21,11 +21,12 @@ type t = {
   known_all_needs : (id, id list) Hashtbl.t; (* of this [version] *)
   known_all_users : (id, id list) Hashtbl.t;
   digests : (id, string) Hashtbl.t; (* of what they say *)
+  known_places : (id, string) Hashtbl.t;
 }
 
 let create () =
   let table () = Hashtbl.create 256 in
-  { modules = table (); by_name = table (); by_unit = table (); by_file = table (); open_to_all = table (); in_folder = table (); of_folder = table (); said = table (); saying = table (); next = 0; version = 0; known_needs = table (); known_needed_by = table (); known_all_needs = table (); known_all_users = table (); digests = table () }
+  { modules = table (); by_name = table (); by_unit = table (); by_file = table (); open_to_all = table (); in_folder = table (); of_folder = table (); said = table (); saying = table (); next = 0; version = 0; known_needs = table (); known_needed_by = table (); known_all_needs = table (); known_all_users = table (); digests = table (); known_places = table () }
 
 let capital = String.capitalize_ascii
 let about t id = Hashtbl.find t.modules id
@@ -33,7 +34,7 @@ let is_there t id = Hashtbl.mem t.modules id
 let find t ~objects ~name = Hashtbl.find_opt t.by_name (objects, capital name)
 let of_file t file = Hashtbl.find_opt t.by_file file
 let below t ~objects folder = Hashtbl.find_all t.in_folder (objects, folder)
-let all t = Hashtbl.fold (fun id _ all -> id :: all) t.modules [] |> List.sort compare
+let all t = Hashtbl.fold (fun id _ all -> id :: all) t.modules [] |> List.sort Int.compare
 
 let rec without id table key =
   (* the other modules of this key stay *)
@@ -66,6 +67,7 @@ let forget_place t id =
 
 let place t id about =
   Hashtbl.replace t.modules id about;
+  Hashtbl.remove t.known_places id;
   Hashtbl.replace t.by_name (about.objects, capital about.name) id;
   Hashtbl.add t.by_unit (capital about.name) id;
   List.iter (fun file -> Hashtbl.replace t.by_file file id) (about.source :: Option.to_list about.interface);
@@ -106,6 +108,7 @@ let remove t id =
   names_ t id [];
   forget_place t id;
   List.iter (fun known -> Hashtbl.remove known id) [ t.known_needs; t.known_needed_by ];
+  Hashtbl.remove t.known_places id;
   Hashtbl.remove t.said id;
   Hashtbl.remove t.digests id;
   Hashtbl.remove t.modules id
@@ -150,6 +153,12 @@ let meaning t id names =
 let needs = once (fun t -> t.known_needs) @@ fun t id -> meaning t id (names_of t id)
 
 let path within = List.rev (snd (List.fold_left (fun (around, path) folder -> ([ folder ], short around folder :: path)) ([], []) within))
+
+(* As one text, in which a folder ends with what is smaller than any letter: [area20] is before [area200], and [Area20__Index] would be behind [Area200__Index]. *)
+let full_name =
+  once (fun t -> t.known_places) @@ fun t id ->
+  let it = about t id in
+  String.concat "\000" (path it.within @ if it.is_folder then [] else [ (match List.rev it.within with [] -> capital it.name | around -> short around it.name) ])
 
 let needed_by =
   once (fun t -> t.known_needed_by) @@ fun t id ->

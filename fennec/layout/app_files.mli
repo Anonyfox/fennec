@@ -4,6 +4,7 @@ type t = {
   entries : string -> string list;  (** what is in a folder, in order. Of one that is not there, nothing *)
   is_folder : string -> bool;
   read : string -> string option;
+  says : string -> Says.page;  (** of its text, or of an empty one. Who has the files in memory can remember it *)
 }
 
 val on_disk : string -> t

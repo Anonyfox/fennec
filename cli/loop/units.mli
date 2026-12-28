@@ -31,3 +31,6 @@ val find : page -> string -> string option
 
 val put : page -> t -> bool
 (** This one instead of what the page has by its name. [false], and nothing has changed: it is not there, or needs something that does not run before it, so the page has to be linked. *)
+
+val link_again : page -> libraries:t list list -> is_gone:(string -> bool) -> entry:t -> page option
+(** With another last module, the one that starts the page: what is in it then of the app's [libraries], each in its own order, and nothing of the modules that are no longer there. [None]: it needs something of a package that it does not have yet, so js_of_ocaml has to link it. *)

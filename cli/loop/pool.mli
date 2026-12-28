@@ -7,9 +7,8 @@ val create : ?standing:Standing.t -> most:int -> unit -> 'a t
 
 val has_room : 'a t -> bool
 
-val start : 'a t -> 'a -> folder:string -> ?settings:(string * string) list -> ?output:string -> ?begun:Spawn.t -> string list -> unit
-(** Runs a program in a folder, a whole path. What it prints goes into the file [output], or nowhere; what it says on stderr is kept. [settings] are added to the environment.
-    [begun] is one that does the same and runs already; if it fails, this one is run, and says why. *)
+val start : 'a t -> 'a -> folder:string -> ?settings:(string * string) list -> ?output:string -> string list -> unit
+(** Runs a program in a folder, a whole path. What it prints goes into the file [output], or nowhere; what it says on stderr is kept. [settings] are added to the environment. *)
 
 val waiting : 'a t -> Unix.file_descr list
 (** Something to read on one of these means that {!ended} has news. *)

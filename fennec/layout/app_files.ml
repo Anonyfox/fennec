@@ -1,4 +1,4 @@
-type t = { entries : string -> string list; is_folder : string -> bool; read : string -> string option }
+type t = { entries : string -> string list; is_folder : string -> bool; read : string -> string option; says : string -> Says.page }
 
 let on_disk root =
   let at path = if path = "" then root else Filename.concat root path in
@@ -9,9 +9,11 @@ let on_disk root =
       Array.sort compare entries;
       Array.to_list entries
   in
+  let read file = match In_channel.with_open_bin (at file) In_channel.input_all with text -> Some text | exception Sys_error _ -> None in
   { entries;
     is_folder = (fun path -> match Sys.is_directory (at path) with is -> is | exception Sys_error _ -> false);
-    read = (fun file -> match In_channel.with_open_bin (at file) In_channel.input_all with text -> Some text | exception Sys_error _ -> None) }
+    read;
+    says = (fun file -> Says.page (Option.value (read file) ~default:"")) }
 
 let is_there t path = List.mem (Filename.basename path) (t.entries (match Filename.dirname path with "." -> "" | folder -> folder))
 let text t file = Option.value (t.read file) ~default:""

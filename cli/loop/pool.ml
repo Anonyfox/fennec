@@ -1,5 +1,5 @@
-(* A program of its own, or a copy of one that stands by. What did not begin in the ordinary way is made so [again] if nothing good is heard of it. *)
-type 'a hand = Own of { it : Spawn.t; again : (unit -> 'a one) option } | Copy of { line : Unix.file_descr; again : unit -> 'a one }
+(* A program of its own, or a copy of one that stands by. If nothing is heard of a copy, it is done [again] in the ordinary way. *)
+type 'a hand = Own of Spawn.t | Copy of { line : Unix.file_descr; again : unit -> 'a one }
 and 'a one = { what : 'a; hand : 'a hand; said : Buffer.t }
 
 type 'a t = { most : int; standing : Standing.t option; mutable running : 'a one list }
@@ -8,23 +8,18 @@ type ending = { ok : bool; said : string }
 let create ?standing ~most () = { most; standing; running = [] }
 let has_room t = List.length t.running < t.most
 let is_empty t = t.running = []
-let ear one = match one.hand with Own { it; _ } -> it.ear | Copy { line; _ } -> line
+let ear one = match one.hand with Own it -> it.ear | Copy { line; _ } -> line
 
 let listen_to what hand =
   let one = { what; hand; said = Buffer.create 16 } in
   Unix.set_nonblock (ear one);
   one
 
-let start t what ~folder ?(settings = []) ?output ?begun words =
+let start t what ~folder ?(settings = []) ?output words =
   (* it is opened in another folder than this one's *)
   let output = Option.map (fun file -> if Filename.is_relative file then Filename.concat (Unix.getcwd ()) file else file) output in
-  let again () = listen_to what (Own { it = Spawn.start ~folder ~settings ?output words; again = None }) in
-  let copy () = Option.bind t.standing (fun standing -> Standing.call standing ~folder ~settings ?output words) in
-  let one =
-    match begun with
-    | Some it -> listen_to what (Own { it; again = Some again })
-    | None -> match copy () with Some line -> listen_to what (Copy { line; again }) | None -> again ()
-  in
+  let again () = listen_to what (Own (Spawn.start ~folder ~settings ?output words)) in
+  let one = match Option.bind t.standing (fun standing -> Standing.call standing ~folder ~settings ?output words) with Some line -> listen_to what (Copy { line; again }) | None -> again () in
   t.running <- one :: t.running
 
 let waiting t = List.map ear t.running
@@ -44,11 +39,7 @@ let ended t =
     Unix.close (ear one);
     let said = Buffer.contents one.said in
     match one.hand with
-    | Own { it; again } -> (
-      match (Spawn.reap it, again) with
-      | WEXITED 0, _ -> Some (one.what, { ok = true; said })
-      | _, None -> Some (one.what, { ok = false; said })
-      | _, Some again -> t.running <- again () :: t.running; None)
+    | Own it -> Some (one.what, { ok = Spawn.reap it = WEXITED 0; said })
     | Copy { again; _ } -> (
       match Fur_copies.ending said with
       | Some { code; said } -> Some (one.what, { ok = code = 0; said })
@@ -61,7 +52,7 @@ let stop t unwanted =
   t.running <- running;
   let end_ (one : _ one) =
     match one.hand with
-    | Own { it; _ } -> Spawn.kill it
+    | Own it -> Spawn.kill it
     | Copy { line; _ } -> Fur_copies.stop line (Buffer.contents one.said)
   in
   List.iter end_ over

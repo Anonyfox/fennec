@@ -19,6 +19,9 @@ val folder : objects:string -> string list -> Modules.about
 val folder_text : Modules.about -> (string * string) list -> string
 (** What dune writes into it: what each module in there is called, and what its files are called. *)
 
+val others_in : before:string -> now:string -> string list
+(** The names that say something else in one of these texts than in the other. *)
+
 (** What makes files out of the whole app. *)
 type maker = {
   mode : string;  (** what [fennec app-files] calls it for dune *)

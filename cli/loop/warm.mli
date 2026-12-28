@@ -6,8 +6,8 @@ val create : Side.places -> ?known:string -> ?build:(string list -> unit) -> ask
 (** See {!Side.create} and {!Served.create}. It takes a second, and reads what dune has made: to be called when dune has built and rests.
     [known] are the {!rules} of an earlier time, when nothing that says how the app is built has changed since.
 
-    With [build], dune has made nothing of the app itself, only what [@foundation] names, and all of it is compiled here: {!step} answers as after a save of every file. [build] has dune make
-    some archives that are missing. *)
+    With [build], what dune has made of the app itself does not count, and may not be there: only what [@foundation] names is as it has to be. All is compiled here: {!step} answers as after a save of every file.
+    [build] has dune make those of these archives that are its own. *)
 
 val save : t -> string list -> [ `Begun | `Unknown ]
 (** These files, by their paths in the project, have changed, are new or are gone. [`Unknown]: one of them is nothing that it can make something of, so

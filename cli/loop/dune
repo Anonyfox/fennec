@@ -1,23 +1,27 @@
 ; The answer to a save before dune has one: the commands are dune's own, run by `fennec` itself, in the order in which modules need each other.
 
-; fennec_compiler.ml is carried along as a text: it is made of the compiler of the project, by that one.
+; Both are carried along as texts: they are made of the compiler and the js_of_ocaml of the project, by that compiler.
 
 (rule
- (targets carried_compiler.ml)
- (deps fennec_compiler.ml)
+ (targets carried_programs.ml)
+ (deps fennec_compiler.ml fennec_scripts.ml fennec_folder.c)
  (action
   (with-stdout-to
-   carried_compiler.ml
+   carried_programs.ml
    (progn
     (echo "let copies = {carried|")
     (cat %{lib:fur.copies:fur_copies.ml})
     (echo "|carried}\nlet compiler = {carried|")
     (cat fennec_compiler.ml)
+    (echo "|carried}\nlet scripts = {carried|")
+    (cat fennec_scripts.ml)
+    (echo "|carried}\nlet folder = {carried|")
+    (cat fennec_folder.c)
     (echo "|carried}\n")))))
 
 (library
  (name fennec_loop)
- (modules :standard \ fennec_compiler)
+ (modules :standard \ fennec_compiler fennec_scripts)
  (libraries unix fennec.layout fennec_plumbing fur.tools fur.copies fennec_carried)
  (inline_tests
   (backend hunt.ppx))

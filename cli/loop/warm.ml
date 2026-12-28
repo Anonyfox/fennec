@@ -11,7 +11,8 @@ let scripts_of picture = List.sort compare (List.map fst (Fennec_layout.Glue.ent
 let create (places : Side.places) ?known ?build ~ask () =
   let is_built = build = None in
   let picture = Picture.create ~root:places.root ~home:places.home in
-  let pool = Pool.create ~standing:(Standing.create ~folder:(places.own ^ "/programs") ()) ~most:cores () in
+  let standing = Standing.create ~folder:(places.own ^ "/programs") () in
+  let pool = Pool.create ~standing ~most:cores () in
   (* Dune is asked once for all, by the first who has to ask. It speaks of both sides, so the second one finds there what it needs. *)
   let rules = ref (Option.value known ~default:"") in
   let scripts = if is_built then Served.scripts_there places else scripts_of picture in
@@ -22,12 +23,12 @@ let create (places : Side.places) ?known ?build ~ask () =
     rules := !rules ^ "\n" ^ said;
     said
   in
-  Option.iter (fun build -> ignore (ask []); build (Program.missing (program_by places !rules))) build;
+  Option.iter (fun build -> ignore (ask []); build (Program.archives (program_by places !rules))) build;
   let side context ~is_there = Side.create places ~picture ~context ~is_there ~is_built ~known:!rules ~ask ~pool in
   let server = side "default" ~is_there:(Fun.const true) in
   let program = program_by places !rules in
   let browser = side "browser" ~is_there:(if is_built then Fun.const (scripts <> []) else Served.are_linked places ~scripts !rules) in
-  let served = Served.create places ~picture ~scripts ~is_built ~ask:(fun _ -> !rules) ~browser in
+  let served = Served.create places ~standing ~picture ~scripts ~is_built ~ask:(fun _ -> !rules) ~browser in
   { places; picture; scripts; server; browser; served; pool; root = places.root; home = places.home; since = (if is_built then None else Some (Unix.gettimeofday ())); program; rules = !rules; order = (-1, []); is_behind = false; missed = []; handed_over = [] }
 
 (* the browser's few modules first: its script is made while the server's are compiled *)
@@ -130,7 +131,11 @@ let hand_over (t : t) = let files = made t.browser in Served.compiled t.served f
 let step (t : t) =
   List.iter (fun ((context, task), ending) -> Side.heard (if context = "default" then t.server else t.browser) task ending) (Pool.ended t.pool);
   step_both t;
-  if t.since <> None && Side.is_done t.browser && Side.wrong t.browser = [] then hand_over t;
+  (* the last module of a script names pages, so they have to be compiled *)
+  if t.since <> None && Side.is_done t.browser && Side.wrong t.browser = [] then begin
+    hand_over t;
+    if not (Served.is_unmade t.served) && Side.is_renamed t.browser then Served.renamed t.served
+  end;
   match t.since with
   | Some since when Side.is_done t.server && Side.is_done t.browser ->
     t.since <- None;
@@ -139,7 +144,6 @@ let step (t : t) =
     if not (Served.is_unmade t.served) then hand_over t;
     let browser = t.handed_over in
     t.handed_over <- [];
-    if on_server = [] && also = [] && Side.is_renamed t.browser then Served.renamed t.served;
     let warned = Side.warned t.server in
     let warned = warned @ List.filter (fun one -> not (List.mem one warned)) (Side.warned t.browser) in
     (* some of what was saved is dune's to build, so an error of here can be one that has just been repaired *)

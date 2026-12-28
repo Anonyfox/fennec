@@ -31,6 +31,17 @@ let has source ~name = lines source name <> []
 let text source ~name =
   List.find_map (fun rest -> try Scanf.sscanf rest " = %S" Option.some with Scanf.Scan_failure _ | Failure _ | End_of_file -> None) (lines source name)
 
+type page = { loads : bool; submits : bool; crosses : bool; asks : bool; is_island : bool }
+
+let page source =
+  let lines = List.filter (fun line -> String.starts_with ~prefix:"let" line || String.starts_with ~prefix:"type t" line) (String.split_on_char '\n' source) in
+  let has name = List.exists (fun line -> after name line <> None) lines in
+  { loads = has "load"; submits = has "submit"; crosses = List.exists is_t lines; asks = has "access"; is_island = Fur_tools.Islands.is_one source }
+
+let%test "what is asked of every page, at once" =
+  page "type t = int\nlet load () = ()\n let submit = 1\nlet[@limit 5, 0.1] access = may read" = { loads = true; submits = false; crosses = true; asks = true; is_island = false }
+  && page "let submit () t = t\nlet loads = 1\ntype tree = int" = { loads = false; submits = true; crosses = false; asks = false; is_island = false }
+
 (* the labels of the parameters, and where the [=] behind them stands *)
 let parameters text =
   let n = String.length text in

@@ -50,7 +50,9 @@ val kind_of : loads:bool -> submits:bool -> crosses:bool -> kind
 val error : string
 
 (** A mistake in the names of files is a [Failure] in words. *)
-val of_tree : App_files.t -> t
+val of_tree : ?before:t * (string -> bool) -> App_files.t -> t
+(** Of what was the same [before] nothing is asked again: the function says it of the folder of an app, ["web/apps/shop"], whose files have the same names and texts,
+    and of [""], when outside of [web/apps/] nothing has come or gone. *)
 
 (** Of the app in this folder. *)
 val read : string -> t

@@ -24,10 +24,12 @@ let module_of file =
   match String.split_on_char '.' (Filename.basename file) with [ name; ("ml" | "mlx") ] -> Some (String.capitalize_ascii name) | _ -> None
 
 (* made by [fennec], and there without a word *)
-let made = "App" :: "Pages" :: "Routes" :: "Server" :: List.map String.capitalize_ascii Place.made
+let among names = let there = Hashtbl.create 64 in List.iter (fun name -> Hashtbl.replace there name ()) names; Hashtbl.mem there
+let is_made = among ("App" :: "Pages" :: "Routes" :: "Server" :: List.map String.capitalize_ascii Place.made)
 
 (* [Stdlib]'s that an app uses every day. A module of that name would stand in front of them in all of its files. *)
-let of_ocaml =
+let is_of_ocaml =
+  among
   [ "Array"; "Atomic"; "Buffer"; "Bytes"; "Char"; "Digest"; "Either"; "Filename"; "Float"; "Format"; "Fun"; "Hashtbl"; "In_channel"; "Int"; "Lazy";
     "List"; "Map"; "Mutex"; "Option"; "Out_channel"; "Printexc"; "Printf"; "Queue"; "Random"; "Result"; "Seq"; "Set"; "Stack"; "Stdlib"; "String"; "Sys";
     "Uchar"; "Unit" ]
@@ -38,8 +40,8 @@ let shared tree =
   List.iter
     (fun (name, file) ->
       let refuse whose = failwith (Printf.sprintf "%s: `%s` is %s. Say more in the name, as in %s_of_…" file name whose (String.uncapitalize_ascii name)) in
-      if List.mem name made then refuse "made of the files of an app";
-      if List.mem name of_ocaml then refuse "OCaml's own, and every file of this app would get yours instead";
+      if is_made name then refuse "made of the files of an app";
+      if is_of_ocaml name then refuse "OCaml's own, and every file of this app would get yours instead";
       match Hashtbl.find_opt seen name with
       | Some other when Filename.remove_extension other <> Filename.remove_extension file ->
         failwith (Printf.sprintf "%s and %s are both `%s`. A name is there once in an app, so that everybody can say it without a path: rename one of them." other file name)
@@ -82,14 +84,14 @@ let error = "error.mlx"
 (* those that texts/ translates into; what is in the files is read by whoever needs it *)
 let langs (tree : App_files.t) = List.filter_map (fun name -> if name.[0] <> '.' then Filename.chop_suffix_opt ~suffix:".po" name else None) (tree.entries "texts")
 
-let app tree name =
+let app (tree : App_files.t) name =
   let path = "web/apps/" ^ name in
   let source file = App_files.text tree (path ^ "/" ^ file) in
   let layout = source "layout.mlx" in
   let kind file =
     if Filename.check_suffix file ".ml" then Answered else
-    let source = source file in
-    kind_of ~loads:(Says.has source ~name:"load") ~submits:(Says.has source ~name:"submit") ~crosses:(Says.defines_t source)
+    let { Says.loads; submits; crosses; _ } = tree.says (path ^ "/" ^ file) in
+    kind_of ~loads ~submits ~crosses
   in
   let there file = App_files.is_there tree (path ^ "/" ^ file) in
   let files = List.map (fun file -> String.sub file (String.length path + 1) (String.length file - String.length path - 1)) (App_files.files tree path) in
@@ -101,9 +103,10 @@ let app tree name =
       | Some file -> failwith (Printf.sprintf "web/apps/%s/%s: an app has one page for %s, web/apps/%s/%s" name file what name page)
       | None -> ())
     [ ("not_found.mlx", "what is not there"); (error, "what goes wrong") ];
-  let asks file = Says.has (source file) ~name:"access" in
+  let layouts = List.filter (fun file -> Filename.basename file = "layout.mlx") files in
+  let asks file = (tree.says (path ^ "/" ^ file)).asks in
   let page (page : Routes.page) =
-    let layouts = List.map (fun (part, file) -> { part; within = file; asks = asks file }) (Routes.layouts files page.file) in
+    let layouts = List.map (fun (part, file) -> { part; within = file; asks = asks file }) (Routes.layouts layouts page.file) in
     { file = page.file; segments = page.segments; kind = kind page.file; asks = asks page.file; layouts }
   in
   let base = if Says.has layout ~name:"base" then Says.text layout ~name:"base" else Some "" in
@@ -117,7 +120,7 @@ let app tree name =
     not_found = there "not_found.mlx";
     error = there error;
     asked =
-      List.filter (fun file -> Filename.basename file = "layout.mlx") files
+      layouts
       |> List.sort (fun a b -> compare (String.length a, a) (String.length b, b))
       |> List.filter_map (fun file -> Option.map (fun (proof, _) -> (file, proof)) (Proof.of_source (source file)));
     pages = List.map page (Routes.in_order (List.filter (fun (page : Routes.page) -> page.file <> error) pages @ addresses));
@@ -168,10 +171,11 @@ let refuse_misspelt (tree : App_files.t) =
 
 let islands (tree : App_files.t) =
   App_files.files tree "web/components"
-  |> List.filter (fun file -> Filename.check_suffix file ".mlx" && Fur_tools.Islands.is_one (App_files.text tree file))
+  |> List.filter (fun file -> Filename.check_suffix file ".mlx" && (tree.says file).is_island)
   |> List.filter_map module_of |> List.sort compare
 
-let of_tree (tree : App_files.t) =
+let of_tree ?before (tree : App_files.t) =
+  let as_before folder its anew = match before with Some (model, is_same) when is_same folder -> (match its model with Some it -> it | None -> anew ()) | _ -> anew () in
   refuse_misspelt tree;
   let apps = List.filter (fun name -> tree.is_folder ("web/apps/" ^ name) && not (String.contains name '.')) (tree.entries "web/apps") in
   List.iter
@@ -186,8 +190,8 @@ let of_tree (tree : App_files.t) =
   let mails = "web/emails" in
   if List.exists (fun file -> module_of file <> None) (App_files.files tree mails) && not (App_files.is_there tree "web/emails/layout.mlx") then
     failwith "web/emails: layout.mlx says who the mails are from, and what stands around them: let from = \"The Shop <orders@shop.example>\" and let view = <main>{outlet ()}</main>";
-  { shared = shared tree;
-    apps = List.map (app tree) apps;
+  { shared = as_before "" (fun model -> Some model.shared) (fun () -> shared tree);
+    apps = List.map (fun name -> as_before ("web/apps/" ^ name) (fun model -> List.find_opt (fun (app : app) -> app.name = name) model.apps) (fun () -> app tree name)) apps;
     theme = App_files.is_there tree "web/theme.css";
     icons = List.filter (fun icon -> App_files.is_there tree ("public/" ^ icon)) [ "favicon.svg"; "favicon.ico"; "apple-touch-icon.png" ];
     islands = islands tree;
@@ -207,7 +211,7 @@ let covered model =
     if Hashtbl.mem shared name then Some (name, name)
     else if List.mem name [ "Bson"; "Sift"; "Pulse"; "Form"; "Texts" ] then Some (name, "Fennec_names." ^ name)
     else if List.mem name [ "Fur"; "Paw"; "Fennec" ] then Some (name, name)
-    else if List.mem name of_ocaml then Some (name, "Stdlib." ^ name)
+    else if is_of_ocaml name then Some (name, "Stdlib." ^ name)
     else None
   in
   List.filter_map what (List.sort_uniq compare of_pages)

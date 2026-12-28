@@ -7,6 +7,11 @@ val has : string -> name:string -> bool
 (** Whether it has a [type t]. *)
 val defines_t : string -> bool
 
+(** What {!Model} asks of every page and component. *)
+type page = { loads : bool; submits : bool; crosses : bool;  (** has a [type t] *) asks : bool; is_island : bool }
+
+val page : string -> page
+
 (** The text of [let name = "…"]. *)
 val text : string -> name:string -> string option
 

@@ -7,7 +7,9 @@ type task = Work.job
 type pool = (string * task) Pool.t
 (* What the commands of two files have in common: the library, the extension, and whether the module has an interface. *)
 type kind = string * string * bool
-type step = { words : string list; output : string option }
+type step = { words : string list; output : string option; settings : (string * string) list; is_done : unit -> bool (* by the one before it *) }
+
+let step ?output ?(settings = []) ?(is_done = Fun.const false) words = { words; output; settings; is_done }
 (* What a compiler has made: the interface, the code, and what there is to know of them. *)
 type outcome = { interface : string; code : string; about : Readers.about }
 
@@ -36,6 +38,7 @@ type t = {
   touched : (string, unit) Hashtbl.t; (* compiled files that are, or were, others than dune had when it was asked last *)
   imports : (Modules.id, Imports.t) Hashtbl.t; (* those of the interfaces that are there, as far as somebody asked *)
   others_now : (string, Modules.id) Hashtbl.t; (* interfaces that have become others since this began, by the names in those lists. What was kept of a module can go back to the ones from before, also long after dune has built *)
+  others_in : (Modules.id, string list) Hashtbl.t; (* the names that have come or gone in a folder since its module was compiled *)
   behind : (Modules.id, unit) Hashtbl.t; (* those that go back to one of these and do not say so yet: whoever is about to be read is renewed first *)
   abouts : (Modules.id, Readers.about) Hashtbl.t; (* of the interfaces that are there, as far as somebody asked *)
   asked : (Modules.id, unit Lazy.t) Hashtbl.t; (* those that the compiler is being asked about *)
@@ -357,6 +360,13 @@ let of_module ?(since = `Later) t file text =
     | None, Some _ -> put_new t about ~since; true)
   | _ -> false
 
+let text_of_folder t (its : Modules.about) = Shape.folder_text { its with objects = Option.get (in_app t.places.home its.objects) } (folder_modules t ~objects:its.objects its.within)
+
+(* what was compiled last, or is at this moment *)
+let folder_as_it_is t (its : Modules.about) =
+  let file = Recipe.prepared its.source in
+  match said t file with Some text -> Some text | None -> said_in (of_dune t file)
+
 (* the modules of the folders around some that have come or gone *)
 let around ?(since = `Later) t files =
   let abouts = List.filter (fun (about : Modules.about) -> List.mem about.objects t.libraries) (List.filter_map (about_of t.places.home) files) in
@@ -367,6 +377,8 @@ let around ?(since = `Later) t files =
     | [], None -> ()
     | [], Some id -> Work.gone t.work id
     | _, None -> put_new t its ~since
+    (* nobody in it has come or gone, but further in *)
+    | _, Some _ when folder_as_it_is t its = Some (text_of_folder t its) -> ()
     | _, Some _ -> Work.changed t.work (Modules.put t.modules its)
   in
   (* the innermost first: whether it is there is what the one around it says *)
@@ -415,6 +427,7 @@ let prepare t (job : Work.job) (about : Modules.about) =
   let steps file =
     let { recipe; folders } = recipe t about file in
     let prepared = there t (Recipe.prepared file) in
+    let before = if about.is_folder then folder_as_it_is t about else None in
     Hashtbl.replace t.prepared (Recipe.prepared file) ();
     remove prepared;
     let fill words = fill about file folders words in
@@ -422,10 +435,18 @@ let prepare t (job : Work.job) (about : Modules.about) =
     match recipe.ppx with
     (* the interface of a program, which dune writes: it has nothing in it *)
     | None when not about.is_folder -> fetch t file; []
-    | None -> write prepared (Shape.folder_text { about with objects = Option.get (in_app t.places.home about.objects) } (folder_modules t ~objects:about.objects about.within)); []
+    | None ->
+      let now = text_of_folder t about in
+      Option.iter (fun before -> Hashtbl.replace t.others_in job.id (Shape.others_in ~before ~now @ Option.value (Hashtbl.find_opt t.others_in job.id) ~default:[])) before;
+      write prepared now;
+      []
     | Some ppx ->
-      Option.fold ~none:[] ~some:(fun pre -> let made = there t (Option.get (Recipe.made file)) in remove made; [ { words = fill pre; output = Some made } ]) recipe.pre
-      @ [ { words = fill ppx; output = None }; { words = [ ocamldep_beside compiler; "-modules"; (if is_interface file then "-intf" else "-impl"); Recipe.prepared file ]; output = Some (names_file t file) } ]
+      Option.fold ~none:[] ~some:(fun pre -> let made = there t (Option.get (Recipe.made file)) in remove made; [ step (fill pre) ~output:made ]) recipe.pre
+      @
+      let names = names_file t file in
+      remove names;
+      [ step (fill ppx) ~settings:[ (Standing.names, names) ];
+        step [ ocamldep_beside compiler; "-modules"; (if is_interface file then "-intf" else "-impl"); Recipe.prepared file ] ~output:names ~is_done:(fun () -> Sys.file_exists names) ]
   in
   let files = if about.is_folder then sources about else List.filter (Hashtbl.mem t.stale) (sources about) in
   Hashtbl.replace t.steps job.turn (List.concat_map steps files)
@@ -545,7 +566,7 @@ let compile t (job : Work.job) (about : Modules.about) =
   (* The others see it when it is done. A folder's module says in which folder it was made, so it is made in its place; it is nobody's until then. *)
   let objects = if about.is_folder then about.objects else apart about.objects in
   if about.is_folder then touch t about;
-  let one file = let { recipe; folders } = recipe t about file in { words = fill about file folders ~objects recipe.compile; output = None } in
+  let one file = let { recipe; folders } = recipe t about file in step (fill about file folders ~objects recipe.compile) in
   (* the interface first: the compiler looks for it beside what it makes. It is there already when neither it nor what it names is another one *)
   let is_there = interface <> None && Hashtbl.find_opt t.interfaces job.id = interface in
   remove (made_apart t about ".about");
@@ -578,7 +599,9 @@ let readers t id ~before (about : Readers.about) =
     let means_another = match before with Some (imports, (its : Readers.about)) -> its.face <> about.face || Imports.has_lost ~before:imports ~now | None -> true in
     if means_another then ask_about t users;
     let has_error = List.filter (Hashtbl.mem is_user) (List.map fst (Work.wrong t.work)) in
-    has_error @ Readers.who t.modules ~about:(about_of_id t) ~users ~means_another id
+    let others = Hashtbl.find_opt t.others_in id in
+    Hashtbl.remove t.others_in id;
+    has_error @ Readers.who t.modules ~about:(about_of_id t) ~users ~means_another ?others id
 
 (* A finished module goes where the others find it: from where it was made, or [again] as it was kept. A folder's is there already. *)
 let finish_compile t (job : Work.job) (about : Modules.about) ?(again = false) { interface; code; about = its } =
@@ -613,9 +636,10 @@ let finish_prepare t (job : Work.job) (about : Modules.about) =
   Work.prepared t.work job (Ok (if about.is_folder then [] else List.concat_map (names_in_source t) (sources about)))
 
 (* the next program of a job, or its end *)
-let go_on t (job : Work.job) about =
+let rec go_on t (job : Work.job) about =
   match (Hashtbl.find_opt t.steps job.turn, job.what) with
-  | Some ({ words; output } :: _), what ->
+  | Some ({ is_done; _ } :: rest), _ when is_done () -> Hashtbl.replace t.steps job.turn rest; go_on t job about
+  | Some ({ words; output; settings; _ } :: _), what ->
     if what = Compile then begin
       if Hashtbl.length t.behind > 0 then each_need t job.id (renew_interface t);
       (* the interface of this one is made already, and what it goes back to can have become another one since *)
@@ -623,7 +647,7 @@ let go_on t (job : Work.job) about =
       Hashtbl.replace t.compiling job.turn job.id;
       if not (Hashtbl.mem t.began job.turn) then Hashtbl.replace t.began job.turn (Unix.gettimeofday ())
     end;
-    Pool.start t.pool (t.context, job) ~folder:(t.places.own / t.context) ~settings:t.settings ?output words
+    Pool.start t.pool (t.context, job) ~folder:(t.places.own / t.context) ~settings:(settings @ t.settings) ?output words
   | _, Prepare -> finish_prepare t job about
   | _, Compile ->
     let made = if about.is_folder then in_place t about else made_apart t about in
@@ -774,7 +798,7 @@ let create places ~picture ~context ~is_there ~is_built ~known ~ask ~pool =
   (* dune takes the one in PATH, and [ocamldep] is beside it *)
   let ocamldep = lazy (match List.find_map (fun (rule : Recipe.rule) -> match rule.run with program :: _ when String.starts_with ~prefix:"ocamlc" (Filename.basename program) -> Some program | _ -> None) known with Some compiler -> ocamldep_beside compiler | None -> "ocamldep") in
   let t =
-    { places; picture; context; pool; settings; ocamldep; names = Names.create (places.own / (context ^ ".names")); libraries; modules; work = Work.create ~takes modules; recipes = table (); steps = table (); keys = table (); kept = table (); kept_since = Queue.create (); prepared = table (); stale = table (); named = table (); interfaces = table (); making = table (); not_made = table (); imports = table (); others_now = table (); behind = table (); abouts = table (); asked = table (); faces = table (); compiling = table (); disturbed = table (); apart = table (); took; began = table (); interfaces_begun = table (); touched = table (); never = table ();
+    { places; picture; context; pool; settings; ocamldep; names = Names.create (places.own / (context ^ ".names")); libraries; modules; work = Work.create ~takes modules; recipes = table (); steps = table (); keys = table (); kept = table (); kept_since = Queue.create (); prepared = table (); stale = table (); named = table (); interfaces = table (); making = table (); not_made = table (); imports = table (); others_now = table (); others_in = table (); behind = table (); abouts = table (); asked = table (); faces = table (); compiling = table (); disturbed = table (); apart = table (); took; began = table (); interfaces_begun = table (); touched = table (); never = table ();
       made = []; seen = table (); is_renamed = false; accepted = table () }
   in
   (* Of an earlier time: whatever is not there is taken from dune when it is needed. What is dune's still, and would be linked again below, stays. *)
@@ -843,6 +867,7 @@ let agrees t ~missed =
   renew_all t;
   List.iter Hashtbl.reset [ t.stale; t.named ];
   Hashtbl.reset t.never;
+  Hashtbl.reset t.others_in;
   Hashtbl.reset t.interfaces;
   let of_library objects =
     let looked file =

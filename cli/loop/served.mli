@@ -2,7 +2,7 @@
 
 type t
 
-val create : Side.places -> picture:Picture.t -> scripts:string list -> is_built:bool -> ask:(string list -> string) -> browser:Side.t -> t
+val create : Side.places -> standing:Standing.t -> picture:Picture.t -> scripts:string list -> is_built:bool -> ask:(string list -> string) -> browser:Side.t -> t
 (** From what lies in dune's folder. [ask] is [dune rules] for some targets, and [browser] compiles the modules. Not [is_built]: see {!Side.create}; the [scripts] are those that there are to be. *)
 
 val scripts_there : Side.places -> string list
@@ -33,7 +33,7 @@ val compiled : t -> string list -> unit
 (** These modules are others than before, by their [.cmo] files. *)
 
 val renamed : t -> unit
-(** A page or an app has come or gone, or says something else of itself, and all is compiled. *)
+(** A page or an app has come or gone, or says something else of itself, and all of the browser's side is compiled. *)
 
 val close : t -> unit
 

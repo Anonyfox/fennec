@@ -14,6 +14,9 @@ val rules : root:string -> string -> rule list
 (** What [dune rules] prints. [root] is the build folder, whose contexts the paths of targets begin with. Rules that run no program are left out.
     @raise Failure on what is no S-expression *)
 
+val plain : string -> string
+(** A path without what goes back: [a/../b] is [b]. *)
+
 (** A part of a command, in which another file can take the place of the one that was asked for. *)
 type word =
   | Word of string
