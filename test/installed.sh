@@ -51,12 +51,12 @@ cd den
 mkdir -p collections web/methods web/publications
 # the README says at the top of each of its files where it goes
 awk '/^```ocaml/ { first = 1; next } /^```/ { file = "" } first { first = 0; file = /^\(\* .*\/.* \*\)$/ ? $2 : "" } file { print > file }' ../README.md
-# a page in another language, with its address
+# a page in another language, which has its address in that one
 app=$(ls web/apps | head -n 1)
 mkdir "web/apps/$app/lang_"
 echo 'let view = <main><h1>{t "Hello {name}" ~name:(Fur.Time.long 86400.)}</h1></main>' > "web/apps/$app/lang_/hello.mlx"
 fennec texts de
-awk '/^msgid "Hello/ { print; getline; print "msgstr \"Hallo {name}\""; next } { print }' texts/de.po > ../de.po
+awk '/^msgid "Hello/ { print; getline; print "msgstr \"Hallo {name}\""; next } /^msgid "hello"/ { print; getline; print "msgstr \"hallo\""; next } { print }' texts/de.po > ../de.po
 mv ../de.po texts/de.po
 fennec test
 fennec release
@@ -68,8 +68,9 @@ PORT=$port FENNEC_SECRET=0123456789abcdef0123456789abcdef MONGO_URL=:memory: "$e
 server=$!
 page=$(curl -fs --retry 40 --retry-delay 1 --retry-connrefused "http://localhost:$port/notes") || { cat log >&2; exit 1; }
 case $page in *'placeholder="A note"'*) ;; *) fail "it serves no notes: $page" ;; esac
-page=$(curl -fs "http://localhost:$port/de/hello")
+page=$(curl -fs "http://localhost:$port/de/hallo")
 case $page in *'<html lang="de"'*'Hallo 2. Januar 1970'*'/de.js"'*) ;; *) fail "it speaks no German: $page" ;; esac
+case $(curl -fs -o /dev/null -w '%{http_code} %{redirect_url}' "http://localhost:$port/de/hello") in "301 "*/de/hallo) ;; *) fail "a page has two addresses" ;; esac
 curl -fs "http://localhost:$port/_apps/$app/de.js" | grep -q 'Hallo {name}' || fail "a page has no German for its script"
 kill "$server"
 wait "$server" || true

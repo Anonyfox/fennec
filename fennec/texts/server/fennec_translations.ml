@@ -1,7 +1,9 @@
 module Conn = Paw.Conn
 
 type texts = (string, string array) Hashtbl.t
-type file = { lang : string; form : int -> int; packed : string; texts : texts option Atomic.t }
+module Addresses = Fennec_texts.Addresses
+
+type file = { lang : string; form : int -> int; packed : string; texts : texts option Atomic.t; names : Addresses.names option Atomic.t }
 
 let written_in = ref "en"
 let files : file list ref = ref []
@@ -22,6 +24,33 @@ let texts_of file =
   match Atomic.get file.texts with
   | Some texts -> texts
   | None -> let texts = unpack file.packed in Atomic.set file.texts (Some texts); texts
+
+let of_addresses = Fennec_texts.key ~context:Addresses.context ""
+
+(* they are the first texts of a file that has some *)
+let names_of file =
+  match Atomic.get file.names with
+  | Some _ as names -> names
+  | None when String.starts_with ~prefix:of_addresses file.packed ->
+    let said = Hashtbl.create 64 and meant = Hashtbl.create 64 in
+    let from = String.length of_addresses in
+    let add key forms =
+      if String.starts_with ~prefix:of_addresses key then begin
+        let (name, address), (back, code) = Addresses.pair ~encode:Paw.Path.encode (String.sub key from (String.length key - from), forms.(0)) in
+        Hashtbl.replace said name address; Hashtbl.replace meant back code
+      end
+    in
+    Hashtbl.iter add (texts_of file);
+    let names = Some { Addresses.said = Hashtbl.find_opt said; meant = Hashtbl.find_opt meant } in
+    Atomic.set file.names names; names
+  | None -> None
+
+(* what stands before the language in the addresses of the apps *)
+let below : string list ref = ref []
+let have_a_language_below part = if not (List.mem part !below) then below := part :: !below
+let names lang = Option.bind (List.find_opt (fun file -> file.lang = lang) !files) names_of
+let written path = Addresses.write ~below:!below names path
+let read path = Addresses.read ~below:!below names path
 
 let all () = !written_in :: List.filter (( <> ) !written_in) (List.map (fun file -> file.lang) !files)
 let has_texts lang = List.exists (fun file -> file.lang = lang) !files
@@ -92,27 +121,42 @@ let lang () =
   | Some lang -> lang
   | None -> ( match Conn.current () with Some conn -> of_conn conn | None -> !written_in)
 
+(* the address of the same page in another language, if the language stands in it *)
+let in_language conn lang =
+  Option.bind (Conn.route conn) (fun pattern ->
+      let names = String.split_on_char '/' pattern and here = String.split_on_char '/' (Conn.path conn) in
+      let rec swap = function ":lang" :: _, _ :: rest -> Some (lang :: rest) | _ :: names, name :: rest -> Option.map (List.cons name) (swap (names, rest)) | _ -> None in
+      Option.map (fun names -> written (String.concat "/" names)) (swap (names, here)))
+
 let file_of_now () = let now = lang () in List.find_opt (fun file -> file.lang = now) !files
+
+let as_written pattern =
+  let language = "/:lang/" in
+  let rec at i = if i + String.length language > String.length pattern then None else if String.sub pattern i (String.length language) = language then Some i else at (i + 1) in
+  match at 0 with
+  | None -> [ pattern ]
+  | Some i ->
+    let below = String.sub pattern 0 i and rest = String.sub pattern (i + String.length language) (String.length pattern - i - String.length language) in
+    let in_ file =
+      let address = Addresses.write ~below:[ "" ] (fun _ -> names_of file) ("/_/" ^ rest) in
+      below ^ language ^ String.sub address 3 (String.length address - 3)
+    in
+    List.sort_uniq compare (pattern :: List.map in_ !files)
 
 (* where nothing is translated nobody asks who reads *)
 let find key = if !files = [] then None else Option.bind (file_of_now ()) (fun file -> Hashtbl.find_opt (texts_of file) key)
 let form n = match file_of_now () with Some file -> file.form (abs n) | None -> 0
 let tell () =
-  Fennec_texts.source := { lang; all = all (); find; form };
+  Fennec_texts.source := { lang; all = all (); find; form; here = (fun lang -> Option.bind (Conn.current ()) (fun conn -> in_language conn lang)) };
+  let has_addresses file = String.starts_with ~prefix:of_addresses file.packed in
+  Fur.Router.spelling := if List.exists has_addresses !files then { read; write = written } else { read = Fun.id; write = Fun.id };
   Fur.Time.say := if !files = [] then Fun.id else Fennec_texts.known
 let () = tell ()
 
 let embed ~written_in:source several =
   written_in := source;
-  files := List.map (fun (lang, form, packed) -> { lang; form; packed; texts = Atomic.make None }) several;
+  files := List.map (fun (lang, form, packed) -> { lang; form; packed; texts = Atomic.make None; names = Atomic.make None }) several;
   tell ()
-
-(* the address of the same page in another language, if the language stands in it *)
-let in_language conn lang =
-  Option.bind (Conn.route conn) (fun pattern ->
-      let names = String.split_on_char '/' pattern and here = String.split_on_char '/' (Conn.raw_path conn) in
-      let rec swap = function ":lang" :: _, _ :: rest -> Some (lang :: rest) | _ :: names, name :: rest -> Option.map (List.cons name) (swap (names, rest)) | _ -> None in
-      Option.map (String.concat "/") (swap (names, here)))
 
 let alternates conn =
   if not (several ()) then []
@@ -123,6 +167,21 @@ let alternates conn =
 let without_lang conn =
   let rest = List.filter (fun part -> part <> "lang" && not (String.starts_with ~prefix:"lang=" part)) (String.split_on_char '&' (Conn.query_string conn)) in
   match List.filter (( <> ) "") rest with [] -> "" | rest -> "?" ^ String.concat "&" rest
+
+let query_of conn = match Conn.query_string conn with "" -> "" | query -> "?" ^ query
+
+let one_address ~moved conn =
+  let path = Conn.path conn in
+  let address = written path in
+  if address == path || Conn.answered conn || Paw.Path.plain (Conn.raw_path conn) = address || Option.fold (Conn.route conn) ~none:false ~some:moved then conn
+  else Conn.halt (Conn.redirect conn ~status:(match Conn.meth conn with GET | HEAD -> 301 | _ -> 308) (address ^ query_of conn))
+
+let slashes = String.fold_left (fun n c -> if c = '/' then n + 1 else n) 0
+
+(* as Paw.Normalize_path, in one step *)
+let one_form conn =
+  let path = Conn.path conn and raw = Conn.raw_path conn in
+  if raw == path || slashes raw <= slashes path then conn else Conn.redirect ~status:308 conn (written path ^ query_of conn)
 
 let keep conn =
   match Conn.query conn "lang" with

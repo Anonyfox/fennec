@@ -31,6 +31,22 @@ val is_there : Paw.Conn.t -> bool
 val keep : Paw.t
 (** Answers [?lang=de] with the same page in that language, which the visitor gets from then on. *)
 
+val have_a_language_below : string -> unit
+(** There are pages whose language stands behind this in the address, [""] or ["/shop"]. *)
+
+val read : string -> string
+val written : string -> string
+(** From the address of a page in a language, as [/de/sternzeichen/widder], to the path that its app knows, [/de/zodiac/aries], and back: {!Fennec_texts.Addresses}. *)
+
+val as_written : string -> string list
+(** A pattern in each of its languages, itself among them. *)
+
+val one_address : moved:(string -> bool) -> Paw.t
+(** Whoever asks for the path of the app is led to the address, so that a page has one. A pattern that is [moved] has none any more. *)
+
+val one_form : Paw.t
+(** {!Paw.Normalize_path}, which leads to the address at once. *)
+
 val to_its_language : string -> Paw.t
 (** From [/] to [/de], for an app whose pages are all below [lang_/]. Its pattern is given: ["/shop/:lang"]. *)
 

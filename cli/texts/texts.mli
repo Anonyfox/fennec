@@ -21,8 +21,8 @@ val once : Said.t list -> Said.t list
 val line_of : file -> Said.t -> int
 (** Where it stands in the file, once that is written. *)
 
-val merged : file -> Said.t list -> file
-(** With an entry for each text that is said, in their order, and with where. What is said no more stays at the end, if it was translated. *)
+val merged : ?names:string list -> file -> Said.t list -> file
+(** With an entry for each name of a page whose address says the language, with an entry for each text that is said, in their order, and with where. What is said no more stays at the end, if it was translated. *)
 
 val new_file : folder:string -> written_in:string -> string -> file
 
@@ -32,4 +32,4 @@ val to_ocaml : t -> string
 (** For the server: all of them. *)
 
 val to_js : file -> script:string option -> string
-(** For a page: those whose text is in this script of the app, or all. *)
+(** For a page: those whose text is in this script of the app, or all. The addresses are for a script that knows pages with a language. *)

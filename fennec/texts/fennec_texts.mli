@@ -17,6 +17,10 @@ val lang : unit -> string
 val all : unit -> string list
 (** Those that there are, the one of the code first. A page has it in its address below a folder [lang_/], and a link to [?lang=de] keeps it for a visitor. *)
 
+val here : string -> string
+(** This page in another language, for the menu of them: [each (all ()) (fun l -> <a href=(here l)>{l}</a>)]. It is the address of that page where the language stands in it,
+    and [?lang=de] elsewhere. *)
+
 val number : ?decimals:int -> float -> string
 (** As this language writes it: [number ~decimals:2 1234.5] is ["1,234.50"], and ["1.234,50"] in German. A day is said in it by [Fur.Time.long] and [short]. *)
 
@@ -56,6 +60,9 @@ type source = {
   all : string list;
   find : string -> string array option;  (** by {!key}: one, or a form each *)
   form : int -> int;
+  here : string -> string option;  (** the address of this page in a language, if that stands in it *)
 }
 
 val source : source ref
+
+module Addresses = Addresses

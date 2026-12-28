@@ -2,7 +2,7 @@
 
 (library
  (name fennec_translating)
- (libraries fennec.texts)
+ (libraries fennec.texts fennec.layout fur.tools)
  (inline_tests
   (backend hunt.ppx))
  (preprocess

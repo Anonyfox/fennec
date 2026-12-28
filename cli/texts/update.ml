@@ -57,6 +57,15 @@ let language_of_the_layouts () =
 
 let ( let* ) = Result.bind
 
+(* What the pages below lang_/ are called, which is what their addresses say until somebody translates it *)
+let names_of_pages () =
+  let open Fennec_layout in
+  let rec behind = function Fur_tools.Routes.Param "lang" :: rest -> rest | _ :: rest -> behind rest | [] -> [] in
+  let name = function Fur_tools.Routes.Literal name when not (String.contains name '.') -> Some name | _ -> None in
+  match Model.read "." with
+  | model -> Ok (List.sort_uniq compare (List.concat_map (fun (app : Model.app) -> List.concat_map (fun (page : Model.page) -> List.filter_map name (behind page.segments)) app.pages) model.apps))
+  | exception Failure why -> Error why
+
 let run wanted =
   let* texts_there = Texts.read "texts" in
   let layout = language_of_the_layouts () in
@@ -70,11 +79,12 @@ let run wanted =
   let new_ = List.filter (fun lang -> not (List.exists (fun (file : Texts.file) -> file.lang = lang) texts_there.files)) (List.sort_uniq compare wanted) in
   let files = texts_there.files @ List.map (Texts.new_file ~folder:"texts" ~written_in) new_ in
   let said = said () in
+  let* names = names_of_pages () in
   if files = [] then Error (Printf.sprintf "there is no file in texts/ yet, and %s in the code. Say the languages: fennec texts de fr" (texts (List.length (Texts.once said))))
   else begin
     if not (Sys.file_exists "texts") then Sys.mkdir "texts" 0o755;
     let one (file : Texts.file) =
-      let after = Texts.merged file said in
+      let after = Texts.merged ~names file said in
       let is_new = not (Sys.file_exists file.path) in
       let changed = save after in
       let left = Texts.missing after said in
@@ -109,6 +119,11 @@ let%test_unit "a new language has a file with all that is said, and what is new 
   Out_channel.with_open_bin "lib/money.ml" (fun file -> output_string file "let free () = t \"for nothing — today\"\n");
   Hunt_unit.check "and one that is new" (match lacking (Result.get_ok (Texts.read "texts")) with [ told ] -> Hunt_unit.contains told "\"for nothing — today\". `fennec texts` writes" | _ -> false);
   Hunt_unit.check "no language" (Result.is_error (run [ "german" ]) && Result.is_error (run [ "en" ]))
+
+let%test "the pages of an app in several languages are there to get an address in each" =
+  in_an_app [ ("web/apps/site/layout.mlx", ""); ("web/apps/site/imprint.mlx", ""); ("web/apps/site/lang_/zodiac/index.mlx", ""); ("web/apps/site/lang_/zodiac/sign_.mlx", ""); ("web/apps/site/lang_/feed_xml.ml", "") ] @@ fun () ->
+  let told = run [ "de" ] and file = reading "texts/de.po" in
+  Result.is_ok told && Hunt_unit.contains file "msgctxt \"address\"\nmsgid \"zodiac\"\nmsgstr \"\"\n" && not (Hunt_unit.contains file "imprint" || Hunt_unit.contains file "sign" || Hunt_unit.contains file "feed")
 
 let%test "an app that says its language is written in it" =
   in_an_app [ ("web/apps/shop/layout.mlx", "let lang = \"de\"\nlet view = <p>{t \"Korb\"}</p>") ] @@ fun () ->

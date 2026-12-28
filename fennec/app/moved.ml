@@ -17,7 +17,7 @@ let check apps (before, now) =
 let add moved apps endpoint =
   List.iter (check apps) moved;
   let one endpoint (before, now) =
-    let there = if String.starts_with ~prefix:"/" now then Pattern.(fun conn -> fill (of_string now) (Conn.path_params conn)) else Fun.const now in
+    let there = if String.starts_with ~prefix:"/" now then Pattern.(fun conn -> Fennec_translations.written (fill (of_string now) (Conn.path_params conn))) else Fun.const now in
     let go status conn = Conn.redirect ~status conn (match Conn.query_string conn with "" -> there conn | query -> there conn ^ "?" ^ query) in
     let sent = go 308 in
     endpoint |> Paw.get before (go 301) |> Paw.post before sent |> Paw.put before sent |> Paw.patch before sent |> Paw.delete before sent

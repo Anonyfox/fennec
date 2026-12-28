@@ -28,6 +28,33 @@ let check_entry ~plural (e : Po.entry) =
     Some (Printf.sprintf "%S has %d forms here, and Plural-Forms says %d" e.text (List.length e.translated) (Plural.forms plural))
   else List.find_map of_text e.translated
 
+module Addresses = Fennec_texts.Addresses
+
+let is_address (e : Po.entry) = e.context = Some Addresses.context
+
+(* A part of an address has one meaning wherever it can stand, in both directions *)
+let check_addresses entries =
+  let of_ (e : Po.entry) =
+    match String.index_opt e.text '/' with
+    | Some i -> (e, Some (String.sub e.text 0 i), String.sub e.text (i + 1) (String.length e.text - i - 1), List.hd e.translated)
+    | None -> (e, None, e.text, List.hd e.translated)
+  in
+  let all = List.map of_ (List.filter (fun (e : Po.entry) -> is_address e && Po.is_translated e && not e.gone) entries) in
+  let by_name = Hashtbl.create 64 and by_address = Hashtbl.create 64 in
+  List.iter (fun ((_, _, name, said) as one) -> Hashtbl.add by_name name one; Hashtbl.add by_address said one) all;
+  let wrong ((e : Po.entry), before, name, said) =
+    let at_the_same_place (_, other, _, _) = other = None || before = None || other = before in
+    let there table key is = List.find_opt (fun one -> is one && at_the_same_place one) (Hashtbl.find_all table key) in
+    if name = "" || before = Some "" || String.contains name '/' then Some (Printf.sprintf "%S is the name of one part of an address, or of two: \"planets/moon\" is the moon behind planets" e.text)
+    else if String.contains said '/' || List.mem said [ "."; ".." ] then Some (Printf.sprintf "%S is to be one part of an address, so it has no slash" said)
+    else
+      match (there by_address said (fun (_, _, other, _) -> other <> name), there by_name said (fun (_, _, _, other) -> other <> said)) with
+      | Some (_, _, other, _), _ -> Some (Printf.sprintf "%S would be the address of %S and of %S. With the part before it an entry is for one place: \"planets/%s\"" said name other name)
+      | None, Some _ -> Some (Printf.sprintf "%S cannot be the address of %S: it is the name of another page, which has one of its own here" said name)
+      | None, None -> None
+  in
+  List.find_map (fun ((e : Po.entry), _, _, _ as one) -> Option.map (fun why -> (e.line, why)) (wrong one)) all
+
 let read_file path =
   let lang = Filename.chop_suffix (Filename.basename path) ".po" in
   let told line why = Error (Printf.sprintf "File \"%s\", line %d:\nError: %s" path line why) in
@@ -41,7 +68,7 @@ let read_file path =
       | Ok plural -> (
         match List.find_map (fun (e : Po.entry) -> Option.map (fun why -> (e.line, why)) (check_entry ~plural e)) po.entries with
         | Some (line, why) -> told line why
-        | None -> Ok { lang; path; plural; po }))
+        | None -> ( match check_addresses po.entries with Some (line, why) -> told line why | None -> Ok { lang; path; plural; po })))
 
 let read folder =
   let names = match Sys.readdir folder with names -> List.sort compare (Array.to_list names) | exception Sys_error _ -> [] in
@@ -71,13 +98,13 @@ let missing file said = let said = for_ file said and known = known file in List
 
 let near text other = let limit = max 1 (String.length text / 5) in String.edit_distance ~limit:(limit + 1) text other <= limit
 
-let merged file said =
+let merged ?(names = []) file said =
   let said = for_ file said in
   let known = known file and used = Hashtbl.create 256 and places = Hashtbl.create 256 in
   List.iter (fun one -> let key = Said.key one in Hashtbl.replace places key ((if Own.is_own one then one.Said.file else one.file ^ ":" ^ string_of_int one.line) :: Option.value (Hashtbl.find_opt places key) ~default:[])) said;
   let said = once said in
   List.iter (fun one -> Hashtbl.replace used (Said.key one) ()) said;
-  let left = List.filter (fun (e : Po.entry) -> not (Hashtbl.mem used (Po.key_of e))) file.po.entries in
+  let left = List.filter (fun (e : Po.entry) -> not (Hashtbl.mem used (Po.key_of e)) && not (is_address e)) file.po.entries in
   let empty (one : Said.t) = List.init (if one.many = None then 1 else Plural.forms file.plural) (fun _ -> "") in
   let entry (one : Said.t) : Po.entry =
     let places = List.rev (Hashtbl.find places (Said.key one)) in
@@ -94,7 +121,11 @@ let merged file said =
   in
   let entries = List.map entry said in
   let gone = List.filter_map (fun (e : Po.entry) -> if Po.is_translated e || e.gone then Some { e with gone = true; places = [] } else None) left in
-  { file with po = { file.po with entries = entries @ gone } }
+  let addresses = List.filter is_address file.po.entries in
+  let has name = List.exists (fun (e : Po.entry) -> e.text = name || String.ends_with ~suffix:("/" ^ name) e.text) addresses in
+  let of_a_page name : Po.entry = { comments = []; places = []; fuzzy = false; context = Some Addresses.context; text = name; many = None; translated = [ "" ]; gone = false; line = 0 } in
+  let names = if List.assoc_opt source_language file.po.head = Some file.lang then [] else List.filter (fun name -> not (has name)) names in
+  { file with po = { file.po with entries = addresses @ List.map of_a_page names @ entries @ gone } }
 
 let line_of file said =
   match Po.parse (Po.print file.po) with
@@ -128,10 +159,10 @@ let new_file ~folder ~written_in lang =
 
 let translated file = List.filter (fun (e : Po.entry) -> Po.is_translated e && not e.gone) file.po.entries
 
-(* One long text for each language: OCaml compiles that at once, and a table of so many would take it seconds *)
+(* The addresses come first, so that the server sees at once whether there are some. One long text for each language: OCaml compiles that at once, and a table of so many would take it seconds *)
 let to_ocaml t =
   let entry e = Po.key_of e ^ "\001" ^ String.concat "\002" e.Po.translated in
-  let file f = Printf.sprintf "(%S, %s, %S);\n" f.lang (Plural.to_ocaml f.plural) (String.concat "\000" (List.map entry (translated f))) in
+  let file f = Printf.sprintf "(%S, %s, %S);\n" f.lang (Plural.to_ocaml f.plural) (String.concat "\000" (List.map entry (let addresses, texts = List.partition is_address (translated f) in addresses @ texts))) in
   if t.files = [] then "" else Printf.sprintf "let () = Fennec.Translations.embed ~written_in:%S [\n%s]\n" t.written_in (String.concat "" (List.map file t.files))
 
 let js_text text =
@@ -156,8 +187,10 @@ let js_text text =
   Buffer.contents out
 
 let to_js file ~script =
-  let is_in = match script with None -> fun _ -> true | Some script -> let said = Js_texts.all script in 
-      fun (e : Po.entry) -> Hashtbl.mem said e.text || (List.mem "Fennec" e.places && Hashtbl.mem said (Own.in_a_script e.text)) in
+  let is_in = match script with None -> fun _ -> true | Some script ->
+      let said = Js_texts.all script in
+      let has_addresses = lazy (Hashtbl.fold (fun text () found -> found || List.mem ":lang" (String.split_on_char '/' text)) said false) in
+      fun (e : Po.entry) -> if is_address e then Lazy.force has_addresses else Hashtbl.mem said e.text || (List.mem "Fennec" e.places && Hashtbl.mem said (Own.in_a_script e.text)) in
   let entry (e : Po.entry) =
     js_text (Po.key_of e) ^ ":" ^ match e.translated with [ one ] when e.many = None -> js_text one | forms -> "[" ^ String.concat "," (List.map js_text forms) ^ "]"
   in
@@ -224,3 +257,22 @@ let%test "a page gets what its script says, whichever way that is written there"
   let js = to_js (german ()) ~script:(Some {|var a="Open",b='Close\x20it',c="{n} it";|}) in
   js = "globalThis.fennec_texts={form:n=>+(n!=1),texts:{__proto__:null,\"Open\":\"Öffnen\",\n\"state\\x04Open\":\"Offen\",\n\"Close it\":\"Schließ es\"}};\n"
   && Hunt_unit.contains (to_js (german ()) ~script:None) {|"{n} item":["ein Ding","{n} Dinge"]|}
+
+let%fixture address name said = Printf.sprintf "msgctxt \"address\"\nmsgid %S\nmsgstr %S\n\n" name said
+
+let%test_unit "an address means one page" =
+  let told entries what = Hunt_unit.check what (match reading [ ("de.po", String.concat "" entries) ] with Error why -> Hunt_unit.contains why what | Ok _ -> what = "") in
+  told [ address "zodiac" "sternzeichen"; address "moon" "mond"; address "planets/moon" "der-mond"; address "tarot/moon" "der-mond"; address "tarot" "tarot" ] "";
+  told [ address "moon" "mond"; address "luna" "mond" ] "\"mond\" would be the address of \"moon\" and of \"luna\"";
+  told [ address "planets/moon" "mond"; address "tarot/luna" "mond" ] "";
+  told [ address "sun" "star"; address "star" "stern" ] "\"star\" cannot be the address of \"sun\"";
+  told [ address "sun" "die/sonne" ] "has no slash";
+  told [ address "a/b/c" "x" ] "or of two"
+
+let%test "the names of pages come into the file, and an address is never said no more" =
+  let file = List.hd (Result.get_ok (reading [ ("de.po", address "aries" "widder" ^ address "planets/moon" "mond" ^ de) ])).files in
+  let after = merged ~names:[ "zodiac"; "aries"; "moon" ] file [ said "Open" ] in
+  List.filteri (fun i _ -> i < 4) (List.map (fun (e : Po.entry) -> (e.text, e.translated, e.gone)) after.po.entries)
+  = [ ("aries", [ "widder" ], false); ("planets/moon", [ "mond" ], false); ("zodiac", [ "" ], false); ("Open", [ "Öffnen" ], false) ]
+  && Hunt_unit.contains (to_ocaml { written_in = "en"; files = [ after ] }) {|"address\004aries\001widder|}
+  && Hunt_unit.contains (to_js after ~script:(Some {|at("/:lang/zodiac")|})) {|"address\x04aries":"widder"|} && not (Hunt_unit.contains (to_js after ~script:(Some {|at("/zodiac")|})) "widder")

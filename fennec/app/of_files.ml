@@ -17,6 +17,10 @@ let shown name = match find name with Shows (who, page) -> (who, page) | _ -> is
 (* the parameter of an address that says the language, as the folder [lang_/] makes it *)
 let lang = "lang"
 
+let before_the_language pattern =
+  let rec go before = function [] -> None | part :: _ when part = ":" ^ lang -> Some (String.concat "/" (List.rev before)) | part :: rest -> go (part :: before) rest in
+  go [] (String.split_on_char '/' pattern)
+
 let app ?document ?(static = false) ?(langs = false) ?(to_its_language = false) ?login ?(styles = "") ?(live = false) ?(files = []) ~base name pages : Web_app.t =
   let within stands = List.filter_map (function Below (part, layout) -> Some (part, shown layout) | Asked _ | Apart -> None) stands in
   let pages = List.map (fun (pattern, file, stands) -> (pattern, find file, within stands, stands)) pages in
@@ -28,6 +32,7 @@ let app ?document ?(static = false) ?(langs = false) ?(to_its_language = false) 
     | _ -> Fur.Router.elsewhere pattern router
   in
   let of_its_own what = Hashtbl.find_opt all (name ^ "/" ^ what) in
+  List.iter (fun (pattern, _, _, _) -> if langs then Option.iter Fennec_translations.have_a_language_below (before_the_language (base ^ pattern))) pages;
   let layout, root, says = match if document = None then None else Some (find (name ^ "/layout")) with None -> (Who.anybody, None, fun () -> None) | Some (Frames (who, root, lang)) -> (who, Some root, lang) | Some _ -> is_not (name ^ "/layout") "the layout of an app" in
   let mount =
     match (document, root) with

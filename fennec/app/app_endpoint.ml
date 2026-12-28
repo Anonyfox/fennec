@@ -17,18 +17,19 @@ let from_our_pages ~forms apps =
 
 let make ?(hosts = [ "*" ]) ?(around = []) ?also ?(moved = []) ?pwa name (apps : Web_app.t list) =
   let forms = Web_app.takes_forms apps in
-  Secret_addresses.among (List.concat_map (fun (app : Web_app.t) -> List.map fst app.pages) apps @ List.map fst (Option.value also ~default:[]) @ List.map fst moved);
+  Secret_addresses.among @@ List.concat_map Fennec_translations.as_written (List.concat_map (fun (app : Web_app.t) -> List.map fst app.pages) apps @ List.map fst (Option.value also ~default:[]) @ List.map fst moved);
   let is_a_page = function _, Web_app.(Drawn _ | Page _) -> true | _, Address _ -> false in
   Checkup.expect ~name ~hosts (List.concat_map (fun (app : Web_app.t) -> List.map fst (List.filter is_a_page app.pages)) apps);
   let installed pwa = Fennec_pwa.paw pwa ~is_dev:Web_root.is_dev ~file:Web_root.file ~precache:(List.concat_map (fun (app : Web_app.t) -> app.files) apps) in
-  Paw.endpoint ~name ~hosts ()
+  Paw.endpoint ~name ~hosts () |> Paw.read_paths Fennec_translations.read
   (* a load balancer asks every second, and nobody wants to read that *)
-  |> Paw.pipe [ Health.make (); Logger.make (); Security_headers.make (); Normalize_path.make () ]
+  |> Paw.pipe [ Health.make (); Logger.make (); Security_headers.make (); Fennec_translations.one_form ]
   |> Paw.pipe (Option.to_list (Option.map installed pwa))
   |> Paw.use (Web_root.paw ())
   (* after the files, so that none of them has a cookie. Who only looks gets none either *)
   |> Paw.pipe (if forms then [ Session.make () ] else [])
   |> Paw.use_matched (from_our_pages ~forms apps)
+  |> Paw.use_matched (Fennec_translations.one_address ~moved:(fun pattern -> List.mem_assoc pattern moved))
   |> Paw.use_matched Fennec_translations.keep
   |> Paw.pipe around
   |> Paw.pipe (if List.exists (fun (app : Web_app.t) -> app.live) apps then [ Fennec_pulse_app.serve_ddp () ] else [])
@@ -85,3 +86,22 @@ let%test "only what is live has a socket" =
     Option.is_some (Paw.Conn.websocket conn)
   in
   opens true && not (opens false)
+
+let%test_unit "a page below lang_/ is at the address that its language has for it, and only there" =
+  Fennec_translations.have_a_language_below "";
+  Fennec_translations.embed ~written_in:"en"
+    [ ("de", Fun.const 0, "address\004zodiac\001sternzeichen\000address\004aries\001widder\000address\004about\001\xc3\xbcber uns") ];
+  Fun.protect ~finally:(fun () -> Fennec_translations.embed ~written_in:"en" []) @@ fun () ->
+  let get at says = (at, Web_app.Address (Who.anybody, [ { on = "get"; doc = None; takes = None; run = (fun conn -> Paw.Conn.with_current conn (fun () -> Paw.Conn.text conn (says conn))) } ])) in
+  let sign = get "/:lang/zodiac/:sign" (fun conn -> String.concat " " (Option.get (Paw.Conn.path_param conn "sign") :: List.map snd (Fennec_translations.alternates conn))) in
+  let about = get "/:lang/about" (fun _ -> Fennec_texts.here "en" ^ " " ^ Fur.Router.at "" "/:lang/about" [ ("lang", "de") ]) in
+  let ask = ask (make "web" ~moved:[ ("/:lang/signs/:sign", "/:lang/zodiac/:sign") ] [ app [ sign; about ] ]) in
+  let answer path = let it = ask path in match Paw.Headers.get it.headers "location" with Some to_ -> Printf.sprintf "%d %s" it.status to_ | None -> it.body in
+  let is path expected = Hunt_unit.check_eq ~show:Fun.id path ~expected ~got:(answer path) in
+  is "/de/sternzeichen/widder" "aries http://den.example/en/zodiac/aries http://den.example/de/sternzeichen/widder";
+  is "/en/zodiac/aries" "aries http://den.example/en/zodiac/aries http://den.example/de/sternzeichen/widder";
+  is "/de/zodiac/aries" "301 /de/sternzeichen/widder";
+  is "/de/sternzeichen/widder/" "308 /de/sternzeichen/widder";
+  is "/de/signs/aries" "301 /de/sternzeichen/widder";
+  is "/de/%c3%bcber%20uns" "/en/about /de/%C3%BCber%20uns";
+  is "/de/nowhere/widder" "<!doctype html>lost"

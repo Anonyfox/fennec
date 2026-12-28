@@ -1,8 +1,11 @@
-type source = { lang : unit -> string; all : string list; find : string -> string array option; form : int -> int }
+module Addresses = Addresses
 
-let source = ref { lang = (fun () -> "en"); all = [ "en" ]; find = (fun _ -> None); form = (fun _ -> 0) }
+type source = { lang : unit -> string; all : string list; find : string -> string array option; form : int -> int; here : string -> string option }
+
+let source = ref { lang = (fun () -> "en"); all = [ "en" ]; find = (fun _ -> None); form = (fun _ -> 0); here = (fun _ -> None) }
 let lang () = !source.lang ()
 let all () = !source.all
+let here lang = match !source.here lang with Some address -> address | None -> "?lang=" ^ lang
 let key ?context text = match context with Some context -> context ^ "\004" ^ text | None -> text
 
 let say text = match !source.find text with Some forms -> forms.(0) | None -> text
@@ -144,7 +147,7 @@ let%test "a part of it is given to its function, as text: no value can bring one
 
 let%fixture speaking find f =
   let before = !source in
-  source := { lang = (fun () -> "de"); all = [ "en"; "de" ]; find = (fun key -> List.assoc_opt key find); form = (fun n -> if n = 1 then 0 else 1) };
+  source := { lang = (fun () -> "de"); all = [ "en"; "de" ]; find = (fun key -> List.assoc_opt key find); form = (fun n -> if n = 1 then 0 else 1); here = (fun _ -> None) };
   Fun.protect ~finally:(fun () -> source := before) f
 
 let%test "in the language of the page, and as it stands in the code where nobody has translated it" =
