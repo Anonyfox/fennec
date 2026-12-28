@@ -51,6 +51,8 @@ let%system "the code in the README of a new project builds and serves, in a fold
   let bundle = (page "/_apps/main/main.js").body in
   S.check "the browser knows the method" (S.contains bundle "add_note");
   S.check "and gets no source of the project" (not (S.contains bundle "sourceMappingURL=data:"));
+  read "web/apps/main/index.mlx" |> replaced "<Note_list />" ~by:"<Note_list />\n    <p>\"saved in it\"</p>" |> write "web/apps/main/index.mlx";
+  S.wait_until ~timeout:30. (fun () -> S.contains (page "/").body "saved in it");
   (* the other commands, from a folder inside of the app *)
   let from_below args = S.succeed sb ~env:(("TMPDIR", S.dir sb) :: env) ~cwd:(project / "web/components") ~timeout:300. (fennec :: args) in
   let asked phrase = from_below [ "console"; "--port"; string_of_int port; "--eval"; phrase ] in

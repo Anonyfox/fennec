@@ -39,7 +39,10 @@ What a save costs depends on what it touches, and not on how large the app is. S
 **dune has the last word.** Each file that was made here is compared with dune's own. `test/scale/same.exe` does that for hundreds of random saves: the same errors, the same tests, the same pages, the same
 scripts. And what the loop does not know, a new package, a changed `dune`, a page that has a script for the first time, is dune's to build at once: that takes as long as dune takes.
 
-**What a save needs stands by.** `fur` and the ppx wait as programs and answer from a copy of themselves ([`standing.ml`](../loop/standing.ml)); js_of_ocaml has read its runtime before anybody saves and
+**With nothing built**, as after a clone, dune makes only what an app stands on (the alias `foundation` in its `.fennec/app.dune`), and everything of the app is compiled by the loop, as if all its files had just been
+saved ([`first_start.ml`](first_start.ml)). The app is served then, and dune builds the same behind it.
+
+**What a save needs stands by.** The project's own compiler, `fur` and the ppx wait as programs and answer from a copy of themselves ([`standing.ml`](../loop/standing.ml)); js_of_ocaml has read its runtime before anybody saves and
 waits for the module ([`beforehand.ml`](../loop/beforehand.ml)). If one of them gives no good answer, it is run in the ordinary way, so nothing depends on them but the time.
 
 **One server at a time**, for a database on disk is for one. The next one runs all modules but the last while the one before still ends. The parent of all servers holds their ports, so a request between two of them waits for the next one. When a server does not stay up, the parent

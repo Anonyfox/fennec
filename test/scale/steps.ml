@@ -70,6 +70,8 @@ let keep model file text =
   Option.iter (fun text -> model.had <- (file, text) :: List.filteri (fun i _ -> i < 30) model.had) (Hashtbl.find_opt model.current file);
   match text with Some text -> Hashtbl.replace model.current file text | None -> Hashtbl.remove model.current file
 
+let is_beyond_dune model ~dune file = file = "server.ml" && dune <> [] && (not (List.mem file dune)) && Hashtbl.find_opt model.current file <> Hashtbl.find_opt model.first file
+
 (* File "web/components/a.mlx", line 3, characters 1-2: an error is told with it, and so is a warning *)
 let wrong_files printed =
   let lines = String.split_on_char '\n' printed in

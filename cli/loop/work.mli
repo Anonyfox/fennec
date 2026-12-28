@@ -12,9 +12,10 @@ type what =
 
 type job = { id : Modules.id; what : what; turn : int  (** no other job has it *) }
 
-val create : ?takes:(Modules.id -> float) -> Modules.t -> t
+val create : ?takes:(Modules.id -> float) -> ?share:int -> Modules.t -> t
 (** All of them are compiled. [takes] is how long it is
-    likely to be compiled, in any unit: of all that can start, the one that the longest work waits for is first. *)
+    likely to be compiled, in any unit: of all that can start, the one that the longest work waits for is first. What is new is counted in
+    with the rest once it is one in [share] of all that is not certain, or when nothing else can start. *)
 
 val changed : t -> Modules.id -> unit
 (** It says something new, or is new. *)

@@ -61,40 +61,23 @@ let include_file ~outdir ~spec : (unit, string) result =
       Ok ()
     end
 
-(* Stage the js_of_ocaml bundles sitting in the CWD into [outdir] under [prefix],
-   giving each its canonical per-name served layout: <name>.bc.js -> <prefix>/<name>/main.js,
-   <name>.css -> <prefix>/<name>/main.css, <name>.vendor.js -> <prefix>/<name>/vendor.js. This is
-   the data-driven form of [--include src:dest] (glob a whole bundle dir instead of naming each
-   file): a dune (dir <outdir>) rule fans an unknown, tree-derived set of app bundles out to their
-   served paths in ONE native exec — no per-file basename/mkdir/cp fork. [prefix] (e.g. [_apps],
-   [_handlers]) namespaces one bundle family under the web root. *)
+(* Stage the js_of_ocaml bundles sitting in [from] into [outdir] under [prefix], each where [Bundles.goes_to] has it: a dune
+   (dir <outdir>) rule fans an unknown, tree-derived set of app bundles out to their served paths in ONE native exec — no per-file
+   basename/mkdir/cp fork. [prefix] (e.g. [_apps], [_handlers]) namespaces one bundle family under the web root. *)
 let stage_bundles ?(from = ".") ~outdir ~prefix () =
   let root = Filename.concat outdir prefix in
   (* always materialise <outdir>/<prefix>/ so the (dir) target exists even with no bundles *)
   mkdir_p root;
-  let out name target =
-    let dir = Filename.concat root name in
-    mkdir_p dir;
-    Filename.concat dir target
+  let stage file =
+    let put goes_to =
+      let file_there = Filename.concat root goes_to in
+      mkdir_p (Filename.dirname file_there);
+      write_file file_there (read_file (Filename.concat from file))
+    in
+    Option.iter put (Fennec_plumbing.Bundles.goes_to file)
   in
   (* an app that only machines use has none of them, and dune makes no folder for nothing *)
-  (if Sys.file_exists from then Sys.readdir from else [||])
-  |> Array.iter (fun f ->
-         (* <name>.vendor.js (the esbuild'd scripts/ drop-zone) -> <name>/vendor.js. Checked FIRST:
-            it ends in ".js" too, but is NOT the jsoo ".bc.js" app bundle. *)
-         let read_file f = read_file (Filename.concat from f) in
-         if Filename.check_suffix f ".sheet.css" then ()
-         else if Filename.check_suffix f ".vendor.js" then
-           write_file (out (Filename.chop_suffix f ".vendor.js") "vendor.js") (read_file f)
-         (* <name>.<lang>.texts.js, what the page says in that language -> <name>/<lang>.js *)
-         else if Filename.check_suffix f ".texts.js" then
-           let said = Filename.chop_suffix f ".texts.js" in
-           let lang = Filename.extension said in
-           write_file (out (Filename.chop_suffix said lang) (String.sub lang 1 (String.length lang - 1) ^ ".js")) (read_file f)
-         else if Filename.check_suffix f ".bc.js" then
-           write_file (out (Filename.chop_suffix f ".bc.js") "main.js") (read_file f)
-         else if Filename.check_suffix f ".css" then
-           write_file (out (Filename.chop_suffix f ".css") "main.css") (read_file f))
+  Array.iter stage (if Sys.file_exists from then Sys.readdir from else [||])
 
 (* Stage [public_dir]'s tree into [outdir]. A clash with a file ALREADY in
    [outdir] (a bundle output) is a hard error naming both sides. Returns Ok () or

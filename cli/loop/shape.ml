@@ -73,6 +73,8 @@ let makers =
 
 let made = [ facts; "shared.ml"; "paths.ml"; "frames.ml"; "routes.ml"; "routes.mli"; "styles.ml" ]
 
+let made_by_dune = [ "assets.ml"; "server.mli" ]
+
 let concerns ~before ~now =
   let concerns = Facts.concerns ~before ~now in
   fun file ~text -> in_apps file && concerns ~page:(String.sub file 9 (String.length file - 9)) ~text

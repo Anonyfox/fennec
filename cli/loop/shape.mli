@@ -33,6 +33,9 @@ val makers : maker list
 val made : string list
 (** All that they make. *)
 
+val made_by_dune : string list
+(** The sources that dune's rules write, and none of these. *)
+
 val facts : string
 (** The one of the files made that the ppx reads. *)
 

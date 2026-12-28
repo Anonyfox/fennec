@@ -63,8 +63,8 @@
 ; what an empty database begins with while the app is developed and tested. Nothing else can name it, and a release is without it
 (subdir seed (include_subdirs unqualified) (library (name seeds) (enabled_if (and (= %{context_name} default) (<> %{profile} release))) (libraries app side) (library_flags (-linkall))
  (inline_tests (backend hunt.ppx)) (instrumentation (backend hunt.ppx)) (preprocess (pps fennec.fur.ppx fennec.pulse.workflow.ppx fennec.untested -- -app)) (preprocessor_deps ../fennec.side) (flags ((:standard \ -g) -no-keep-locs (:include ../side.flags)))))
-(subdir _side/seeded (rule (write-file fennec_seeded.none.ml "")) (rule (write-file fennec_seeded.some.ml ""))
- (library (name fennec_seeded) (enabled_if (= %{context_name} default)) (library_flags (-linkall)) (libraries (select fennec_seeded.ml from (seeds -> fennec_seeded.some.ml) (-> fennec_seeded.none.ml)))))
+(rule (write-file seeds.some.linked ""))
+(rule (write-file seeds.none.linked ""))
 
 ; the scripts and stylesheets, and with public/ all that is served as a file
 (subdir _web (include_subdirs no))
@@ -82,7 +82,7 @@
 (rule (target assets.ml) (enabled_if (or (= %{context_name} browser) (<> %{profile} release)))
  (action (write-file assets.ml "let lookup (_ : string) : string option = None\n")))
 (rule (target routes.ml) (enabled_if (= %{context_name} browser)) (action (write-file routes.ml "")))
-(executable (name server) (modes byte exe) (modules server routes assets) (enabled_if (= %{context_name} default)) (libraries fennec_released app pages fennec_seeded) (preprocess (pps fennec.fur.ppx fennec.pulse.workflow.ppx fennec.untested -- -app))
+(executable (name server) (modes byte exe) (modules server routes assets) (enabled_if (= %{context_name} default)) (libraries fennec_released app pages (select seeds.linked from (seeds -> seeds.some.linked) (-> seeds.none.linked))) (preprocess (pps fennec.fur.ppx fennec.pulse.workflow.ppx fennec.untested -- -app))
  (preprocessor_deps fennec.side))
 (rule (target console.ml) (action (write-file console.ml "let () = Fennec.console_run ()\n")))
 (executable (name console) (modes byte) (modules console) (enabled_if (= %{context_name} default)) (link_flags (-linkall)) (libraries app pages fennec.console.engine))
@@ -98,6 +98,17 @@
 (subdir test/system (rule (target run.ml) (enabled_if (= %{context_name} default)) (action (write-file run.ml "let () = Hunt.main ()\n")))
  (library (name system_suites) (modules :standard \ run) (enabled_if (= %{context_name} default)) (libraries packages hunt fennec.e2e str) (library_flags (-linkall)) (preprocess (pps hunt.ppx)))
  (executable (name run) (modules run) (enabled_if (= %{context_name} default)) (libraries system_suites)))
+
+; What an app stands on, and nothing of the app itself. `fennec dev` begins with it when nothing is built yet, and compiles the app by itself.
+; The two empty programs have the packages of a page and of the islands made into scripts, and the empty library has what prepares each file made.
+(subdir _side/foundation (rule (write-file page.ml "")) (rule (write-file islands.ml "")) (rule (write-file prepared.ml ""))
+ (library (name prepared) (modules prepared) (instrumentation (backend hunt.ppx)) (preprocess (pps fennec.fur.ppx fennec.pulse.workflow.ppx fennec.untested -- -app)) (preprocessor_deps ../../fennec.side))
+ (executable (name page) (modes js) (modules page) (enabled_if (= %{context_name} browser)) (libraries side fur.client fennec.pulse.live.client.browser))
+ (executable (name islands) (modes js) (modules islands) (enabled_if (= %{context_name} browser)) (libraries side fur.client)))
+(alias (name foundation) (enabled_if (= %{context_name} browser))
+ (deps fennec.side side.flags _side/foundation/prepared.pp.ml _side/foundation/page.bc.js _side/foundation/islands.bc.js (glob_files _web/run/*.ml) (glob_files _web/run/*.css) (glob_files _web/run/*.vendor.js) (glob_files _web/run/*.texts.js)))
+(alias (name foundation) (enabled_if (= %{context_name} default))
+ (deps fennec.side side.flags _side/foundation/prepared.pp.ml server.pp.ml server.pp.mli assets.pp.ml packages.cma _side/private/fennec_private.cma _side/texts/server/fennec_translated.cma _side/server/side.cma _side/released/fennec_released.cma))
 
 (alias (name pages) (deps webroot) (enabled_if (= %{context_name} browser)))
 (alias (name dev) (deps (alias pages)) (enabled_if (= %{context_name} browser)))

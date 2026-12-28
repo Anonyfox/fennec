@@ -101,8 +101,8 @@ let text =
       "; what an empty database begins with while the app is developed and tested. Nothing else can name it, and a release is without it";
       "(subdir seed (include_subdirs unqualified) (library (name seeds) (enabled_if (and (= %{context_name} default) (<> %{profile} release))) (libraries app side) (library_flags (-linkall))";
       " (inline_tests (backend hunt.ppx)) (instrumentation (backend hunt.ppx)) " ^ ppx ^ " (preprocessor_deps ../fennec.side) " ^ flags "../" ^ "))";
-      "(subdir _side/seeded (rule (write-file fennec_seeded.none.ml \"\")) (rule (write-file fennec_seeded.some.ml \"\"))";
-      " (library (name fennec_seeded) " ^ server ^ " (library_flags (-linkall)) (libraries (select fennec_seeded.ml from (seeds -> fennec_seeded.some.ml) (-> fennec_seeded.none.ml)))))";
+      "(rule (write-file seeds.some.linked \"\"))";
+      "(rule (write-file seeds.none.linked \"\"))";
       "";
       "; the scripts and stylesheets, and with public/ all that is served as a file";
       "(subdir _web (include_subdirs no))";
@@ -120,7 +120,7 @@ let text =
       "(rule (target assets.ml) (enabled_if (or (= %{context_name} browser) (<> %{profile} release)))";
       " (action (write-file assets.ml \"let lookup (_ : string) : string option = None\\n\")))";
       "(rule (target routes.ml) " ^ browser ^ " (action (write-file routes.ml \"\")))";
-      "(executable (name server) (modes byte exe) (modules server routes assets) " ^ server ^ " (libraries fennec_released app pages fennec_seeded) " ^ ppx;
+      "(executable (name server) (modes byte exe) (modules server routes assets) " ^ server ^ " (libraries fennec_released app pages (select seeds.linked from (seeds -> seeds.some.linked) (-> seeds.none.linked))) " ^ ppx;
       " (preprocessor_deps fennec.side))";
       "(rule (target console.ml) (action (write-file console.ml \"let () = Fennec.console_run ()\\n\")))";
       "(executable (name console) (modes byte) (modules console) " ^ server ^ " (link_flags (-linkall)) (libraries app pages fennec.console.engine))";
@@ -130,6 +130,17 @@ let text =
       suites "http";
       suites "browser";
       suites "system";
+      "";
+      "; What an app stands on, and nothing of the app itself. `fennec dev` begins with it when nothing is built yet, and compiles the app by itself.";
+      "; The two empty programs have the packages of a page and of the islands made into scripts, and the empty library has what prepares each file made.";
+      "(subdir _side/foundation (rule (write-file page.ml \"\")) (rule (write-file islands.ml \"\")) (rule (write-file prepared.ml \"\"))";
+      " (library (name prepared) (modules prepared) (instrumentation (backend hunt.ppx)) " ^ ppx ^ " (preprocessor_deps ../../fennec.side))";
+      " (executable (name page) (modes js) (modules page) " ^ browser ^ " (libraries side fur.client fennec.pulse.live.client.browser))";
+      " (executable (name islands) (modes js) (modules islands) " ^ browser ^ " (libraries side fur.client)))";
+      "(alias (name foundation) " ^ browser;
+      " (deps fennec.side side.flags _side/foundation/prepared.pp.ml _side/foundation/page.bc.js _side/foundation/islands.bc.js (glob_files _web/run/*.ml) (glob_files _web/run/*.css) (glob_files _web/run/*.vendor.js) (glob_files _web/run/*.texts.js)))";
+      "(alias (name foundation) " ^ server;
+      " (deps fennec.side side.flags _side/foundation/prepared.pp.ml server.pp.ml server.pp.mli assets.pp.ml packages.cma _side/private/fennec_private.cma _side/texts/server/fennec_translated.cma _side/server/side.cma _side/released/fennec_released.cma))";
       "";
       "(alias (name pages) (deps webroot) " ^ browser ^ ")";
       "(alias (name dev) (deps (alias pages)) " ^ browser ^ ")";

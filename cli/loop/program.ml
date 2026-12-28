@@ -26,6 +26,8 @@ let derive rules ~dune ~home =
     let stubs = List.concat_map (fun (linked : Recipe.linked) -> linked.stubs) (server :: Option.to_list tests) in
     { ocamlc = server.program; packages = List.map whole packages; stubs = List.sort_uniq compare (List.map whole stubs); for_tests = List.map whole for_tests; own = List.map part own @ [ Library (at home Shape.server) ] }
 
+let missing t = List.filter (fun file -> not (Sys.file_exists file)) (List.filter_map (function Archive file -> Some file | Library _ -> None) t.own @ t.packages @ t.for_tests)
+
 (* what it is called in its folder, behind the names of the folders: [area20] is before [area200], and [Area20__Index] would be behind [Area200__Index] *)
 let full_name (about : Modules.about) =
   let folders = Modules.path about.within in

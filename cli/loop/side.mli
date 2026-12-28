@@ -16,12 +16,20 @@ type places = {
 type task
 type pool = (string * task) Pool.t
 
-val create : places -> picture:Picture.t -> context:string -> is_there:bool -> known:string -> ask:(string list -> string) -> pool:pool -> t
-(** From what lies in dune's folder after a build. [ask] is [dune rules] for some targets, and [known] what it has said of others: it takes a second, so nothing is asked that is known.
+val create : places -> picture:Picture.t -> context:string -> is_there:(string -> bool) -> is_built:bool -> known:string -> ask:(string list -> string) -> pool:pool -> t
+(** From what lies in dune's folder. [ask] is [dune rules] for some targets, and [known] what it has said of others: it takes a second, so nothing is asked that is known.
     @raise Failure when the app is not made as Fennec makes one
 
-    [is_there]: whether dune builds this side at all. An app whose pages have no script has none for the browser, and what lies there is from a time when it had. Such a side knows every
-    file and never has anything to do. *)
+    [is_there]: whether dune builds this library on this side. An app whose pages have no script has none for the browser, and what lies there is from a time when it had. Such a side knows every
+    file and never has anything to do.
+
+    Not [is_built]: dune has made what the app stands on and nothing of the app itself, and all of it is to be compiled here, as after a save of every file that there is. *)
+
+val questions : Picture.t -> root:string -> home:string -> string list
+(** What {!create} will ask dune for, both sides together, when nothing of the app is built. *)
+
+val has_files : Picture.t -> string -> bool
+(** Whether the app has any for this library of {!Shape.libraries}. *)
 
 type change = string * string option
 (** A file by its path in the project, with what it says now, or [None] when it is gone. *)
@@ -53,6 +61,12 @@ val compiled : t -> Modules.about -> string
 (** Where its [.cmo] is. *)
 
 val modules : t -> Modules.t
+
+val libraries : t -> string list
+(** Those that it has, by their folders of compiled modules. *)
+
+val steps : t -> int * int
+(** How many modules are compiled, of all. *)
 
 val is_renamed : t -> bool
 (** Whether the pages and apps are others, or say something else of themselves, than when somebody asked last. *)

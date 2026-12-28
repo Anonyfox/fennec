@@ -25,10 +25,34 @@ let tell to_all letter path =
   let line = Printf.sprintf "%c%s\n" letter path in
   if String.length line <= 512 then try ignore (Unix.write_substring to_all line 0 (String.length line)) with Unix.Unix_error _ -> ()
 
+(* The compiler lists each folder that it may look into before it does anything. For one of an app with thousands of modules, which others change meanwhile, that takes longer than all the rest. So
+   those that are named here are not given to it: of a module that somebody means there, the file is looked for. They come before all others.
+
+   One thing needs the list: [Result] is that of the standard library, which is open everywhere, unless a folder has one. So one that has a module with such a name is listed. *)
+let of_the_standard_library =
+  let one file = if String.starts_with ~prefix:"stdlib__" file && Filename.extension file = ".cmi" then Some (String.uncapitalize_ascii (String.sub file 8 (String.length file - 8))) else None in
+  List.filter_map one (Array.to_list (try Sys.readdir Config.standard_library with Sys_error _ -> [||]))
+
+let without_unlisted words =
+  let not_listed = match Sys.getenv_opt "FENNEC_NOT_LISTED" with Some folders -> String.split_on_char '\n' folders | None -> [] in
+  let is_unlisted folder = List.mem folder not_listed && not (List.exists (fun file -> Sys.file_exists (Filename.concat folder file)) of_the_standard_library) in
+  let rec go = function
+    | "-I" :: folder :: rest when is_unlisted folder -> let folders, rest = go rest in (folder :: folders, rest)
+    | word :: rest -> let folders, rest = go rest in (folders, word :: rest)
+    | [] -> ([], [])
+  in
+  go words
+
 (* The names in the folders stay the compiler's own affair: they decide which module is meant when two have the name, and how a type is called in an error. Whole paths are of packages; the app
    is where the compiler is called. *)
-let load to_all ~allow_hidden ~unit_name =
-  match Load_path.find_normalized_with_visibility (unit_name ^ ".cmi") with
+let load to_all unlisted ~allow_hidden ~unit_name =
+  let in_unlisted folder = Filename.concat folder (String.uncapitalize_ascii unit_name ^ ".cmi") in
+  let found =
+    match List.find_opt Sys.file_exists (List.map in_unlisted unlisted) with
+    | Some path -> (path, Load_path.Visible)
+    | None -> Load_path.find_normalized_with_visibility (unit_name ^ ".cmi")
+  in
+  match found with
   | exception Not_found -> None
   | _, Load_path.Hidden when not allow_hidden -> None
   | filename, visibility ->
@@ -157,7 +181,8 @@ let () =
   | [] -> exit 2
   | _ :: "-about" :: interfaces -> List.iter (fun interface -> prerr_string (try about interface with _ -> "\n\n")) interfaces
   | words ->
-    Interface.load := load to_all;
+    let unlisted, words = without_unlisted words in
+    Interface.load := load to_all unlisted;
     let code = Maindriver.main (Array.of_list words) Format.err_formatter in
     if code = 0 then (try write_about words with _ -> ());
     exit code

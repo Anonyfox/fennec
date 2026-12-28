@@ -14,4 +14,8 @@ val begin_ : t -> string -> unit
 val call : t -> folder:string -> settings:(string * string) list -> ?output:string -> string list -> Unix.file_descr option
 (** The words with the program first, as they would be run in that folder. [None]: it is to be run. One that has become another file is started anew. *)
 
+val not_listed : string
+(** The setting that names folders, a line for each, which the compiler is given with [-I] and does not have to list: the one that stands by looks for each module there when it is meant. Any
+    other compiler does as ever. Many files can change in such a folder meanwhile. *)
+
 val close : t -> unit

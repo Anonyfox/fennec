@@ -15,5 +15,8 @@ val find : unit -> (t, string) result
 (** Its server as bytecode, absolute. That is what the dev loop runs, since linking it takes no native compiler. *)
 val server : t -> string
 
+(** The alias of all that an app stands on, with nothing of the app itself. *)
+val foundation : t -> string
+
 (** The alias of all that a running app consists of: the server, and what pages bring along. *)
 val dev : t -> string

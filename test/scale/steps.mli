@@ -24,5 +24,8 @@ val keep : model -> string -> string option -> unit
 val changed : model -> string list
 (** The files that are not as they were. *)
 
+val is_beyond_dune : model -> dune:string list -> string -> bool
+(** Dune compiles the program after all that it is linked with. While it finds something wrong in that, it says nothing of a [server.ml] that is another one than at first. *)
+
 val wrong_files : string -> string list
 (** Those that dune or the compiler finds an error in. A warning is none. *)

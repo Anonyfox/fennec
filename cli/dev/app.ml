@@ -2,6 +2,7 @@ type t = { root : string; folder : string; home : string }
 
 let server t = String.concat "/" ([ t.root; "_build/default" ] @ (if t.folder = "." then [] else [ t.folder ]) @ [ "server.bc" ])
 let dev t = "@" ^ Filename.concat t.folder "dev"
+let foundation t = "@@" ^ Filename.concat t.folder "foundation"
 
 (* the apps in this folder. In an app there is no other one *)
 let rec below folder =

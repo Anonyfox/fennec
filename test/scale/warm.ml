@@ -46,6 +46,7 @@ let at_random ~dir ~warm:first ~another ~build ~areas ~apps ~seed steps =
       (* while something is wrong in what the pages stand on, dune does not look at them *)
       let is_page file = String.starts_with ~prefix:"web/apps/" file in
       let ours = if List.exists (fun file -> not (is_page file)) theirs then List.filter (fun file -> List.mem file theirs || not (is_page file)) ours else ours in
+      let ours = List.filter (fun file -> not (Steps.is_beyond_dune model ~dune:theirs file)) ours in
       if ours <> theirs || bytes <> [] then begin
         incr different;
         Printf.printf "after %s:\n  wrong here [%s], with dune [%s]\n  other files: %s\n%s\n%!" (String.concat "; " (List.rev !since)) (String.concat " " ours) (String.concat " " theirs) (String.concat " " (List.map fst bytes))

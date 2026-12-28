@@ -2,14 +2,23 @@
 
 type t
 
-val create : Side.places -> picture:Picture.t -> ask:(string list -> string) -> browser:Side.t -> t
-(** From what lies in dune's folder after a build. [ask] is [dune rules] for some targets, and [browser] compiles the modules. *)
+val create : Side.places -> picture:Picture.t -> scripts:string list -> is_built:bool -> ask:(string list -> string) -> browser:Side.t -> t
+(** From what lies in dune's folder. [ask] is [dune rules] for some targets, and [browser] compiles the modules. Not [is_built]: see {!Side.create}; the [scripts] are those that there are to be. *)
 
 val scripts_there : Side.places -> string list
 (** The scripts that dune has made: one of each app, of each page that has its own, and of the islands. An app that has none is made on the server only. *)
 
-val questions : Side.places -> string list
-(** What {!create} asks dune for. *)
+val questions : Side.places -> scripts:string list -> is_there:(string -> bool) -> string list
+(** What {!create} asks dune for. [is_there]: whether the app has this library, of those in {!Shape.libraries}. *)
+
+val is_built : Side.places -> string -> bool
+(** Whether dune has made a script of this library. *)
+
+val are_linked : Side.places -> scripts:string list -> string -> string -> bool
+(** Whether this library is in one of the scripts, by what dune has said to {!questions}. *)
+
+val is_unmade : t -> bool
+(** Nothing is made of the modules yet, so {!compiled} is to be called once all of them are compiled. *)
 
 val root : t -> string
 (** The folder, for [FENNEC_WEB_ROOT]. *)

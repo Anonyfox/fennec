@@ -2,9 +2,12 @@
 
 type t
 
-val create : Side.places -> ?known:string -> ask:(string list -> string) -> unit -> t
+val create : Side.places -> ?known:string -> ?build:(string list -> unit) -> ask:(string list -> string) -> unit -> t
 (** See {!Side.create} and {!Served.create}. It takes a second, and reads what dune has made: to be called when dune has built and rests.
-    [known] are the {!rules} of an earlier time, when nothing that says how the app is built has changed since. *)
+    [known] are the {!rules} of an earlier time, when nothing that says how the app is built has changed since.
+
+    With [build], dune has made nothing of the app itself, only what [@foundation] names, and all of it is compiled here: {!step} answers as after a save of every file. [build] has dune make
+    some archives that are missing. *)
 
 val save : t -> string list -> [ `Begun | `Unknown ]
 (** These files, by their paths in the project, have changed, are new or are gone. [`Unknown]: one of them is nothing that it can make something of, so
@@ -63,6 +66,9 @@ type answer = {
 val step : t -> answer option
 (** To be called whenever {!waiting} has something to read. It never waits. The answer comes once, when nothing is left to do, and is about the files
     as they were saved last. *)
+
+val steps : t -> int * int
+(** How many modules are compiled, of all, on both sides. *)
 
 val is_working : t -> bool
 

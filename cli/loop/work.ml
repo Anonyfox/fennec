@@ -9,6 +9,7 @@ type state = {
   mutable error : string option;
   mutable is_held : bool; (* something that it needs, or that this needs, is wrong *)
   mutable running : (int * what) option;
+  mutable is_unplanned : bool;
 }
 
 (* The one that has the longest way behind it first: what waits for it takes that long however many there are to do the rest. *)
@@ -22,17 +23,19 @@ type t = {
   states : (Modules.id, state) Hashtbl.t; (* only of those that something was ever done with *)
   waits_for : (Modules.id, int) Hashtbl.t; (* those that are not decided yet, with the number of such ones that they need *)
   mutable ready : Jobs.t;
+  mutable unplanned : Modules.id list; (* what they need is another thing since the others were counted *)
   ways : (Modules.id, float) Hashtbl.t; (* how long it takes from the start of one until the last of those that wait for it is done *)
   takes : Modules.id -> float;
+  share : int;
   mutable turn : int;
 }
 
-let create ?(takes = Fun.const 1.) modules = { takes; ways = Hashtbl.create 64; modules; states = Hashtbl.create 64; waits_for = Hashtbl.create 64; ready = Jobs.empty; turn = 0 }
+let create ?(takes = Fun.const 1.) ?(share = 8) modules = { takes; share; ways = Hashtbl.create 64; modules; states = Hashtbl.create 64; waits_for = Hashtbl.create 64; ready = Jobs.empty; unplanned = []; turn = 0 }
 
 let state t id =
   match Hashtbl.find_opt t.states id with
   | Some state -> state
-  | None -> let state = { to_prepare = false; is_new = false; to_compile = false; is_tried = false; error = None; is_held = false; running = None } in Hashtbl.replace t.states id state; state
+  | None -> let state = { to_prepare = false; is_new = false; to_compile = false; is_tried = false; error = None; is_held = false; running = None; is_unplanned = false } in Hashtbl.replace t.states id state; state
 
 let undecided t id = Hashtbl.mem t.waits_for id
 
@@ -79,7 +82,7 @@ let rec decided t id =
 (* everything that it needs is decided *)
 and consider t id =
   let state = state t id in
-  if state.to_prepare || state.running <> None then ()
+  if state.to_prepare || state.running <> None || state.is_unplanned then ()
   else if (state.is_held <- has_broken_needs t id; state.is_held) then begin
     (* its own error was about what it needed then *)
     if state.to_compile then (state.error <- None; state.is_tried <- false);
@@ -89,7 +92,10 @@ and consider t id =
   else decided t id
 
 (* Those that are not decided and everybody who needs them are looked at in the order in which they need each other *)
-let plan t roots =
+let plan t =
+  let roots = t.unplanned in
+  t.unplanned <- [];
+  List.iter (fun id -> Option.iter (fun state -> state.is_unplanned <- false) (Hashtbl.find_opt t.states id)) roots;
   let before = Hashtbl.fold (fun id _ all -> id :: all) t.waits_for [] in
   Hashtbl.reset t.waits_for;
   Hashtbl.reset t.ways;
@@ -104,13 +110,23 @@ let plan t roots =
   List.iter (fun id -> if (state t id).to_prepare then queue t id Prepare) (List.sort compare all);
   List.iter (fun id -> if Hashtbl.find_opt t.waits_for id = Some 0 then consider t id) (List.sort compare free)
 
+(* A plan looks at all that is not decided. After a save that is little; of a whole app, one plan for each of its modules would take longer than to compile them. So a plan waits until it
+   is for a fair part of them, or until there is nothing else to start. *)
+let plan_for t ids =
+  let one id =
+    let state = state t id in
+    if not state.is_unplanned then (state.is_unplanned <- true; t.unplanned <- id :: t.unplanned)
+  in
+  List.iter one ids;
+  if t.share * List.length t.unplanned >= Hashtbl.length t.waits_for then plan t
+
 let changed t id =
   let state = state t id in
   again state;
   state.to_prepare <- true;
   state.is_new <- true;
   state.running <- None;
-  plan t [ id ]
+  plan_for t [ id ]
 
 let gone t id =
   let who = Modules.needed_by t.modules id in
@@ -118,7 +134,7 @@ let gone t id =
   Hashtbl.remove t.waits_for id;
   Modules.remove t.modules id;
   List.iter (fun other -> again (state t other)) who;
-  plan t who
+  plan_for t who
 
 (* What waits can be compiled already if all that is not certain about its needs is whether they mean what they did. The one with the fewest of
    those is the least likely to be compiled twice. *)
@@ -133,6 +149,7 @@ let on_trust t =
   Option.iter (fun (id, _) -> queue t id Compile) (Hashtbl.fold better t.waits_for None)
 
 let rec start t =
+  if Jobs.is_empty t.ready && t.unplanned <> [] then plan t;
   if Jobs.is_empty t.ready then on_trust t;
   match Jobs.min_elt_opt t.ready with
   | Some ((_, job) as first) -> t.ready <- Jobs.remove first t.ready; if is_wanted t job then Some job else start t
@@ -143,7 +160,7 @@ let prepared t job outcome =
     let state = state t job.id in
     state.running <- None;
     match outcome with
-    | Ok names -> state.to_prepare <- false; state.error <- None; Modules.names t.modules job.id names; plan t [ job.id ]
+    | Ok names -> state.to_prepare <- false; state.error <- None; Modules.names t.modules job.id names; plan_for t [ job.id ]
     | Error why ->
       state.error <- Some why;
       (* it waits for nobody any more *)
@@ -168,18 +185,18 @@ let compiled t job outcome =
     if Hashtbl.find_opt t.waits_for job.id = Some 0 then consider t job.id;
     (* who waits for nobody would not be looked at again *)
     let waits id = match Hashtbl.find_opt t.waits_for id with Some waits -> waits > 0 | None -> false in
-    match List.filter (fun id -> not (waits id)) others with [] -> () | left -> plan t left
+    match List.filter (fun id -> not (waits id)) others with [] -> () | left -> plan_for t left
   end
 
 let once_more t (job : job) =
   if is_wanted t job then begin
     (state t job.id).running <- None;
-    plan t [ job.id ]
+    plan_for t [ job.id ]
   end
 
-let settle t = Hashtbl.reset t.states; Hashtbl.reset t.waits_for; t.ready <- Jobs.empty
+let settle t = Hashtbl.reset t.states; Hashtbl.reset t.waits_for; t.ready <- Jobs.empty; t.unplanned <- []
 
-let is_done t = Hashtbl.fold (fun _ state none -> none && state.running = None) t.states true
+let is_done t = t.unplanned = [] && Hashtbl.fold (fun _ state none -> none && state.running = None) t.states true
 let wrong t = Hashtbl.fold (fun id state all -> match state.error with Some why -> (id, why) :: all | None -> all) t.states [] |> List.sort compare
 let stuck t = Hashtbl.fold (fun id _ all -> id :: all) t.waits_for [] |> List.sort compare
 
@@ -315,9 +332,9 @@ let%fixture print_events (app, events) =
   in
   String.concat "; " (List.map one app @ [ "all ends" ] @ List.map one events)
 
-let%fixture live (app, events) =
+let%fixture live ?share (app, events) =
   let modules = Modules.create () in
-  let world = Made_up.{ modules; work = create modules; sources = Hashtbl.create 8; ids = Hashtbl.create 8; built = Hashtbl.create 8; compiling = Hashtbl.create 8; disturbed = Hashtbl.create 8 } in
+  let world = Made_up.{ modules; work = create ?share modules; sources = Hashtbl.create 8; ids = Hashtbl.create 8; built = Hashtbl.create 8; compiling = Hashtbl.create 8; disturbed = Hashtbl.create 8 } in
   let running = ref [] in
   let start_all () = let rec go () = match Made_up.start world with Some finish -> running := !running @ [ finish ]; go () | None -> () in go () in
   let finish n =
@@ -335,6 +352,9 @@ let%fixture live (app, events) =
 
 let%prop "in whatever order things change and end, all is as if it were compiled anew [budget 800ms: 2,000 stories]" =
   Hunt_prop.forall ~count:2000 ~print:print_events (events ()) (fun events -> Made_up.is_right (live events))
+
+let%prop "and so it is when nothing is planned before there is nothing else to do [budget 800ms: 2,000 stories]" =
+  Hunt_prop.forall ~count:2000 ~print:print_events (events ()) (fun events -> Made_up.is_right (live ~share:0 events))
 
 let%fixture run work ends =
   let rec go done_ = match start work with Some job -> go (ends job :: done_) | None -> List.rev done_ in

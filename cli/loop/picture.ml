@@ -62,6 +62,10 @@ let tree t =
     is_folder = Hashtbl.mem t.folders;
     read = Hashtbl.find_opt t.texts }
 
+let files t =
+  let inside folder names all = Hashtbl.fold (fun name () all -> let path = if folder = "" then name else folder ^ "/" ^ name in if Hashtbl.mem t.folders path then all else path :: all) names all in
+  List.sort compare (Hashtbl.fold inside t.folders [])
+
 let model t =
   let made = match t.model with Some made -> made | None -> (match Model.of_tree (tree t) with model -> Ok model | exception Failure why -> Error why) in
   t.model <- Some made;

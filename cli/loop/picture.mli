@@ -10,6 +10,9 @@ val home : t -> string
 val looked_at : string list
 (** The folders of an app that are in it. *)
 
+val files : t -> string list
+(** All that is in them. *)
+
 val is_beside : string -> bool
 (** By its name in one of these folders, whether it is no file of the app but what an editor writes before it takes the place of one. *)
 

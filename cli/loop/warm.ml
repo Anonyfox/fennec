@@ -6,31 +6,36 @@ let cores = max 2 (Domain.recommended_domain_count ())
 
 let program_by (places : Side.places) rules = Program.derive (Recipe.rules ~root:places.rules rules) ~dune:places.dune ~home:places.home
 
-let create (places : Side.places) ?known ~ask () =
+let scripts_of picture = List.sort compare (List.map fst (Fennec_layout.Glue.entries (Picture.model picture)))
+
+let create (places : Side.places) ?known ?build ~ask () =
+  let is_built = build = None in
   let picture = Picture.create ~root:places.root ~home:places.home in
   let pool = Pool.create ~standing:(Standing.create ~folder:(places.own ^ "/programs") ()) ~most:cores () in
   (* Dune is asked once for all, by the first who has to ask. It speaks of both sides, so the second one finds there what it needs. *)
   let rules = ref (Option.value known ~default:"") in
+  let scripts = if is_built then Served.scripts_there places else scripts_of picture in
+  let is_there = if is_built then Served.is_built places else Side.has_files picture in
   let ask targets =
-    let said = ask (if !rules = "" then Program.targets ~home:places.home @ Served.questions places @ targets else targets) in
+    let of_all () = Program.targets ~home:places.home @ Served.questions places ~scripts ~is_there @ if is_built then [] else Side.questions picture ~root:places.root ~home:places.home in
+    let said = ask (if !rules = "" then of_all () @ targets else targets) in
     rules := !rules ^ "\n" ^ said;
     said
   in
-  let scripts = Served.scripts_there places in
-  let side context ~is_there = Side.create places ~picture ~context ~is_there ~known:!rules ~ask ~pool in
-  let server = side "default" ~is_there:true in
+  Option.iter (fun build -> ignore (ask []); build (Program.missing (program_by places !rules))) build;
+  let side context ~is_there = Side.create places ~picture ~context ~is_there ~is_built ~known:!rules ~ask ~pool in
+  let server = side "default" ~is_there:(Fun.const true) in
   let program = program_by places !rules in
-  let browser = side "browser" ~is_there:(scripts <> []) in
-  let served = Served.create places ~picture ~ask:(fun _ -> !rules) ~browser in
-  { places; picture; scripts; server; browser; served; pool; root = places.root; home = places.home; since = None; program; rules = !rules; order = (-1, []); is_behind = false; missed = []; handed_over = [] }
+  let browser = side "browser" ~is_there:(if is_built then Fun.const (scripts <> []) else Served.are_linked places ~scripts !rules) in
+  let served = Served.create places ~picture ~scripts ~is_built ~ask:(fun _ -> !rules) ~browser in
+  { places; picture; scripts; server; browser; served; pool; root = places.root; home = places.home; since = (if is_built then None else Some (Unix.gettimeofday ())); program; rules = !rules; order = (-1, []); is_behind = false; missed = []; handed_over = [] }
 
 (* the browser's few modules first: its script is made while the server's are compiled *)
 let step_both (t : t) = Side.step t.browser; Side.step t.server
 
 (* A script that has come or gone is a rule of dune's that has: a page that loads for itself, the first island, a layout that says [static]. *)
 let has_other_scripts t =
-  let scripts model = List.sort compare (List.map fst (Fennec_layout.Glue.entries model)) in
-  match Picture.model t.picture with model -> scripts model <> t.scripts | exception Failure _ -> false
+  match scripts_of t.picture with scripts -> scripts <> t.scripts | exception Failure _ -> false
 
 let says (t : t) file = (file, match In_channel.with_open_bin (Filename.concat t.root file) In_channel.input_all with text -> Some text | exception Sys_error _ -> None)
 let show t (file, text) = Option.iter (fun file -> Picture.put t.picture file text) (Side.in_app t.home file)
@@ -117,6 +122,7 @@ let waiting t = Pool.waiting t.pool
 let close t = Pool.close t.pool; Served.close t.served
 let is_working t = t.since <> None
 let is_behind t = t.is_behind
+let steps (t : t) = let on_server, all = Side.steps t.server and in_browser, others = Side.steps t.browser in (on_server + in_browser, all + others)
 
 let made side = List.map (Side.compiled side) (Side.made side)
 let hand_over (t : t) = let files = made t.browser in Served.compiled t.served files; t.handed_over <- files @ t.handed_over
@@ -130,7 +136,7 @@ let step (t : t) =
     t.since <- None;
     let on_server = Side.wrong t.server in
     let also = List.filter (fun wrong -> not (List.mem wrong on_server)) (Side.wrong t.browser) in
-    hand_over t;
+    if not (Served.is_unmade t.served) then hand_over t;
     let browser = t.handed_over in
     t.handed_over <- [];
     if on_server = [] && also = [] && Side.is_renamed t.browser then Served.renamed t.served;

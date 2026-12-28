@@ -53,6 +53,7 @@ type t = {
   mutable archives : (string * (float * int)) list;
   mutable is_page_another : bool;
   mutable to_tell : event list;
+  mutable is_first : bool; (* nothing of the app was built, and there is no answer without an error yet *)
   mutable is_awaited : bool; (* a server is wanted as soon as the parent has the packages *)
 }
 
@@ -142,12 +143,12 @@ let start_parent (places : Side.places) ~instead_of (program : Program.t) =
   in
   Ok (runner, parent, serving)
 
-let create (places : Side.places) ?known ~ask ~settings ~tell ?instead_of () =
+let create (places : Side.places) ?known ?build ~ask ~settings ~tell ?instead_of () =
   let ( let* ) = Result.bind in
   (* Loading the packages takes as long as all the rest, and only which ones has to be known for it *)
   let early = Option.map (fun rules -> start_parent places ~instead_of (Warm.program_by places rules)) known in
   let warm =
-    try Warm.create places ?known ~ask ()
+    try Warm.create places ?known ?build ~ask ()
     with why -> (match early with Some (Ok (_, parent, _)) when instead_of = None -> Forks.close parent | _ -> ()); raise why
   in
   let program = Warm.program warm in
@@ -155,7 +156,7 @@ let create (places : Side.places) ?known ~ask ~settings ~tell ?instead_of () =
   Option.iter (fun old -> stop_tests old; Warm.close old.warm) instead_of;
   let t =
     { places; warm; parent; runner; serving; tell; settings; saved = []; since = now (); is_wrong = false; is_stale = false; answers = []; styles = None; next = Shown; shown = Option.fold ~none:0 ~some:(fun old -> old.shown) instead_of; state = Option.fold ~none:0 ~some:(fun old -> old.state + 1) instead_of;
-      is_up = false; heard = ""; number = Option.fold ~none:0 ~some:(fun old -> old.number) instead_of; has_ended = false; is_told_broken = false; untested = []; run = None; foundation = stamps (places.fennec :: program.ocamlc :: program.packages @ program.for_tests @ in_c program); archives = stamps (archives program); is_page_another = false; to_tell = []; is_awaited = false }
+      is_up = false; heard = ""; number = Option.fold ~none:0 ~some:(fun old -> old.number) instead_of; has_ended = false; is_told_broken = false; untested = []; run = None; foundation = stamps (places.fennec :: program.ocamlc :: program.packages @ program.for_tests @ in_c program); archives = stamps (archives program); is_page_another = false; to_tell = []; is_first = build <> None; is_awaited = false }
   in
   t.styles <- styles_now t;
   t.untested <- (if instead_of = None then [] else List.filter (fun file -> Filename.extension file = ".cmo") (Warm.server warm));
@@ -271,6 +272,8 @@ let step t =
     | Some answer ->
       t.is_wrong <- answer.wrong <> [];
       is_changed t answer.server;
+      (* as when dune has built it: the tests that somebody wants are those of what is saved from now on *)
+      if t.is_first && not (t.is_wrong || Warm.is_behind t.warm) then (t.is_first <- false; t.untested <- []);
       (* the server takes longest, so nothing is done before it is asked for *)
       let served = if t.is_stale then settle t else [] in
       (Compiled answer :: served) @ (if t.is_wrong || Warm.is_behind t.warm then [] else test t)
