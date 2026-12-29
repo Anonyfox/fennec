@@ -1,5 +1,5 @@
 (test
  (name test_migrate)
- (libraries fennec.testing fennec.pulse.workflow fennec.bson)
+ (libraries fennec.testing fennec.host fennec.pulse.workflow fennec.bson)
  (flags
   (:standard -open Fennec_bson)))

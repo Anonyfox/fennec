@@ -168,7 +168,8 @@ let in_front ~is_ours str =
     | item :: _ as here when Tree.defines "view" item -> (List.rev front, List.rev_append rest here)
     | item :: others -> (
       match item.pstr_desc with
-      | Pstr_value _ when not (is_ours item) -> go front (item :: rest) others
+      (* the styles belong to what is drawn, too *)
+      | (Pstr_value _ | Pstr_extension _) when not (is_ours item) -> go front (item :: rest) others
       | _ -> go (item :: front) rest others)
   in
   go [] [] str

@@ -46,6 +46,7 @@ let run_env ?db f =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   Mirage_crypto_rng_unix.use_default ();
+  Fennec_host.Surroundings.are (Eio.Stdenv.net env) (Eio.Stdenv.clock env);
   Fennec_data.boot ~sw ~net:(Eio.Stdenv.net env) ();
   let transport, all = Fennec_mail.capture () in
   Fennec_mail.set_transport transport;

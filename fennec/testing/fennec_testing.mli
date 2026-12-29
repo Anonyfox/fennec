@@ -26,6 +26,7 @@ module Bson = Fennec_bson.Bson
       [FENNEC_TEST_DB] (e.g. [FENNEC_TEST_DB=:memory:]), picks another;
     - a test secret stands in for [FENNEC_SECRET] unless one is set;
     - passwords are hashed quickly instead of slowly, so accounts cost a test nothing;
+    - [Fennec.net], [Fennec.clock] and [Fennec.sleep] are there, for a stand-in of a service that the test runs itself;
     - outgoing mail is captured, never sent: read it with {!mails} / {!mails_to};
     - the migrations have run, and what [let%ensure] says is there. What is in [seed/] is not. *)
 val run : ?db:string -> (unit -> unit) -> unit

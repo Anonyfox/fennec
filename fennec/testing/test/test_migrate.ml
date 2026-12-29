@@ -14,6 +14,7 @@ let () =
   let stove euros = Bson.(doc [ ("_id", str "stove"); ("euros", euros) ]) in
   check "outside of a run it says so" (match migrate "prices_in_cents" with () -> false | exception Failure why -> contains why "inside of Fennec_testing.run");
   run ~db:":memory:" @@ fun () ->
+  check "a service of the test finds the network and the clock" (match Fennec_host.Surroundings.(net (), clock ()) with _ -> true | exception Failure _ -> false);
   store "products" [ stove (Bson.int 129) ];
   migrate "prices_in_cents";
   check "one that has run at the start runs again over what the test has stored" (stored "products" = [ Bson.(doc [ ("_id", str "stove"); ("price", int 12_900) ]) ]);

@@ -5,7 +5,7 @@
  (name fennec_host)
  (public_name fennec.host)
  (library_flags (-linkall))
- (libraries paw unix)
+ (libraries paw eio unix)
  (inline_tests
   (backend hunt.ppx))
  (preprocess

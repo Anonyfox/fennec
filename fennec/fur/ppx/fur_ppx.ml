@@ -463,6 +463,10 @@ let%test "an action is its link on both sides, and what it does stays on the ser
   has browser {|Action.link "remove"|} && (not (has browser "secret")) && (not (has browser "Team.remove"))
   && has server {|Action.link "remove"|} && has server "Team.remove" && has server "Fennec.Fur.Form.acting"
 
+let%test "a page has its styles also with an action" =
+  let text = {|[%%style {css| .who { color: red } |css}] let%action leave () = stay () let view = Fur.text (leave ())|} in
+  not (Hunt_unit.contains (on_the_server A_page team text) "%style")
+
 let%test "a form has actions too" =
   let text = {|type t = { name : string } let codec = Sift.form let%action resend ~(n : int) () (role : Mate.role) (t : Invite.t) = stay ()
 let view () f = Fur.text (resend ~n:1) let submit () (t : t) = page (Fur.text t.name)|} in
@@ -531,7 +535,7 @@ let%fixture publication = "web/publications/messages.ml"
 let%fixture a_method = "web/methods/remove.ml"
 let%fixture load = "let load () = render (Order.find id)\nlet view order = text order"
 
-let%test "whoever hands out what an id names, without a look at who asks, is told of it" =
+let%test "whoever hands out what an id names, without a look at who asks, is told of it [budget 300ms: writes the files of a dozen apps]" =
   warned page load && warned page "let load () ~id = render (Order.find id)\nlet view order = text order" && warned page "let access = signed_in\nlet load me = render (Order.of_ me)\nlet view order = text order\nlet%action remove _me = Order.delete id; stay ()"
   && warned address "let access = Caller.by_key\nlet get ~id ~conn _key = Conn.json conn (Order.find id)" && warned publication "let access = signed_in\nlet query ~(message : string) = Message.query ~message ()" && warned publication "let access = signed_in\nlet query ~(room : string) = Message.query ~where:Message.([%q room = room]) ()"
   && warned a_method "let access = signed_in\nlet call ~(card : string) _me : unit = Cards.remove card"
