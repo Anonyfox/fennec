@@ -82,7 +82,9 @@ let text =
       "; and what texts/ translates: all of it on the server, and in a page what comes with it";
       translated "server" server "texts" "fennec";
       translated "browser" browser "texts-in-pages" "fennec.texts.browser";
-      side "server" server of_server;
+      "; a library with the name [server_packages] is what only the server has from opam: the driver of a printer, what asks a language model";
+      side "server" server (of_server ^ " (select server.packages from (server_packages -> server.some.packages) (-> server.none.packages))");
+      "(subdir _side/server (rule (write-file server.some.packages \"\")) (rule (write-file server.none.packages \"\")))";
       side "browser" browser of_browser;
       "";
       "; a release is in production wherever it lies. The server is linked with this first, before anything asks";

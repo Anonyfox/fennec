@@ -21,6 +21,7 @@ let start ~folder =
 
 let files ~below =
   let at = Filename.concat below in
-  [ (at "dune", "(library (name packages) (modules) (libraries rate))\n\n(include .fennec/app.dune)\n");
+  [ (at "dune", "(library (name packages) (modules) (libraries rate))\n(library (name server_packages) (modules) (libraries str))\n\n(include .fennec/app.dune)\n");
+    (at "services/only_here.ml", "let words = Str.split (Str.regexp \" +\")\nlet () = assert (words \"a b\" = [ \"a\"; \"b\" ])\n");
     (at "web/components/rated.mlx", "let make () = let more = signal 0 in <button onClick={more := !more + Rate.now}>{string_of_int (!more + Rate.now)}</button>\n");
     (at "web/apps/app0/today.mlx", "let view = <p>{string_of_int Rate.now} <Rated /></p>\n") ]

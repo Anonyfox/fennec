@@ -44,7 +44,9 @@
  (library (name fennec_translated) (modules fennec_translated) (enabled_if (= %{context_name} default)) (libraries fennec) (library_flags (-linkall))))
 (subdir _side/texts/browser (rule (target fennec_translated.ml) (enabled_if (= %{context_name} browser)) (deps (source_tree ../../../texts)) (action (run %{bin:fennec} app-files texts-in-pages ../../../texts)))
  (library (name fennec_translated) (modules fennec_translated) (enabled_if (= %{context_name} browser)) (libraries fennec.texts.browser) (library_flags (-linkall))))
-(subdir _side/server (library (name side) (modules) (enabled_if (= %{context_name} default)) (libraries packages fennec_private fennec_translated fennec fennec.fur fennec.fur.form fennec.fur.handler fennec.names fennec.bson fennec.pulse.sift fennec.pulse.live fennec.pulse.live.client fennec.pulse.method fennec.pulse.workflow fennec.accounts fennec.accounts.client fur.server)))
+; a library with the name [server_packages] is what only the server has from opam: the driver of a printer, what asks a language model
+(subdir _side/server (library (name side) (modules) (enabled_if (= %{context_name} default)) (libraries packages fennec_private fennec_translated fennec fennec.fur fennec.fur.form fennec.fur.handler fennec.names fennec.bson fennec.pulse.sift fennec.pulse.live fennec.pulse.live.client fennec.pulse.method fennec.pulse.workflow fennec.accounts fennec.accounts.client fur.server (select server.packages from (server_packages -> server.some.packages) (-> server.none.packages)))))
+(subdir _side/server (rule (write-file server.some.packages "")) (rule (write-file server.none.packages "")))
 (subdir _side/browser (library (name side) (modules) (enabled_if (= %{context_name} browser)) (libraries packages fennec_translated fennec.fur fennec.fur.form fennec.fur.handler fennec.names fennec.bson fennec.pulse.sift fennec.pulse.live.client fennec.pulse.method fennec.accounts.client fur.client)))
 
 ; a release is in production wherever it lies. The server is linked with this first, before anything asks
