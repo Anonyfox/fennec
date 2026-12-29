@@ -9,7 +9,7 @@ let () =
   match Option.map float_of_string (Sys.getenv_opt "JOB_TAKES") with
   | None -> ()
   | Some seconds ->
-    Work.Schedule.every 86_400. ~name:"nightly" (fun () -> say "job begins"; Fennec.sleep seconds; say "job is done");
+    Work.Schedule.every 86_400. ~name:"nightly" (fun () -> say "job begins"; Eio.Time.sleep (Fennec.clock ()) seconds; say "job is done");
     Work.Always.register ~name:"follow" (fun () -> say "follows"; Fun.protect ~finally:(fun () -> say "follows no more") Eio.Fiber.await_cancel);
     Fennec.serve ~grace:1.5 [ Fennec.endpoint "web" [] ];
     say "ended";

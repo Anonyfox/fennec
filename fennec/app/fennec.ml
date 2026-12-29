@@ -190,13 +190,14 @@ let%test "a password hash runs off the calling domain: its other fibers keep run
 (* the runtime's capabilities, ambient once {!with_runtime} is up — so a method, a workflow, an outbox
    handler or the boot hook reaches the clock and the network without threading them from [serve] *)
 let ambient_net : [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t option ref = ref None
-let ambient_sleep : (float -> unit) option ref = ref None
+let ambient_clock : float Eio.Time.clock_ty Eio.Resource.t option ref = ref None
 
 let not_running what =
   failwith (Printf.sprintf "Fennec.%s: the runtime is not up — call it from code that runs under Fennec.serve (a method, a workflow, a seed)" what)
 
 let net () = match !ambient_net with Some n -> n | None -> not_running "net"
-let sleep s = match !ambient_sleep with Some f -> f s | None -> not_running "sleep"
+let clock () = match !ambient_clock with Some clock -> clock | None -> not_running "clock"
+let sleep s = match !ambient_clock with Some clock -> Eio.Time.sleep clock s | None -> not_running "sleep"
 
 (* An app does not start on a database that it cannot open. While it is developed there are often only made-up things in it: then it
    also says what to remove. *)
@@ -226,7 +227,7 @@ let with_runtime (f : env:_ -> sw:Eio.Switch.t -> unit) : unit =
   install_hash_pool ~sw ~domain_mgr:(Eio.Stdenv.domain_mgr env);
   let net = Eio.Stdenv.net env in
   ambient_net := Some (net :> [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t);
-  ambient_sleep := Some (Eio.Time.sleep (Eio.Stdenv.clock env));
+  ambient_clock := Some (Eio.Stdenv.clock env :> float Eio.Time.clock_ty Eio.Resource.t);
   (* install the ambient Eio switch (app + accounts collections open by name — no [sw] threading) and,
      for a burrow:// URL with an authority, front the embedded engine over the MongoDB wire protocol *)
   or_exit (fun () -> try Fennec_data.boot ~sw ~net () with Fennec_data.Unusable { why; files } -> without_database why files);
@@ -310,6 +311,7 @@ module In_reach = struct
   let is_dev = is_dev
   let sleep = sleep
   let net = net
+  let clock = clock
   let parallel = parallel
   let both = both
   let not_found = not_found

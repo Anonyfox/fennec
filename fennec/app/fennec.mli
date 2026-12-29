@@ -166,6 +166,11 @@ val sleep : float -> unit
     @raise Failure before the runtime is up. *)
 val net : unit -> [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
 
+(** The server's clock, for a library that wants one beside the network: a client that waits no longer than it was told to.
+    To wait yourself there is {!sleep}.
+    @raise Failure before the runtime is up. *)
+val clock : unit -> float Eio.Time.clock_ty Eio.Resource.t
+
 (** Run thunks concurrently (Eio fibers), returning results in order. *)
 val parallel : (unit -> 'a) list -> 'a list
 
@@ -271,6 +276,7 @@ module In_reach : sig
   val is_dev : bool
   val sleep : float -> unit
   val net : unit -> [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
+  val clock : unit -> float Eio.Time.clock_ty Eio.Resource.t
   val parallel : (unit -> 'a) list -> 'a list
   val both : (unit -> 'a) -> (unit -> 'b) -> 'a * 'b
   val not_found : unit -> 'a
