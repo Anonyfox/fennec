@@ -48,6 +48,8 @@ type t = {
   (* the tests *)
   mutable untested : string list;
   mutable run : run option;
+  misfit : Misfit.t;
+  mutable once_more : float option; (* when they are tried again *)
   (* what dune has made of it *)
   foundation : (string * (float * int)) list;
   mutable archives : (string * (float * int)) list;
@@ -96,6 +98,8 @@ let save t files =
   if t.saved = [] then t.since <- now ();
   t.saved <- List.filter (fun file -> not (List.mem file t.saved)) files @ t.saved;
   stop_tests t;
+  Misfit.is_over t.misfit;
+  t.once_more <- None;
   Warm.save t.warm files
 
 (* ---- the tests ---- *)
@@ -118,7 +122,14 @@ let hear_tests t =
   | Some (run, result) ->
     t.run <- None;
     if result.failed = 0 && not result.does_not_fit then t.untested <- [];
-    [ Tested (Some { result; ms = (now () -. run.since) *. 1000. }) ]
+    match if result.does_not_fit then Misfit.again t.misfit else None with
+    | Some pause -> t.once_more <- Some (now () +. pause); []
+    | None -> [ Tested (Some { result; ms = (now () -. run.since) *. 1000. }) ]
+
+let test_once_more t =
+  match t.once_more with
+  | Some at when now () >= at && t.run = None -> t.once_more <- None; test t
+  | _ -> []
 
 (* ---- from the start ---- *)
 
@@ -156,7 +167,7 @@ let create (places : Side.places) ?known ?build ~ask ~settings ~tell ?instead_of
   Option.iter (fun old -> stop_tests old; Warm.close old.warm) instead_of;
   let t =
     { places; warm; parent; runner; serving; tell; settings; saved = []; since = now (); is_wrong = false; is_stale = false; answers = []; styles = None; next = Shown; shown = Option.fold ~none:0 ~some:(fun old -> old.shown) instead_of; state = Option.fold ~none:0 ~some:(fun old -> old.state + 1) instead_of;
-      is_up = false; heard = ""; number = Option.fold ~none:0 ~some:(fun old -> old.number) instead_of; has_ended = false; is_told_broken = false; untested = []; run = None; foundation = stamps (places.fennec :: program.ocamlc :: program.packages @ program.for_tests @ in_c program); archives = stamps (archives program); is_page_another = false; to_tell = []; is_first = build <> None; is_awaited = false }
+      is_up = false; heard = ""; number = Option.fold ~none:0 ~some:(fun old -> old.number) instead_of; has_ended = false; is_told_broken = false; untested = []; run = None; misfit = Misfit.create (); once_more = None; foundation = stamps (places.fennec :: program.ocamlc :: program.packages @ program.for_tests @ in_c program); archives = stamps (archives program); is_page_another = false; to_tell = []; is_first = build <> None; is_awaited = false }
   in
   t.styles <- styles_now t;
   t.untested <- (if instead_of = None then [] else List.filter (fun file -> Filename.extension file = ".cmo") (Warm.server warm));
@@ -285,6 +296,7 @@ let step t =
   Serving.step t.serving;
   let broken = match Forks.state t.parent with Broken why when not t.is_told_broken -> t.is_told_broken <- true; [ Broken why ] | _ -> [] in
   let tested = hear_tests t in
+  let tested = tested @ test_once_more t in
   let of_server = hear_server t in
   show t;
   before @ compiled @ served @ tested @ of_server @ broken

@@ -1,6 +1,8 @@
 (* See supervisor.mli. *)
 
 module Live = Fennec_live.Live
+module Forks = Fennec_forks.Forks
+module Misfit = Fennec_forks.Misfit
 module Warm = Fennec_loop.Warm
 module Side = Fennec_loop.Side
 module Picture = Fennec_loop.Picture
@@ -38,6 +40,7 @@ type t = {
   record_pids : dune:int option -> server:int option -> unit;
   progress : Dune_progress.t;
   limiter : Crash_limiter.t;
+  misfit : Misfit.t;
   mutable live : Live.t option; (* once all is built *)
   mutable settings : Dot_env.t;
   mutable layout : float * int; (* of the file that says how the app is built *)
@@ -230,7 +233,10 @@ let on_end t status =
   t.words <- [];
   (* what the save comes to starts one, and if it is wrong, this one is tried again *)
   if is_older_than_save t then t.again <- Some (now ())
-  else if not t.is_blocked then begin
+  else if not t.is_blocked then
+    match if Forks.does_not_fit status then Misfit.again t.misfit else None with
+    | Some pause -> t.again <- Some (now () +. pause)
+    | None ->
     let is_news = not t.is_told_down in
     let ending = Server_line.ending status in
     tell_down t { ending; said };
@@ -242,7 +248,6 @@ let on_end t status =
         if List.exists (String.starts_with ~prefix:"Fatal error: exception") said then Lazy.force t.tell_of_debug
       end;
       t.again <- Some (now () +. pause)
-  end
 
 (* ---- what comes of a save ---- *)
 
@@ -288,6 +293,7 @@ let on_event t live : Live.event -> unit = function
   | Compiled { wrong = []; warned; _ } ->
     t.was_wrong <- false;
     Crash_limiter.reset t.limiter;
+    Misfit.is_over t.misfit;
     if warned <> [] then warn t (said_of warned)
   | Compiled { wrong; warned; _ } -> fail t (said_of (wrong @ warned))
   | Served { wrong = _ :: _ as wrong; _ } -> fail t (said_of wrong)
@@ -666,7 +672,7 @@ let run ~ui ?port ?(until_idle = false) ?console (app : App.t) =
   let t =
     { ui; app; port; where; places; control; gateway = Printf.sprintf "http://%s:%d" (Paw.Listener.host where) port; watched = (if home = "" then Filename.basename root else home); agents;
       tell_of_debug = lazy (if not debug then Ui.notice ui Info "`fennec dev --debug` says where an exception was raised");
-      record_pids; progress = Dune_progress.of_build_dir dune; limiter = Crash_limiter.create (); live = None; settings; layout = Side.stamp (app.home / App_dune.path);
+      record_pids; progress = Dune_progress.of_build_dir dune; limiter = Crash_limiter.create (); misfit = Misfit.create (); live = None; settings; layout = Side.stamp (app.home / App_dune.path);
       prompt = Option.bind console (Prompt.start ui ~root ~settings:(Dot_env.for_app settings)); build = None; is_out_of_date = false; building = []; begins_itself = is_new || is_updated; is_new; lacking = []; updated = None; looked = 0.; program = Side.stamp Sys.executable_name; remembered = None; is_first_served = false; is_unproven = false; seen = Hashtbl.create 16; unbuilt = []; is_lost = false; lost_with = 0.; is_wanted = left = None; not_before = 0.; was_wrong = false;
       untold = None; since = now (); needed = now (); ports = []; have = []; is_blocked = false; server = None; started = 0.; is_ready = false; is_told_down = false; again = None; words = []; heard = [] }
   in
