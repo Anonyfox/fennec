@@ -38,6 +38,7 @@ let run_env ?db f =
   let store = store ?db () in
   embedded := String.starts_with ~prefix:"burrow:" store;
   Unix.putenv "MONGO_URL" store;
+  Unix.putenv "FENNEC_TEST" "1";
   Atomic.set Fennec_accounts.Accounts.Password.default_iterations 1000;
   (match Sys.getenv_opt "FENNEC_SECRET" with
    | Some s when s <> "" -> ()

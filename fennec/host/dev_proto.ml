@@ -95,7 +95,7 @@ let env_test_server_bc = "FENNEC_SERVER_BC" (* the built server bytecode *)
 
 let%test "env_test_server_bc name"  = env_test_server_bc = "FENNEC_SERVER_BC"
 
-let env_quick_hash = "FENNEC_QUICK_HASH"
+let env_test = "FENNEC_TEST"
 let env_test_root = "FENNEC_ROOT"           (* the dune workspace root *)
 
 let%test "env_test_root name"       = env_test_root = "FENNEC_ROOT"

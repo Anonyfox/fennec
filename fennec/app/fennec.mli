@@ -130,6 +130,10 @@ val endpoint :
     release is production, wherever it lies. [FENNEC_ENV] with [development] or [production] overrides that. *)
 val is_dev : bool
 
+(** Whether this is a test: an inline one, a program of [test/core/], or the app while [fennec test] looks at it. What costs money or reaches
+    somebody else has a stand-in then: [if Fennec.is_test () then sample else ask_the_model ()]. *)
+val is_test : unit -> bool
+
 (** {1 Settings of an installation}
 
     What one server has and another has not: a key, an address, a limit. It is declared at the top of the file that uses it, and is a function
@@ -274,6 +278,7 @@ module In_reach : sig
   module Fur = Fur
 
   val is_dev : bool
+  val is_test : unit -> bool
   val sleep : float -> unit
   val net : unit -> [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
   val clock : unit -> float Eio.Time.clock_ty Eio.Resource.t

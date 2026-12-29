@@ -57,6 +57,10 @@ let () = Fur.Csrf.set_provider (fun () -> Option.bind (Conn.current ()) Paw.Csrf
 let () = Fur.Flash.set_provider (fun key -> Option.bind (Conn.current ()) (fun c -> snd (Fennec_web.Handler.take c key)))
 
 let is_dev = Web_root.is_dev
+let is_test () = is_dev && (Sys.getenv_opt Dev_proto.env_test = Some "1" || Sys.getenv_opt "HUNT_RUNNING" <> None)
+
+let%test "a test knows that it is one" = is_test ()
+
 let setting = Settings.setting
 let setting_as = Settings.setting_as
 let setting_opt = Settings.setting_opt
@@ -221,7 +225,7 @@ let with_runtime (f : env:_ -> sw:Eio.Switch.t -> unit) : unit =
      the store below *)
   Accounts.start ();
   (* an instance of [fennec test]: its accounts are made up, and gone in a moment. Never in a production build *)
-  if is_dev && Sys.getenv_opt Dev_proto.env_quick_hash = Some "1" then Atomic.set Accounts.Password.default_iterations 1000;
+  if is_test () then Atomic.set Accounts.Password.default_iterations 1000;
   Paw.Server.main @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   install_hash_pool ~sw ~domain_mgr:(Eio.Stdenv.domain_mgr env);
@@ -309,6 +313,7 @@ module In_reach = struct
   module Fur = Fur
 
   let is_dev = is_dev
+  let is_test = is_test
   let sleep = sleep
   let net = net
   let clock = clock

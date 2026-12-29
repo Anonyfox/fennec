@@ -90,7 +90,7 @@ module Make (H : HUNT) = struct
 
   (* An embedded database in the scenario's folder. The address names no host, so there is no mongosh endpoint to
      fight over a port, and it ends with the scenario, so nothing waits for the disk. The console finds the server's own socket, never a developer's. *)
-  let database sb = [ ("MONGO_URL", "burrow://" ^ Filename.concat (S.dir sb) "e2e-db?nosync"); (D.env_quick_hash, "1") ]
+  let database sb = [ ("MONGO_URL", "burrow://" ^ Filename.concat (S.dir sb) "e2e-db?nosync"); (D.env_test, "1") ]
 
   (* A scenario ends its programs without a word, so what they keep in the temporary folder has to go with its own. *)
   let temporary sb =
