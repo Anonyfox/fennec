@@ -328,6 +328,20 @@ let%test_unit "a change is there with the next one, for those too that have not 
   compile "last" "let () = print_endline (Uses.text ())";
   Hunt_unit.check_eq ~show "all compiled" ~expected:("three\n", WEXITED 0) ~got:(all ())
 
+let%test_unit "what a module was before is not kept [budget 8s: compiles some programs]" =
+  let texts n = Printf.sprintf "let text = \"%s\"\nlet more = [ text; \"%d\" ]" (String.make 1_000_000 (Char.chr (97 + n))) n in
+  let last = "let () = ignore (Sys.opaque_identity Texts.more); Gc.full_major (); print_int ((Gc.stat ()).live_words * (Sys.word_size / 8) / 1_000_000)" in
+  with_app [ ("package", ""); ("texts", texts 0); ("last", last) ] @@ fun t folder files ->
+  let megabytes () = int_of_string (fst (all_of t (fork t ~folder ~settings:[] files))) in
+  let at_first = megabytes () in
+  for n = 1 to 6 do
+    Out_channel.with_open_bin (folder / "texts.ml") (fun out -> output_string out (texts n));
+    if run (ocamlc ()) [ "-I"; folder; "-c"; folder / "texts.ml" ] <> (WEXITED 0, "") then failwith "texts";
+    changed t [ folder / "texts.cmo" ];
+    ignore (megabytes ())
+  done;
+  Hunt_unit.check_eq ~show:string_of_int "megabytes after six changes" ~expected:at_first ~got:(megabytes ())
+
 let%test "archives that do not load [budget 3s: compiles a program]" =
   let folder = Filename.temp_dir "fennec-forks" "" in
   let t = Result.get_ok (start ~ocamlc:(ocamlc ()) ~folder ~stubs:[] ~settings:[] [ folder / "none.cma" ]) in

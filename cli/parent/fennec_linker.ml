@@ -16,6 +16,7 @@ type piece = {
   edges : edges;
   code : Meta.bytecode;
   run : Meta.closure;
+  constants : int list;  (** where its texts and other constants are in the table of all modules *)
 }
 
 exception Does_not_fit of string
@@ -66,6 +67,11 @@ let place (Compunit name as unit) =
     Hashtbl.replace placed name ()
   end
 
+let is_constant = function Reloc_literal _, _ -> true | _ -> false
+
+(* as the linker has written it *)
+let number_at code at = List.fold_left (fun number i -> (number lsl 8) lor Char.code (Bigarray.Array1.get code (at + i))) 0 [ 3; 2; 1; 0 ]
+
 let link_unit file (unit : compilation_unit) =
   let (Compunit name) = unit.cu_name in
   seek_in file unit.cu_pos;
@@ -74,11 +80,12 @@ let link_unit file (unit : compilation_unit) =
   place unit.cu_name;
   Symtable.patch_object code (List.map (function Reloc_setcompunit unit, at -> (Reloc_getcompunit unit, at) | other -> other) unit.cu_reloc);
   Symtable.update_global_table ();
+  let constants = List.filter_map (fun ((_, at) as place) -> if is_constant place then Some (number_at code at) else None) unit.cu_reloc in
   let events = if unit.cu_debug = 0 then [||] else (seek_in file unit.cu_debug; [| (Compression.input_value file : Instruct.debug_event list) |]) in
   let code, run = Meta.reify_bytecode code events None in
   let needs = List.sort_uniq compare (unit.cu_required_compunits @ Symtable.required_compunits unit.cu_reloc) in
   let needs = List.filter_map (fun (Compunit other) -> if other = name then None else Some (number other)) needs in
-  { edges = { name = number name; needs; interfaces = Array.of_list (interfaces unit.cu_imports) }; code; run }
+  { edges = { name = number name; needs; interfaces = Array.of_list (interfaces unit.cu_imports) }; code; run; constants }
 
 let said = function
   | Symtable.Error why -> Format.asprintf "%a" Symtable.report_error why
@@ -116,9 +123,15 @@ let file path =
 
 let pieces file = match file.linked with Some pieces -> pieces | None -> let pieces = link file.path in file.linked <- Some pieces; pieces
 
+(* The linker gives each constant a place of its own, for good. What an app says in all its languages is some megabytes of them, which would be here once more after each save. *)
+let release piece =
+  Meta.release_bytecode piece.code;
+  let all = Meta.global_data () in
+  List.iter (fun at -> all.(at) <- Obj.repr 0) piece.constants
+
 let forget path =
   let file = file path in
-  Option.iter (List.iter (fun piece -> Meta.release_bytecode piece.code)) file.linked;
+  Option.iter (List.iter release) file.linked;
   file.linked <- None
 
 (* What was found to fit: a server and some tests, as they are and as they were. Hardly any save changes one of the edges, and to look at all of those of a large app
