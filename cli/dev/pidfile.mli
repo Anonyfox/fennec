@@ -28,7 +28,7 @@ val render : int list -> string
 (** The pidfile path for the dune project rooted at [root]. *)
 val path_for : root:string -> string
 
-(** Write [pids] to [path], the supervisor's first (best-effort). *)
+(** Write [pids] to [path], the supervisor's first (best-effort). It is said there which folder it is in: in a copy of the project the file counts for nothing. *)
 val record : string -> int list -> unit
 
 (** The process of the [fennec dev] that runs in the workspace [root], if one does. *)

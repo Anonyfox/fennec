@@ -13,18 +13,34 @@ let%test "a pidfile has a number in each line, none of them 0 or 1, and what els
 let rel = Filename.concat "_build" ".fennec_dev.pids"
 let path_for ~root = Filename.concat root rel
 
+(* The folder it was written in, which a copy of the project has not: the server that a copied file names is that of the original. *)
+let place path = match Unix.stat (Filename.dirname path) with s -> Printf.sprintf "in %d:%d\n" s.st_dev s.st_ino | exception Unix.Unix_error _ -> ""
+
 let record path pids =
   (* write-then-rename so a crash mid-write can't leave the next run a torn file (rename is
      atomic on POSIX); in the order given: the supervisor is first, and hears first that it has to end *)
   try
     let tmp = path ^ ".tmp" in
     let oc = open_out tmp in
-    output_string oc (render pids);
+    output_string oc (place path ^ render pids);
     close_out oc;
     Sys.rename tmp path
   with _ -> ()
 
-let read_all path = try Some (In_channel.with_open_bin path In_channel.input_all) with _ -> None
+let read path =
+  match In_channel.with_open_bin path In_channel.input_all with
+  | body when String.starts_with ~prefix:(place path) body -> Some (parse body)
+  | _ | (exception Sys_error _) -> None
+
+let%test "a copy of a project does not take the server of the original for its own" =
+  let folder () = Filename.temp_dir "fennec-pids" "" in
+  let one = folder () and other = folder () in
+  let at folder = Filename.concat folder "pids" in
+  record (at one) [ 7; 8 ];
+  Out_channel.with_open_bin (at other) (fun out -> output_string out (In_channel.with_open_bin (at one) In_channel.input_all));
+  let found = (read (at one), read (at other)) in
+  List.iter (fun folder -> Sys.remove (at folder); Sys.rmdir folder) [ one; other ];
+  found = (Some [ 7; 8 ], None)
 
 let contains hay needle =
   let lh = String.length hay and ln = String.length needle in
@@ -74,19 +90,16 @@ let%test "only Fennec itself is asked to end, for it takes the others down" =
 let is_fennec_cli pid = match proc_comm pid with None -> false | Some name -> comm_is_fennec name
 
 let running ~root =
-  match read_all (path_for ~root) with
-  | None -> None
-  | Some body -> ( match parse body with first :: _ when is_fennec_cli first -> Some first | _ -> None)
+  match read (path_for ~root) with Some (first :: _) when is_fennec_cli first -> Some first | _ -> None
 
 let reap_stale ~cwd =
   match Build_dir.workspace_root cwd with
   | None -> ()
   | Some root -> (
     let path = path_for ~root in
-    match read_all path with
+    match read path with
     | None -> ()
-    | Some body ->
-      let recorded = parse body in
+    | Some recorded ->
       (* 1. GRACEFUL: ask the previous supervisor to shut itself (and its tree) down cleanly. *)
       let supervisors = List.filter is_fennec_cli recorded in
       List.iter (fun p -> try Unix.kill p Sys.sigterm with _ -> ()) supervisors;
