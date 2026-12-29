@@ -32,7 +32,7 @@ val keep : Paw.t
 (** Answers [?lang=de] with the same page in that language, which the visitor gets from then on. *)
 
 val have_a_language_below : string -> unit
-(** There are pages whose language stands behind this in the address, [""] or ["/shop"]. *)
+(** There are pages whose language stands behind this in the address, as ["/shop"]. That it stands at the beginning is known already. *)
 
 val read : string -> string
 val written : string -> string

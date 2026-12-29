@@ -88,7 +88,6 @@ let%test "only what is live has a socket" =
   opens true && not (opens false)
 
 let%test_unit "a page below lang_/ is at the address that its language has for it, and only there" =
-  Fennec_translations.have_a_language_below "";
   Fennec_translations.embed ~written_in:"en"
     [ ("de", Fun.const 0, "address\004zodiac\001sternzeichen\000address\004aries\001widder\000address\004about\001\xc3\xbcber uns") ];
   Fun.protect ~finally:(fun () -> Fennec_translations.embed ~written_in:"en" []) @@ fun () ->

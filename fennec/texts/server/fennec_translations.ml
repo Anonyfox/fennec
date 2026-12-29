@@ -46,7 +46,8 @@ let names_of file =
   | None -> None
 
 (* what stands before the language in the addresses of the apps *)
-let below : string list ref = ref []
+(* At the root it always is one: whoever links to a page before a server knows its pages, as a test does, gets the same address *)
+let below = ref [ "" ]
 let have_a_language_below part = if not (List.mem part !below) then below := part :: !below
 let names lang = Option.bind (List.find_opt (fun file -> file.lang = lang) !files) names_of
 let written path = Addresses.write ~below:!below names path
