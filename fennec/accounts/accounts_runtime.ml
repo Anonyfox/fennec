@@ -59,7 +59,7 @@ let make ~secret =
   if String.length secret < 16 then
     invalid_arg
       (Printf.sprintf "Fennec.Accounts.make: ~secret must be at least 16 bytes (got %d)" (String.length secret));
-  make_lazy ~secret:(Lazy.from_val secret)
+  make_lazy ~secret:(Burrow_core.Once.make (fun () -> secret))
 
 let native : t option Atomic.t = Atomic.make None
 

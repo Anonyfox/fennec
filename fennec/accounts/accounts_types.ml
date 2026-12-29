@@ -394,7 +394,7 @@ let defaults =
 let default_config = defaults.password
 
 type t = {
-  secret : string Lazy.t; (* forced at first sign/verify (or at boot when accounts is declared) *)
+  secret : string Burrow_core.Once.t; (* forced at first sign/verify (or at boot when accounts is declared) *)
   store : store;
   password_hasher : password_hasher option;
   nobodys_password : string option Atomic.t; (* a hash to compare with where there is none, see {!Accounts_login} *)

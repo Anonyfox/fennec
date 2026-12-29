@@ -42,7 +42,7 @@ let make_native () =
   let cfg = Atomic.get pending_config in
   let s = cfg.session in
   let t =
-    make_lazy ~secret:(lazy (native_secret ())) ~store:(native_store ()) ~password_hasher:(password_hasher ())
+    make_lazy ~secret:(Burrow_core.Once.make native_secret) ~store:(native_store ()) ~password_hasher:(password_hasher ())
       ?policy:cfg.rbac ~cookie:s.cookie ~path:s.path ~lifetime:s.lifetime
       ~validate_every_request:s.validate_every_request ~config:cfg.password ()
   in

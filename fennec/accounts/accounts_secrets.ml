@@ -79,9 +79,9 @@ let decode_session payload =
       }
   | _ -> None
 
-(* the signing secret, resolved on first use: the native singleton's is lazy, so a production app that
+(* the signing secret, resolved on first use: the native singleton's is made then, whichever cores ask at once, so a production app that
    never touches accounts does not need [FENNEC_SECRET] (see {!Accounts_native.native_secret}) *)
-let signing_secret t = Lazy.force t.secret
+let signing_secret t = Burrow_core.Once.get t.secret
 
 let sign t s = Session.sign ~secret:(signing_secret t) (encode_session s)
 

@@ -71,6 +71,7 @@ Target.resolve  →  Build.run  →  gate (Lean + Verify + Tryout)  →  Stage.r
 | `Kept_data` | what of the data the release before and this one could not read of each other. |
 | `Packages` | the packages of the app as opam reads them, for the container. |
 | `Portable` | the gate's deployability check: the binary's non-system dylibs/.so (otool -L / ldd), warned about. |
+| `Embed` | the files an app serves, as a module of its program. |
 | `Verify` | classify the build's `assets.ml`: `Embedded n` / `Stub` / `No_webroot`; find the scripts that carry a source map. |
 | `Tryout` | start the program once and ask for its pages. |
 | `Stage` | copy the artifact out of `_build/`, chmod, and `strip` it into `./dist`. |

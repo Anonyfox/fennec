@@ -12,10 +12,6 @@ type assets =
   | Stub  (** [assets.ml] is the dev stub — the release embed rule did not run (a misconfiguration) *)
   | No_webroot  (** no [assets.ml] at all — an API/SSR-only server with nothing to embed (fine) *)
 
-(** [is_embed_source text] is [true] when [text] is the real embed module, [false] for the dev stub —
-    the pure, testable core of {!assets}. *)
-val is_embed_source : string -> bool
-
 (** [carries_source_map bundle] — the text of a bundle has its source map in it. *)
 val carries_source_map : string -> bool
 

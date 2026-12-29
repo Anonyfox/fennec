@@ -400,15 +400,15 @@ let current_user_fields =
 let never_match = Bson.doc [ ("_id", Bson.doc [ ("$in", Bson.array []) ]) ]
 
 (* the reactive handle over the shared accounts users collection, built once *)
-let users_reactive : R.Collection.t Lazy.t =
-  lazy (R.Collection.create ~name:accounts_users_collection (D.collection ~name:accounts_users_collection ()))
+let users_reactive : R.Collection.t Burrow_core.Once.t =
+  Burrow_core.Once.make (fun () -> R.Collection.create ~name:accounts_users_collection (D.collection ~name:accounts_users_collection ()))
 
 let () =
   R.publish current_user_publication (fun (pub : R.publication) ->
       let selector =
         match pub.user_id with Some uid -> Bson.doc [ ("_id", Bson.str uid) ] | None -> never_match
       in
-      R.Cursor (R.cursor (Lazy.force users_reactive) ~selector ~fields:current_user_fields ()));
+      R.Cursor (R.cursor (Burrow_core.Once.get users_reactive) ~selector ~fields:current_user_fields ()));
   (* and its SSR seed: the signed-in viewer's own safe doc, so a signed-in page knows its user on the
      FIRST frame (Accounts.user in a top bar renders server-side, no flash) — the same projection, and
      nothing at all for an anonymous render *)
@@ -418,7 +418,7 @@ let () =
       | Some uid ->
         [ ( accounts_users_collection,
             Option.to_list
-              (R.Collection.find_one (Lazy.force users_reactive) ~selector:(Bson.doc [ ("_id", Bson.str uid) ])
+              (R.Collection.find_one (Burrow_core.Once.get users_reactive) ~selector:(Bson.doc [ ("_id", Bson.str uid) ])
                  ~fields:current_user_fields ()) ) ])
 
 (* the DDP websocket paw for the endpoint pipeline *)

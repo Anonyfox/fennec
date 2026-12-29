@@ -39,12 +39,18 @@ let create ?(held = false) () = { clients = Hashtbl.create 16; next = 0; held; p
    the reload. We pair it with the start time AND a random nonce (from a local PRNG, so the global
    Random state is untouched), so two boots can't collide even on a recycled pid within the same
    millisecond. *)
-let boot_id = lazy (
+let new_id () =
   let nonce = Random.State.bits (Random.State.make_self_init ()) in
-  Printf.sprintf "%d-%d-%d" (Unix.getpid ()) (int_of_float (Unix.gettimeofday () *. 1000.)) nonce)
+  Printf.sprintf "%d-%d-%d" (Unix.getpid ()) (int_of_float (Unix.gettimeofday () *. 1000.)) nonce
+
+(* one for all cores, whichever asks first *)
+let boot_id = Atomic.make None
+
+let rec own_id () =
+  match Atomic.get boot_id with Some id -> id | None -> ignore (Atomic.compare_and_set boot_id None (Some (new_id ()))); own_id ()
 
 (* asked when it is needed: [fennec dev] loads this once, and forks it for each server *)
-let state () = match Sys.getenv_opt Dev_proto.env_dev_state with Some state when state <> "" -> state | _ -> Lazy.force boot_id
+let state () = match Sys.getenv_opt Dev_proto.env_dev_state with Some state when state <> "" -> state | _ -> own_id ()
 
 (* What a page gets while the server is held can have the script from before. So it is one of no state that is ever greeted, and loads again. *)
 let state_of_page t = if t.held then state () ^ "-early" else state ()
