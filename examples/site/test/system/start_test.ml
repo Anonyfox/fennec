@@ -6,9 +6,9 @@ module S = Hunt.System
 let%system "a start tells a person what it does and how long, and a pipe only that it is ready" = fun sb ->
   let dev = E2e.dev sb ~input:Terminal in
   S.wait_output dev ~timeout:10. "reading the project";
-  (* it builds only what the last one has not *)
-  S.wait_output dev ~timeout:180. "starting the server";
   E2e.ready dev;
+  (* it builds only what the last one has not, and a server that is there at once is not told *)
+  S.check "it says what it is at" (List.exists (S.contains (S.output dev)) [ "building"; "compiling"; "starting the server" ]);
   S.signal dev Sys.sigint;
   ignore (S.wait_exit dev ());
   S.check "said at its end" (S.contains (S.output dev) "stopped");
