@@ -58,6 +58,9 @@ val latest_id : dir:string -> int option
 val door : dir:string -> string option
 (** Where the dev server of this directory is asked, or the last one was. *)
 
+val port : dir:string -> int option
+(** The first port of the dev server of this directory, while one runs. *)
+
 val verdict_after : dir:string -> int -> string option
 (** The last verdict, if it is newer than that number. *)
 

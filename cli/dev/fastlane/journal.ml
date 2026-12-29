@@ -324,6 +324,15 @@ let is_told line = event_kind line <> Some "building"
 
 let status_field ~dir name = match In_channel.with_open_text (status_path ~dir) In_channel.input_all with text -> find_status_field text name | exception Sys_error _ -> None
 let door ~dir = status_field ~dir "door"
+let port ~dir = if liveness ~dir = `Alive then Option.bind (status_field ~dir "port") int_of_string_opt else None
+
+let%test "the port is that of a dev server that runs" =
+  with_temp_agent (fun dir ->
+      let nobody = port ~dir in
+      ignore (start ~dir ~port:4500 ~root:"/tmp/fennec-agent-test" () : t);
+      let running = port ~dir in
+      write_file (status_path ~dir) "pid=99999999\nport=4500\n";
+      (nobody, running, port ~dir) = (None, Some 4500, None))
 
 (* the last word on what was saved since [after] *)
 let verdict_after ~dir after =

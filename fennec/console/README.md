@@ -12,8 +12,8 @@ fennec» Paths.Main.contact ()
 
 Four ways in, from any folder of the app:
 
-- **`fennec console`** — a standalone REPL (no HTTP server), on the dev database of `fennec dev`'s
-  default port (`--port N` for another; an explicit `MONGO_URL` wins).
+- **`fennec console`** — a standalone REPL (no HTTP server), on the database of the `fennec dev` that
+  runs, or else of the project's port (`--port N` for another; an explicit `MONGO_URL` wins).
 - **`fennec console --eval 'Task.count []'`** — one phrase and exit (`rails runner` / `mix run -e`):
   prints the result, exits 1 on a type error or an exception. For scripts, deploy steps and system
   tests — hunt's `System.console sb phrase` runs it on a scenario's own sandbox database.

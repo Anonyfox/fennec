@@ -959,7 +959,7 @@ let console_cmd =
   let port_arg =
     let doc =
       "The port of the $(b,fennec dev) whose data to share (its database is per port, under \
-       .fennec/db/PORT). By default the one that the project has."
+       .fennec/db/PORT). By default the one that runs, or else the one that the project has."
     in
     Arg.(value & opt (some int) None & info [ "p"; "port" ] ~docv:"PORT" ~doc)
   in
@@ -986,7 +986,8 @@ let console_cmd =
          server serves; an explicit MONGO_URL (a test's sandbox) wins *)
       let settings = Fennec_dev.Dot_env.(for_app (read ~home)) in
       Fennec_dev.Dev_db.said_by settings;
-      let port = Option.value port ~default:(Fennec_dev.Home_port.of_project ~root) in
+      let running () = Fennec_fastlane.Journal.(port ~dir:(dir_of ~root)) in
+      let port = match port with Some port -> port | None -> Option.value (running ()) ~default:(Fennec_dev.Home_port.of_project ~root) in
       Fennec_dev.Dev_db.ensure_console ~root ~base_port:port;
       let sock = Fennec_console.Paths.socket ~root ~db:(Option.value (Sys.getenv_opt "MONGO_URL") ~default:"") in
       let session () =

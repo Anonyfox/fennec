@@ -182,6 +182,6 @@ let files ~areas ~apps =
   @ islands
   @ List.concat (List.init areas (of_area ~apps))
 
-let%test "twelve modules for each area, and an app with all it needs" =
+let%test "twelve modules for each area, and an app with all it needs [budget 200ms: writes 500 files in memory]" =
   let count = List.length (files ~areas:40 ~apps:3) in
   count = (40 * 12) + (3 * 3) + 8 + List.length islands && not (List.exists (fun (_, text) -> Hunt_unit.contains text "{i}" || Hunt_unit.contains text "{App}") (files ~areas:2 ~apps:2))
