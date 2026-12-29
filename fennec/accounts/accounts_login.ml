@@ -1916,7 +1916,7 @@ let%test_unit "what ends the sessions of an account also ends one that is just c
   let memory = Accounts_store.memory_store () and database = Accounts_store.Store.minimongo () and here, there, _ = F.two_servers () in
   List.iter on [ ("in memory", memory, memory); ("in a database", database, database); ("two servers", here, there) ]
 
-let%test_unit "whoever changes the account stays signed in where they do it, with the cookie and the token that they have" =
+let%test_unit "whoever changes the account stays signed in where they do it, with the cookie and the token that they have [budget 250ms: four accounts, each changed five times]" =
   let ok what = function Ok x -> x | Error e -> failwith (what ^ ": " ^ string_of_error e) in
   let on (store_name, (store : store)) ~validate_every_request =
     let make () = make ~secret:"accounts-test-secret" ~store ~password_hasher:F.hasher ~validate_every_request () in

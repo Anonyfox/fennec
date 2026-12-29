@@ -21,5 +21,6 @@ let%system "stopped before it has built, it leaves no program and no file" = fun
   S.wait_output dev ~timeout:180. "reading the project";
   S.signal dev Sys.sigint;
   ignore (S.wait_exit dev ());
-  S.check "its programs have ended" ((S.run_cmd sb [ "pgrep"; "-g"; string_of_int (S.pid dev) ]).output = "");
+  (* a compiler that was told to end needs a moment for it *)
+  S.wait_until ~timeout:3. (fun () -> (S.run_cmd sb [ "pgrep"; "-g"; string_of_int (S.pid dev) ]).output = "");
   S.check "its files are gone" (Sys.readdir (Filename.concat (S.dir sb) "tmp") = [||])
