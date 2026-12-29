@@ -131,7 +131,13 @@ let in_text ~file source =
     go (Sign ' ') [] (without_tests source (tokens source))
   end
 
-let is_ours name = (Filename.check_suffix name ".ml" || Filename.check_suffix name ".mlx") && name.[0] <> '.' && name.[0] <> '_'
+(* A module has no dot in its name: a.mlx.pp.ml, which lies beside a.mlx where dune builds, is what a preprocessor made, and not even text *)
+let is_ours name =
+  (match Filename.extension name with ".ml" | ".mlx" -> true | _ -> false)
+  && (not (String.contains (Filename.remove_extension name) '.'))
+  && name.[0] <> '_'
+
+let%test "what a preprocessor made is not read" = List.filter is_ours [ "a.ml"; "a.mlx"; "a.mlx.pp.ml"; ".b.ml"; "_c.ml"; "d.mli" ] = [ "a.ml"; "a.mlx" ]
 
 let sources places =
   let rec below path =
