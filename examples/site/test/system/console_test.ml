@@ -30,6 +30,19 @@ let%system "a phrase is answered by the app, and nothing stays behind" = fun sb 
   S.check "a mistake is told" (S.contains refused "This constant has type string");
   S.check "no socket, no log, no file of the app" (is_gone socket && Sys.readdir temporary = [||])
 
+let%system "a script is evaluated phrase by phrase, up to its first mistake" = fun sb ->
+  let _, env = own sb in
+  let script = S.dir sb / "script.ml" in
+  let console text =
+    Out_channel.with_open_bin script (fun file -> Out_channel.output_string file text);
+    [ "/bin/sh"; "-c"; {|exec "$0" console < "$1"|}; E2e.fennec (); script ]
+  in
+  let said = S.succeed sb ~cwd:(E2e.app_dir ()) ~env ~timeout:300. (console "let twice x = (* ;; *)\n  x * 2;;\nprint_endline \"counted\";;\ntwice 21\n") in
+  S.check "in its order, and the last without an end" (S.contains said "val twice : int -> int = <fun>\ncounted\n- : unit = ()\n- : int = 42");
+  S.check "no prompt and nothing for a terminal" (not (S.contains said "\u{bb}" || S.contains said "\027["));
+  let refused = S.refuse sb ~cwd:(E2e.app_dir ()) ~env ~code:1 (console "let a = 1;;\n\na + \"x\";;\nprint_endline \"never\"") in
+  S.check "the mistake with its line" (S.contains refused "line 3" && not (S.contains refused "never"))
+
 let%system "at a terminal a phrase is seen at work, and Ctrl-C ends one that never would" = fun sb ->
   let temporary, env = own sb in
   let console = S.spawn sb ~input:Terminal ~cwd:(E2e.app_dir ()) ~env [ E2e.fennec (); "console" ] in

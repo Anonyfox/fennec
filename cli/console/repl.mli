@@ -38,3 +38,7 @@ val run : app:string -> sock_path:string -> unit
     terminal: what it prints, as it comes, and its result go to stdout, a type error or an exception to
     stderr. Whether it went well. What [fennec console --eval] runs. *)
 val eval_once : sock_path:string -> string -> bool
+
+(** [eval_script ~sock_path script] — evaluate the phrases of a script like {!eval_once}, one after the other as they come in, up
+    to the first that fails. What [fennec console] runs when its input is no terminal. *)
+val eval_script : sock_path:string -> in_channel -> bool

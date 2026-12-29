@@ -62,6 +62,15 @@ let expand : Parsetree.toplevel_phrase -> Parsetree.toplevel_phrase = function
 
 (* ── evaluate one phrase, capturing its result/type/errors ───────────────────────────────────────── *)
 
+(* The toplevel's own #use writes into the process's output, knows no [%q], and says nothing of a failure. *)
+let rec execute fmt : Parsetree.toplevel_phrase -> bool = function
+  | Ptop_dir { pdir_name = { txt = "use"; _ }; pdir_arg = Some { pdira_desc = Pdir_string file; _ }; _ } ->
+    let lexbuf = Lexing.from_string (In_channel.with_open_bin file In_channel.input_all) in
+    Location.init lexbuf file;
+    Lexer.skip_hash_bang lexbuf;
+    List.for_all (execute fmt) (!Toploop.parse_use_file lexbuf)
+  | phrase -> Toploop.execute_phrase true fmt (expand phrase)
+
 (* The toplevel writes the result line ([- : t = v]) and type errors to the formatter we pass. What the
    phrase itself prints ([print_*], and the toplevel's own [#show] and [#help]) goes to the process's
    output like all that the app says; the driver reads it there while the phrase still runs. It is all
@@ -78,13 +87,7 @@ let eval ?(columns = 80) (src : string) : string * bool =
   evaluating := Some (Thread.id (Thread.self ()));
   Fun.protect ~finally:(fun () -> evaluating := None) (fun () ->
    try
-     let rec run () =
-       match !Toploop.parse_toplevel_phrase lexbuf with
-       | exception End_of_file -> ()
-       | phrase ->
-         if not (Toploop.execute_phrase true fmt (expand phrase)) then is_error := true;
-         run ()
-     in
+     let rec run () = match !Toploop.parse_toplevel_phrase lexbuf with exception End_of_file -> () | phrase -> if execute fmt phrase then run () else is_error := true in
      run ()
    with
    | Eio.Cancel.Cancelled _ as e -> raise e (* let Eio unwind a cancelled eval *)
@@ -117,6 +120,24 @@ let%test "eval of a type error reports it as an error, not a crash" =
   init_toplevel ();
   let _text, is_error = eval "1 + true" in
   is_error
+
+let%test "a file is evaluated like what is typed: [%q], results, and the first mistake in it ends it" =
+  init_toplevel ();
+  let use text =
+    let file = Filename.temp_file "fennec" ".ml" in
+    Out_channel.with_open_bin file (fun out -> Out_channel.output_string out text);
+    let said = eval (Printf.sprintf "#use %S" file) in
+    Sys.remove file;
+    said
+  in
+  let fine, failed = use "let used = 6\nlet _ = used * 7" and text, is_error = use "let a = 1;;\nfailwith \"no\";;\nlet never = 2" in
+  Hunt_unit.contains fine "= 42" && (not failed) && is_error && Hunt_unit.contains text "no" && (not (Hunt_unit.contains text "never"))
+  && snd (eval {|#use "/there/is/none.ml"|})
+
+let%test "after a phrase that failed none of those behind it runs" =
+  init_toplevel ();
+  let text, is_error = eval "failwith \"no\";; 6 * 7" in
+  is_error && not (Hunt_unit.contains text "42")
 
 let%test "a result is as wide as the terminal" =
   init_toplevel ();

@@ -10,13 +10,15 @@ fennec» Accounts.create_user (Accounts.current ()) ~username:"ada" ~email:"ada@
 fennec» Paths.Main.contact ()
 ```
 
-Three ways in, from any folder of the app:
+Four ways in, from any folder of the app:
 
 - **`fennec console`** — a standalone REPL (no HTTP server), on the dev database of `fennec dev`'s
   default port (`--port N` for another; an explicit `MONGO_URL` wins).
 - **`fennec console --eval 'Task.count []'`** — one phrase and exit (`rails runner` / `mix run -e`):
   prints the result, exits 1 on a type error or an exception. For scripts, deploy steps and system
   tests — hunt's `System.console sb phrase` runs it on a scenario's own sandbox database.
+- **`fennec console < backfill.ml`**, or anything else in a pipe — each phrase up to its `;;`, one after the
+  other as they come in. The first that fails ends it, with the line of the script and exit code 1.
 - **`fennec dev --console`** — the dev loop *and* a REPL pinned to the bottom of the feed; HTTP, build
   results, and errors stream above while you evaluate below (the `iex -S mix phx.server` shape).
 

@@ -992,6 +992,7 @@ let console_cmd =
       let session () =
         match eval with
         | Some phrase -> one_phrase sock phrase
+        | None when not (Unix.isatty Unix.stdin) -> if Fennec_console.Repl.eval_script ~sock_path:sock stdin then 0 else 1
         | None ->
           Fennec_console.Repl.run ~app:(Filename.basename home) ~sock_path:sock;
           0
@@ -1012,7 +1013,7 @@ let console_cmd =
           | Ok app -> Fun.protect ~finally:(fun () -> Console.stop app) (fun () -> if keep then (kept sock; Console.wait app; 1) else session ())
       end
   in
-  let doc = "Open a REPL with the app + framework loaded (no HTTP server) — or run one expression against it with --eval" in
+  let doc = "Open a REPL with the app + framework loaded (no HTTP server) — or run one expression against it with --eval, or a script from stdin" in
   let man =
     [ `S Manpage.s_description;
       `P

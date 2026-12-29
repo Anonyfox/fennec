@@ -229,23 +229,20 @@ end
 (* ── raw mode ────────────────────────────────────────────────────────────────────────────────────── *)
 
 let with_raw_mode f =
-  match try Unix.isatty Unix.stdin with _ -> false with
-  | false -> f () (* not a TTY (piped): no interactive editing, just run the loop *)
-  | true ->
-    let saved = Unix.tcgetattr Unix.stdin in
-    let raw =
-      { saved with
-        c_icanon = false; (* char-by-char *)
-        c_echo = false; (* we render the line ourselves *)
-        c_isig = false; (* Ctrl-C/Z arrive as bytes — the editor owns them *)
-        c_icrnl = false; (* CR stays CR (=13) *)
-        c_ixon = false; (* no flow-control capture of Ctrl-S/Q *)
-        c_opost = false; (* no output post-processing — our \r\n are literal *)
-        c_vmin = 1;
-        c_vtime = 0 }
-    in
-    Unix.tcsetattr Unix.stdin Unix.TCSANOW raw;
-    Fun.protect ~finally:(fun () -> try Unix.tcsetattr Unix.stdin Unix.TCSANOW saved with _ -> ()) f
+  let saved = Unix.tcgetattr Unix.stdin in
+  let raw =
+    { saved with
+      c_icanon = false; (* char-by-char *)
+      c_echo = false; (* we render the line ourselves *)
+      c_isig = false; (* Ctrl-C/Z arrive as bytes — the editor owns them *)
+      c_icrnl = false; (* CR stays CR (=13) *)
+      c_ixon = false; (* no flow-control capture of Ctrl-S/Q *)
+      c_opost = false; (* no output post-processing — our \r\n are literal *)
+      c_vmin = 1;
+      c_vtime = 0 }
+  in
+  Unix.tcsetattr Unix.stdin Unix.TCSANOW raw;
+  Fun.protect ~finally:(fun () -> try Unix.tcsetattr Unix.stdin Unix.TCSANOW saved with _ -> ()) f
 
 let run ~app ~sock_path =
   let tty = Tty.detect () in
@@ -258,23 +255,32 @@ let run ~app ~sock_path =
   let over = with_raw_mode go in
   print_endline (if over = `Closed then "\nthe app has ended" else "")
 
-(* One phrase, no terminal: what `fennec console --eval` (a script, a deploy step, a system test) runs. The first Ctrl-C ends
-   the phrase, a second one does what it would do anywhere. *)
-let eval_once ~sock_path phrase =
+(* No terminal: what `fennec console --eval` and a script in a pipe run. One phrase after the other, up to the first that fails. The
+   first Ctrl-C ends the phrase, a second one does what it would do anywhere. *)
+let eval_all ~sock_path next =
   let client = Console_client.connect sock_path in
   Fun.protect ~finally:(fun () -> Console_client.close client) @@ fun () ->
   Console_client.send client (P.Hello { cols = 100 });
   let fine = ref true in
   let output ~is_error text = if is_error then (fine := false; prerr_endline text) else print_endline text in
   let session = create ~client ~sink:{ banner = ignore; output; prompt = (fun _ ~cursor:_ -> ()); commit = ignore; notice = ignore } () in
-  evaluate session phrase;
-  let before = ref Sys.Signal_default in
-  before := Sys.signal Sys.sigint (Sys.Signal_handle (fun _ -> Sys.set_signal Sys.sigint !before; interrupt session));
-  let rec go () =
+  let rec answered () =
     match turn ~keyboard:false session ~wait:0.1 with
     | `Closed -> output ~is_error:true "the app ended before the phrase did"
-    | `Ok | `Quit | `Interrupt -> if session.running <> None then go ()
+    | `Ok | `Quit | `Interrupt -> if session.running <> None then answered ()
   in
+  let one phrase =
+    let before = ref Sys.Signal_default in
+    before := Sys.signal Sys.sigint (Sys.Signal_handle (fun _ -> Sys.set_signal Sys.sigint !before; interrupt session));
+    Fun.protect ~finally:(fun () -> Sys.set_signal Sys.sigint !before) (fun () -> evaluate session phrase; answered ())
+  in
+  let rec go () = if !fine then Option.iter (fun phrase -> one phrase; go ()) (next ()) in
   go ();
-  Sys.set_signal Sys.sigint !before;
   !fine
+
+let eval_once ~sock_path phrase = eval_all ~sock_path (Seq.to_dispenser (Seq.return phrase))
+
+(* a mistake is told with the line of the script that it is in *)
+let eval_script ~sock_path script =
+  let phrases = Phrases.of_reader (fun () -> In_channel.input_char script) in
+  eval_all ~sock_path (fun () -> Option.map (fun (line, phrase) -> Printf.sprintf "# %d \"stdin\"\n%s" line phrase) (Phrases.next phrases))

@@ -147,6 +147,8 @@ let render () =
       "";
       "```sh";
       "fennec console                 # standalone REPL (no HTTP server)";
+      "fennec console --eval 'Task.count []'   # one phrase: its result, exit 1 on a mistake";
+      "fennec console < script.ml     # phrase by phrase, each ends with ;;, up to the first mistake (told with its line)";
       "fennec dev --console           # the dev loop AND a REPL pinned to the bottom of the feed";
       "```";
       "";
