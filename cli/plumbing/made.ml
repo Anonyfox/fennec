@@ -51,7 +51,7 @@ let styles ?(wrong_in = wrong_in) ?(within = "") (tree : App_files.t) =
     Option.iter say (wrong_in sheet)
   in
   let files = List.filter_map (fun file -> if List.mem (Filename.extension file) [ ".mlx"; ".ml" ] then Some (file, App_files.text tree file) else None) (App_files.files tree "web") in
-  let text = Fur_tools.Styles.module_text ~check ~in_pages:(fun file -> not (String.starts_with ~prefix:"web/emails/" file)) ?tokens:(tree.read "web/theme.css") files in
+  let text = Fur_tools.Styles.module_text ~check ~in_pages:(fun file -> not (String.starts_with ~prefix:"web/emails/" file)) ~is_page:(String.starts_with ~prefix:"web/apps/") ?tokens:(tree.read "web/theme.css") files in
   if !wrong <> [] then failwith (String.concat "\n" (List.rev !wrong));
   (* a mail has its styles in each element, so whoever draws one has to know them *)
   text ^ if tree.is_folder "web/emails" then "\nlet () = Fur_email.install inline\n" else ""
@@ -65,6 +65,11 @@ let%test "a wrong style is told with its line, wherever the app lies" =
   let told files = match Hunt_unit.with_files files (fun root -> styles ~within:"apps/shop" (App_files.on_disk root)) with _ -> "" | exception Failure why -> why in
   let is what = let said = told [ ("web/components/card.mlx", "let a = 1\n[%%style {css|\n.a { color red; }\n|css}]") ] in Hunt_unit.contains said what || (print_endline said; false) in
   is "File \"apps/shop/web/components/card.mlx\", line 3" && is "3 | .a { color red; }"
+
+let%test "an island has no styles of a page that is called as a module it uses" =
+  let styled css more = Printf.sprintf "%s\n[%%%%style {|%s|}]" more css in
+  let made = Hunt_unit.with_files [ ("web/apps/main/moon.mlx", styled ".page{top:0}" ""); ("web/components/dial.mlx", styled ".dial{top:0}" "let island = Island.v __FILE__ codec make Moon.at") ] (fun root -> styles (App_files.on_disk root)) in
+  Hunt_unit.contains made (Printf.sprintf "/*~dial %s*/" (Fur_tools.Styles.scope [ ".dial{top:0}" ]))
 
 let private_files folder =
   let rec below path =

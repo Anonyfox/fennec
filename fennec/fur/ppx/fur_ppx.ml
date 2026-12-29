@@ -505,7 +505,7 @@ let%fixture of_app ?(others = []) ?(unseen = "") path ~browser text =
   | text -> text
   | exception exn -> ( match Location.Error.of_exn exn with Some e -> "Error: " ^ Location.Error.message e | None -> raise exn)
 
-let%test "what is the server's by its folder is empty in the browser" =
+let%test "what is the server's by its folder is empty in the browser [budget 300ms: writes the files of a dozen apps]" =
   List.for_all
     (fun (path, more) ->
       let of_app = of_app path ({|let access = public let key = "secret" let view = Fur.text key |} ^ more) in
@@ -536,7 +536,7 @@ let%test "whoever hands out what an id names, without a look at who asks, is tol
   && warned address "let access = Caller.by_key\nlet get ~id ~conn _key = Conn.json conn (Order.find id)" && warned publication "let access = signed_in\nlet query ~(message : string) = Message.query ~message ()" && warned publication "let access = signed_in\nlet query ~(room : string) = Message.query ~where:Message.([%q room = room]) ()"
   && warned a_method "let access = signed_in\nlet call ~(card : string) _me : unit = Cards.remove card"
 
-let%test "who proves it, may look, or says that it is meant, is not" =
+let%test "who proves it, may look, or says that it is meant, is not [budget 300ms: writes the files of a dozen apps]" =
   not (List.exists (warned page) [ "let access ~id = Access.own ~id\n" ^ load; "let access ~id:_ = signed_in ()\n" ^ load; "let access = may Access.see\n" ^ load; "let access = opened public\n" ^ load; "let view = text id" ])
   && (not (warned page load ~layout:"let access = public\nlet view = outlet ()")) && (not (warned page "let access = signed_in\nlet load me = render (Order.of_ me id)\nlet view order = text order"))
   && (not (warned page "let load () = render (Order.of_ (Accounts.me ()) id)\nlet view order = text order")) && (not (warned address "let access = Caller.by_key\nlet get ~id ~conn key = Conn.json conn (Order.find key id)"))
